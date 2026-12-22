@@ -674,11 +674,15 @@ class AssistantWorkerLive:
         )
         self._offline_active      = False
         self._reconnect_event: asyncio.Event | None = None
-        self._providers = ProviderBridge(self, self._tool_declarations)
+        self._providers = ProviderBridge(weakref.proxy(self))
         window = getattr(self.ui, "_win", None)
         if window is not None:
-            window.on_ai_provider_changed = lambda: self.request_reconnect(
-                keep_context=False, reason="AI provider")
+            reconnect = weakref.WeakMethod(self.request_reconnect)
+            def provider_changed():
+                method = reconnect()
+                if method:
+                    method(keep_context=False, reason="AI provider")
+            window.on_ai_provider_changed = provider_changed
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
 
         # ── Session resumption ─────────────────────────────────────────
@@ -1304,7 +1308,7 @@ class AssistantWorkerLive:
             return get_genai_types().FunctionResponse(id=fc.id, name=fc.name,
                 response={"result": "Stopped by the user; no action was started.", "status": "stopped"})
         # Stop/pause/continue must never queue behind the task they control.
-        if fc.name == "desktop_agent" and (fc.args or {}).get("operation") in ("stop", "pause", "continue", "take over"):
+        if getattr(fc, "name", None) == "desktop_agent" and (getattr(fc, "args", None) or {}).get("operation") in ("stop", "pause", "continue", "take over"):
             return await self._execute_tool_impl(fc)
         while getattr(self, "_active_expensive", 0) >= get_resource_governor().get_effective_policy().max_expensive_operations:
             if stopped():

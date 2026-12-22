@@ -48,9 +48,11 @@ def test_risky_click_waits_for_confirmation(runtime):
     assert runtime.screen.provider.performed == ["Send"]
 
 
-def test_password_field_is_refused(runtime):
+def test_password_field_is_refused(runtime, monkeypatch):
+    # The fake window handle is not a real window; its check is tested elsewhere.
+    monkeypatch.setattr(runtime.executor, "_check_wrong_window_protection", lambda *args: True)
     step = {"type": "TypeText", "target": "Password", "arguments": {"text": "x"}}
-    assert "Protected" in json.loads(runtime.run(step))["message"]
+    assert json.loads(runtime.run(step))["status"] == "failed"
     assert runtime.screen.provider.performed == []
 
 

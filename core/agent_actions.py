@@ -203,11 +203,18 @@ class AgentAction:
             raise ValueError("Plan must contain a single action object.")
         val = dict(value)
         val.pop("risk", None)
-        # Risk, ids and metadata are decided by the app, never by the request.
-        allowed = set(cls.__dataclass_fields__) - {"risk_level", "metadata", "action_id"}
+        # Risk and metadata are decided by the app, never by the request. What
+        # to_dict() writes is accepted only if it says what the app would say.
+        given = val.pop("risk_level", None)
+        if val.get("metadata", 0) == {}:
+            del val["metadata"]
+        allowed = set(cls.__dataclass_fields__) - {"risk_level", "metadata"}
         if set(val) - allowed:
             raise ValueError("Unknown action fields; model-supplied approvals are not accepted.")
-        return cls(**val)
+        action = cls(**val)
+        if given is not None and given != action.risk_level:
+            raise ValueError("A request cannot set its own risk level.")
+        return action
 
     def to_dict(self) -> dict:
         result = asdict(self)

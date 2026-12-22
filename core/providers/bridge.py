@@ -18,9 +18,8 @@ def uses_other_provider() -> bool:
 
 
 class ProviderBridge:
-    def __init__(self, app, declarations):
-        self.app = app
-        self.declarations = declarations  # callable returning the tool declarations
+    def __init__(self, app):
+        self.app = app  # a weak proxy in the app, so this adds no reference cycle
         self._generation = None
         self.agent = ChatAgent(self._run_tool, self._cancelled)
 
@@ -37,7 +36,7 @@ class ProviderBridge:
             self._generation = getattr(self.app, "_tool_generation", 0)
         try:
             provider = build_provider(load_api_keys())
-            tools = [d for d in self.declarations() if d["name"] not in SESSION_ONLY_TOOLS]
+            tools = [d for d in self.app._tool_declarations() if d["name"] not in SESSION_ONLY_TOOLS]
             from core.resource_governor import get_resource_governor
             policy = get_resource_governor().get_effective_policy()
             self.app.ui.set_state("THINKING")
