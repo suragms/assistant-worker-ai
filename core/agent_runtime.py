@@ -12,6 +12,7 @@ import time
 from urllib.parse import urlparse
 
 from core.agent_actions import Action, ActionExecutor, ActionType, RiskLevel, TaskControl
+from core.screen_stream import ScreenStream
 from core.screen_context import ScreenContextEngine, ScreenScope, resolve_reference
 
 
@@ -30,7 +31,7 @@ class DesktopAdapter:
     SUPPORTED = FILES | {"ReadScreen", "ReadWindow", "FindElement", "ClickElement", "SelectItem",
                         "SetValue", "TypeText", "Scroll", "CloseApplication", "FocusWindow",
                         "OpenApplication", "OpenURL", "WaitForCondition",
-                        "BrowserNavigate", "BrowserClick", "BrowserType", "Screenshot"}
+                        "BrowserNavigate", "BrowserClick", "BrowserType", "Screenshot", "ClickPoint"}
     APPS = {"chrome": ("chrome.exe", "chrome"), "edge": ("msedge.exe", "msedge"),
             "notepad": ("notepad.exe", "notepad"), "calculator": ("calc.exe", "calculator"),
             "vs code": ("code", "code"), "vscode": ("code", "code"),
@@ -40,6 +41,17 @@ class DesktopAdapter:
 
     def __init__(self, screen):
         self.screen = screen
+        self.point_clicks = False  # opt-in: click a point where no control is exposed
+
+    @staticmethod
+    def point_on_screen(action, window_handle):
+        """Thousandths of the shared window -> physical screen pixels."""
+        x, y = action.arguments.get("x"), action.arguments.get("y")
+        if not all(isinstance(v, (int, float)) and 0 <= v <= 1000 for v in (x, y)):
+            raise ValueError("ClickPoint needs x and y between 0 and 1000 within the shared window.")
+        import win32gui
+        left, top, right, bottom = win32gui.GetWindowRect(window_handle)
+        return (round(left + (right - left - 1) * x / 1000), round(top + (bottom - top - 1) * y / 1000))
 
     def needs_screen(self, action):
         return action.type.value not in self.FILES
@@ -49,6 +61,10 @@ class DesktopAdapter:
             path = self.path(action.target)
             stat = path.stat()
             return (str(path), stat.st_size, stat.st_mtime_ns, file_digest(path))
+        if action.type.value == "ClickPoint" and context:
+            # A moved, resized or retitled window invalidates the approved point.
+            return (context.window_handle, context.active_window_title,
+                    self.point_on_screen(action, context.window_handle))
         return (context.window_handle, element) if context else None
 
     @staticmethod
@@ -73,6 +89,13 @@ class DesktopAdapter:
                 action.verification not in ("element_present", "element_absent", "window_title")
                 or not action.expected_result):
             raise ValueError("Specify the expected visible element or window title before acting.")
+        if kind == "ClickPoint":
+            if not self.point_clicks:
+                raise PermissionError("Point clicking is off. Turn it on in Screen settings.")
+            if self.screen.scope != ScreenScope.WINDOW or context.truncated or any(
+                    e.password for e in context.visible_elements):
+                raise PermissionError("Point clicking needs a shared window with no protected fields.")
+            self.point_on_screen(action, context.window_handle)
         if kind in ("TypeText", "SetValue"):
             if element.role != "Edit" or not isinstance(action.arguments.get("text"), str):
                 raise ValueError("Typing requires an observed non-password Edit field and text.")
@@ -108,6 +131,9 @@ class DesktopAdapter:
             with path.open("xb") as stream:
                 Image.open(io.BytesIO(capture.screenshot)).save(stream, format="PNG" if path.suffix.lower() == ".png" else "JPEG")
             return {"path": str(path), "digest": file_digest(path)}
+        if kind == "ClickPoint":
+            self.click_at(self.point_on_screen(action, context.window_handle), context.window_handle)
+            return "Clicked."
         if kind.startswith("Browser"):
             from core.browser_agent import perform
             return perform(action, context)
@@ -148,6 +174,20 @@ class DesktopAdapter:
             return "Browser navigation requested."
         self.screen.provider.perform(action, context, element)
         return "Result verified in the current window."
+
+    @staticmethod
+    def click_at(point, window_handle):
+        import win32api
+        import win32con
+        import win32gui
+        if win32gui.GetForegroundWindow() != window_handle:
+            win32gui.SetForegroundWindow(window_handle)
+        under = win32gui.GetAncestor(win32gui.WindowFromPoint(point), win32con.GA_ROOT)
+        if win32gui.GetForegroundWindow() != window_handle or under != window_handle:
+            raise RuntimeError("Another window covers that point. Nothing was clicked.")
+        win32api.SetCursorPos(point)
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
 
     def verify(self, action, before, after, element, receipt):
         kind = action.type.value
@@ -211,6 +251,7 @@ class AgentRuntime:
         self.executor = ActionExecutor(self.screen, DesktopAdapter(self.screen), self.emit)
         self._events = None
         self.watcher = None  # InputWatcher, attached by the UI
+        self.stream = ScreenStream(self.screen)
         self.plan_active = False
 
     def emit(self, event):
@@ -259,6 +300,7 @@ class AgentRuntime:
         action = Action.from_dict(payload)
         with self._watching():
             result = self.executor.execute(action, on_approved=None)
+        self._mark_point(action, result)
         return json.dumps(asdict_result(result), ensure_ascii=False)
 
     def run_plan(self, steps, dry_run=False):
@@ -289,6 +331,7 @@ class AgentRuntime:
                     self.emit({"step": index + 1, "total": total, "reason": action.reason})
                     result = self.executor.execute(
                         action, on_approved=self._resume_after(actions, index, control))
+                    self._mark_point(action, result)
                     if result.status != "completed":
                         status, message = result.status, result.message
                         break
@@ -319,6 +362,24 @@ class AgentRuntime:
         finally:
             if self.watcher:
                 self.watcher.stop()
+
+    def _mark_point(self, action, result):
+        """Show where a point click would land while the user decides."""
+        if action.type.value != "ClickPoint" or result.status != "confirmation":
+            return
+        context = self.screen.observe()
+        x, y = self.executor.adapter.point_on_screen(action, context.window_handle)
+        self.emit({"annotate": {"bounds": (x - 14, y - 14, x + 14, y + 14), "shape": "circle",
+                                "caption": "Click here? Confirm on the assistant.", "seconds": 45}})
+
+    def point(self, target, caption="", shape="box"):
+        """Show me: mark a control on screen without touching it."""
+        context = self.screen.observe(force=True)
+        if context.privacy_flags:
+            return "Screen context is off or protected. Enable sharing first."
+        element = resolve_reference(context, target)
+        self.emit({"annotate": {"bounds": element.bounds, "shape": shape, "caption": caption, "seconds": 8}})
+        return f"Pointed at {element.name or element.role}. Nothing was clicked."
 
     def begin_request(self):
         """Only fresh user input may release the stop latch; a model tool cannot."""

@@ -1491,6 +1491,25 @@ class AssistantWorkerLive:
                 )
             )
 
+    async def _stream_screen(self):
+        """Send changed screen pictures while the user has live screen turned on."""
+        from core.agent_runtime import get_runtime
+        from core.resource_governor import get_resource_governor
+        loop = asyncio.get_event_loop()
+        while True:
+            stream = get_runtime().stream
+            await asyncio.sleep(stream.interval(get_resource_governor().get_effective_policy()))
+            if not stream.enabled or not self._awake or self.session is None:
+                continue
+            frame = await loop.run_in_executor(None, stream.next_frame)
+            if not frame or frame[1] != get_runtime().screen.generation:
+                continue  # sharing changed while capturing: drop the picture
+            try:
+                await self.session.send_realtime_input(
+                    video=get_genai_types().Blob(data=frame[0], mime_type="image/jpeg"))
+            except Exception as exc:
+                print(f"[Vision] Live screen frame not sent: {exc}")
+
     async def _listen_audio(self):
         print("[ASSISTANT] 🎤 Mic started")
         loop = asyncio.get_event_loop()
@@ -2537,6 +2556,7 @@ class AssistantWorkerLive:
                     self._reconnect_event.clear()  # ignore requests from before this session
                     tg.create_task(self._watch_reconnect())
                     tg.create_task(self._send_realtime())
+                    tg.create_task(self._stream_screen())
                     tg.create_task(self._listen_audio())
                     tg.create_task(self._receive_audio())
                     tg.create_task(self._play_audio())

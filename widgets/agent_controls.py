@@ -13,6 +13,7 @@ from core.screen_context import ScreenScope
 from widgets.voice_orb import VoiceOrbWidget as VoiceSurface
 from theme import C, set_theme
 from widgets.action_overlay import ActionOverlay
+from widgets.annotation_overlay import AnnotationOverlay
 
 
 def button(text, callback, parent=None):
@@ -140,6 +141,7 @@ class AgentControls(QObject):
         layout.addWidget(self.resource_status)
         self.floating = FloatingVoice(self)
         self.highlight = ActionOverlay()
+        self.marks = AnnotationOverlay()
         # Keep the controller independent when the main window is minimized,
         # while still releasing both top-level tools with their owning window.
         floating, highlight = self.floating, self.highlight
@@ -150,6 +152,7 @@ class AgentControls(QObject):
         self.destroyed.connect(detach_listener)
         window.destroyed.connect(floating.deleteLater)
         window.destroyed.connect(highlight.deleteLater)
+        window.destroyed.connect(self.marks.deleteLater)
         self.show_highlights = False
         self.timer = QTimer(self)
         self.timer.setInterval(2000)
@@ -176,6 +179,8 @@ class AgentControls(QObject):
         self.apply_policy(self.governor.get_effective_policy())
         self.governor.start_monitoring()
         preferences = QSettings("AssistantWorker", "DesktopAgent")
+        self.runtime.stream.enabled = preferences.value("live_screen", False, type=bool)
+        self.runtime.executor.adapter.point_clicks = preferences.value("point_clicks", False, type=bool)
         for key, attribute in (("excluded_processes", "excluded_processes"), ("excluded_windows", "excluded_windows")):
             value = preferences.value(key)
             if value is not None:
@@ -202,6 +207,7 @@ class AgentControls(QObject):
             self.runtime.listeners.remove(self._runtime_listener)
         self.floating.hide()
         self.highlight.hide()
+        self.marks.hide()
 
     def apply_policy(self, policy):
         self.timer.setInterval(policy.observation_interval_ms)
@@ -261,6 +267,10 @@ class AgentControls(QObject):
                 self.observe()
         if "context" in event:
             self.receive_context(event["context"])
+        if "annotate" in event:
+            self.marks.annotate(**event["annotate"])
+        if event.get("state") in ("stop", "take over") or event.get("scope") == ScreenScope.OFF.value:
+            self.marks.clear()
         if "step" in event:
             self.task_controls.show()
             self.activity.setText("\n".join(
@@ -320,6 +330,12 @@ class AgentControls(QObject):
         highlights = QCheckBox("Show brief action highlights")
         highlights.setChecked(self.show_highlights)
         layout.addRow(highlights)
+        live = QCheckBox("Send live screen pictures during voice sessions (current window only)")
+        live.setChecked(self.runtime.stream.enabled)
+        layout.addRow(live)
+        points = QCheckBox("Allow point clicks where an app exposes no controls (always asks first)")
+        points.setChecked(self.runtime.executor.adapter.point_clicks)
+        layout.addRow(points)
         layout.addRow(QLabel("Screen sharing starts off each session. Screenshots are not saved.\nExclusions use window titles/process names; review before sharing."))
         layout.addRow(button("Clear current context", self.runtime.screen.clear))
         layout.addRow(button("Stop sharing", lambda: self.runtime.set_scope(ScreenScope.OFF)))
@@ -339,6 +355,10 @@ class AgentControls(QObject):
             self.window._voice_orb.set_reduce_motion(reduced.isChecked())
             self.floating.orb.set_reduce_motion(reduced.isChecked())
             self.show_highlights = highlights.isChecked()
+            self.runtime.stream.enabled = live.isChecked()
+            self.runtime.executor.adapter.point_clicks = points.isChecked()
+            settings.setValue("live_screen", live.isChecked())
+            settings.setValue("point_clicks", points.isChecked())
             self.runtime.set_scope(scope.currentText())
             dialog.accept()
         layout.addRow(button("Apply", save))

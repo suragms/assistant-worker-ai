@@ -60,6 +60,7 @@ class ActionType(str, Enum):
     TAKE_SCREENSHOT = "Screenshot"
     SCREENSHOT = "Screenshot"
     RUN_COMMAND = "RunCommand"
+    CLICK_POINT = "ClickPoint"
     LAUNCH_TERMINAL = "LaunchTerminal"
 
     # PascalCase aliases for backward compatibility with existing tests
@@ -188,7 +189,7 @@ class AgentAction:
     def is_retry_safe(self) -> bool:
         """Determines if the action is safe and idempotent to retry automatically."""
         kind = self.type.value if isinstance(self.type, ActionType) else str(self.type)
-        if kind in ("DeleteFile", "RunCommand", "Paste", "DragDrop"):
+        if kind in ("ClickPoint", "DeleteFile", "RunCommand", "Paste", "DragDrop"):
             return False
         if self.risk_level and self.risk_level >= RiskLevel.HIGH:
             return False
@@ -224,7 +225,7 @@ def classify_risk(action: AgentAction, element: Optional[Element] = None) -> Ris
     kind = action.type.value if isinstance(action.type, ActionType) else str(action.type)
     if kind in ("RunCommand", "LAUNCH_TERMINAL"):
         return RiskLevel.CRITICAL
-    if kind in ("DeleteFile", "CloseApplication", "BrowserType", "Paste", "Hotkey", "PressKey", "DragDrop"):
+    if kind in ("ClickPoint", "DeleteFile", "CloseApplication", "BrowserType", "Paste", "Hotkey", "PressKey", "DragDrop"):
         return RiskLevel.HIGH
     if element and getattr(element, "password", False):
         return RiskLevel.CRITICAL
