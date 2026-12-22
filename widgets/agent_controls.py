@@ -3,15 +3,17 @@ from __future__ import annotations
 from collections import deque
 import weakref
 
-from PyQt6.QtCore import Qt, QObject, QTimer, QSettings, pyqtSignal, QPoint, QRunnable, QThreadPool
-from PyQt6.QtGui import QCursor, QFont
+from PyQt6.QtCore import Qt, QObject, QTimer, QSettings, pyqtSignal, QPoint, QRunnable, QThreadPool, QRectF
+from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-                             QDialog, QComboBox, QLineEdit, QFormLayout, QCheckBox, QApplication, QTextEdit)
+                             QDialog, QApplication, QTextEdit)
 from core.agent_runtime import get_runtime
 from core.takeover import InputWatcher
 from core.screen_context import ScreenScope
-from widgets.ai_provider_dialog import open_ai_provider_dialog
+from widgets import motion
 from widgets.command_bar import CommandBar
+from widgets.privacy_dialog import SCOPES, PrivacyDialog
+from widgets.ui_kit import label, paint_card, push, sheet
 from widgets.voice_orb import VoiceOrbWidget as VoiceSurface
 from theme import C, set_theme
 from widgets.action_overlay import ActionOverlay
@@ -37,36 +39,79 @@ class Work(QRunnable):
 
 
 class FloatingVoice(QWidget):
+    """Small always-on-top card: the orb, what it is doing, and what is shared."""
+
     def __init__(self, controller):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
                          Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.controller = controller
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle("Assistant Worker voice controller")
-        self.setStyleSheet(f"background:{C.PANEL}; color:{C.TEXT}; border-radius:12px;")
+        self.setStyleSheet(sheet())
         self._drag = None
+        self._fade = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        self.label = QLabel("Assistant Worker · Ready")
-        self.label.setFont(QFont("Segoe UI", 11))
-        layout.addWidget(self.label)
-        self.sharing = QLabel(ScreenScope.OFF.value)
-        layout.addWidget(self.sharing)
+        layout.setContentsMargins(24, 20, 24, 24)
+        layout.setSpacing(8)
+        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetFixedSize)
+        top = QHBoxLayout()
+        top.setSpacing(12)
         self.orb = VoiceSurface()
         self.orb.setFixedSize(80, 80)
-        layout.addWidget(self.orb, alignment=Qt.AlignmentFlag.AlignCenter)
-        row = QHBoxLayout()
-        row.addWidget(button("Mic", controller.window._toggle_mute))
-        row.addWidget(button("Screen", controller.settings))
-        row.addWidget(button("Keyboard", controller.keyboard))
-        row.addWidget(button("Stop", controller.stop))
-        row.addWidget(button("Compact", self.collapse))
-        layout.addLayout(row)
+        top.addWidget(self.orb)
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        words.addStretch()
+        self.label = label("Ready", "title")
+        self.label.setMinimumWidth(172)  # room for "Sharing: current window"
+        words.addWidget(self.label)
+        self.sharing = label(ScreenScope.OFF.value.capitalize(), "hint")
+        self.sharing.setWordWrap(False)
+        words.addWidget(self.sharing)
+        words.addStretch()
+        top.addLayout(words, 1)
+        # Stop stays reachable in the compact form too.
+        top.addWidget(push("Stop", controller.stop, "danger"))
+        self.compact = push("Compact", self.collapse)
+        top.addWidget(self.compact)
+        layout.addLayout(top)
+        self.extras = QWidget()
+        row = QHBoxLayout(self.extras)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        for text, callback in (("Mic", controller.window._toggle_mute), ("Screen", controller.settings),
+                               ("Keyboard", controller.keyboard)):
+            row.addWidget(push(text, callback), 1)
+        layout.addWidget(self.extras)
         self.adjustSize()
 
     def collapse(self):
-        self.orb.setVisible(not self.orb.isVisible())
+        smaller = not self.extras.isHidden()
+        self.extras.setVisible(not smaller)
+        self.compact.setText("Expand" if smaller else "Compact")
+        self.compact.setAccessibleName(self.compact.text())
         self.adjustSize()
+
+    def show_sharing(self, scope):
+        """Sharing is always named in words, and stands out while it is on."""
+        on = scope != ScreenScope.OFF.value
+        self.sharing.setText(f"Sharing: {SCOPES[ScreenScope(scope)][0].lower()}" if on else "Screen off")
+        self.sharing.setProperty("role", "live" if on else "hint")
+        self.sharing.setStyleSheet(f"color: {C.ACC}; font: 600 9pt 'Segoe UI';" if on else "")
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        try:
+            paint_card(painter, QRectF(self.rect()).adjusted(8, 7, -8, -9), 18)
+        finally:
+            painter.end()
+
+    def hideEvent(self, event):
+        motion.stop(self._fade)
+        self._fade = None
+        self.setWindowOpacity(1.0)
+        super().hideEvent(event)
 
     def reveal(self):
         settings = QSettings("AssistantWorker", "DesktopAgent")
@@ -78,7 +123,11 @@ class FloatingVoice(QWidget):
             point = QPoint(area.center().x()-self.width()//2, area.bottom()-self.height()-32)
         self.move(max(area.left(), min(point.x(), area.right()-self.width())),
                   max(area.top(), min(point.y(), area.bottom()-self.height())))
+        if self.isVisible():
+            return
+        self.setWindowOpacity(0.0)
         self.show()
+        self._fade = motion.animate(self, 160, self.setWindowOpacity)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -192,9 +241,14 @@ class AgentControls(QObject):
         reduced = preferences.value("reduce_motion", False, type=bool)
         self.runtime.screen.policy.exclude_private = preferences.value("exclude_private", True, type=bool)
         set_theme(preferences.value("theme", "Dark"))
-        window._voice_orb.set_reduce_motion(reduced)
-        self.floating.orb.set_reduce_motion(reduced)
+        self.set_reduce_motion(reduced)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
+
+    def set_reduce_motion(self, enabled):
+        """One preference for the orbs, the command bar, the marks and the dialogs."""
+        motion.set_reduced(enabled)
+        self.window._voice_orb.set_reduce_motion(enabled)
+        self.floating.orb.set_reduce_motion(enabled)
 
     def shutdown(self):
         self.timer.stop()
@@ -263,7 +317,7 @@ class AgentControls(QObject):
     def receive(self, event):
         if "scope" in event:
             self.chip.setText(event["scope"].capitalize())
-            self.floating.sharing.setText(event["scope"])
+            self.floating.show_sharing(event["scope"])
             if event["scope"] == ScreenScope.OFF.value:
                 self.timer.stop()
             else:
@@ -299,77 +353,13 @@ class AgentControls(QObject):
                 self.window._apply_state("ERROR" if state in ("failed", "unverified") else "READY")
 
     def voice_state(self, state):
-        self.floating.label.setText(f"Assistant Worker · {state.capitalize()}")
+        self.floating.label.setText(state.capitalize())
         self.floating.orb.set_state(state)
 
     def settings(self):
-        dialog = QDialog(self.window)
-        dialog.setWindowTitle("Screen & privacy")
-        dialog.setMinimumWidth(460)
-        layout = QFormLayout(dialog)
-        scope = QComboBox()
-        scope.addItems([s.value for s in ScreenScope])
-        scope.setCurrentText(self.runtime.screen.scope.value)
-        scope.setAccessibleName("Screen sharing scope")
-        layout.addRow("Sharing", scope)
-        policy = self.runtime.screen.policy
-        processes = QLineEdit(", ".join(policy.excluded_processes))
-        titles = QLineEdit(", ".join(policy.excluded_windows))
-        layout.addRow("Excluded apps (patterns)", processes)
-        layout.addRow("Excluded windows", titles)
-        private = QCheckBox("Exclude private browser windows")
-        private.setChecked(policy.exclude_private)
-        layout.addRow(private)
-        reduced = QCheckBox("Reduce motion")
-        reduced.setChecked(self.window._voice_orb._reduce_motion)
-        layout.addRow(reduced)
-        appearance = QComboBox()
-        appearance.addItems(["Dark", "Light", "System"])
-        appearance.setCurrentText(QSettings("AssistantWorker", "DesktopAgent").value("theme", "Dark"))
-        layout.addRow("Appearance", appearance)
-        performance = QComboBox()
-        performance.addItems(["AUTO", "ECO", "BALANCED", "PERFORMANCE"])
-        performance.setCurrentText(QSettings("AssistantWorker", "DesktopAgent").value("performance_mode", "AUTO"))
-        layout.addRow("Performance profile", performance)
-        layout.addRow(QLabel("Profile changes apply immediately. Restart to apply all memory settings."))
-        highlights = QCheckBox("Show brief action highlights")
-        highlights.setChecked(self.show_highlights)
-        layout.addRow(highlights)
-        live = QCheckBox("Send live screen pictures during voice sessions (current window only)")
-        live.setChecked(self.runtime.stream.enabled)
-        layout.addRow(live)
-        points = QCheckBox("Allow point clicks where an app exposes no controls (always asks first)")
-        points.setChecked(self.runtime.executor.adapter.point_clicks)
-        layout.addRow(points)
-        layout.addRow(QLabel("Screen sharing starts off each session. Screenshots are not saved.\nExclusions use window titles/process names; review before sharing."))
-        layout.addRow(button("AI provider…", lambda: open_ai_provider_dialog(
-            self.window, getattr(self.window, "on_ai_provider_changed", None))))
-        layout.addRow(button("Clear current context", self.runtime.screen.clear))
-        layout.addRow(button("Stop sharing", lambda: self.runtime.set_scope(ScreenScope.OFF)))
-        def save():
-            policy.excluded_processes = tuple(v.strip() for v in processes.text().split(",") if v.strip())
-            policy.excluded_windows = tuple(v.strip() for v in titles.text().split(",") if v.strip())
-            policy.exclude_private = private.isChecked()
-            settings = QSettings("AssistantWorker", "DesktopAgent")
-            settings.setValue("excluded_processes", "\n".join(policy.excluded_processes))
-            settings.setValue("excluded_windows", "\n".join(policy.excluded_windows))
-            settings.setValue("reduce_motion", reduced.isChecked())
-            settings.setValue("exclude_private", private.isChecked())
-            settings.setValue("theme", appearance.currentText())
-            settings.setValue("performance_mode", performance.currentText())
-            self.governor.set_mode(performance.currentText())
-            set_theme(appearance.currentText())
-            self.window._voice_orb.set_reduce_motion(reduced.isChecked())
-            self.floating.orb.set_reduce_motion(reduced.isChecked())
-            self.show_highlights = highlights.isChecked()
-            self.runtime.stream.enabled = live.isChecked()
-            self.runtime.executor.adapter.point_clicks = points.isChecked()
-            settings.setValue("live_screen", live.isChecked())
-            settings.setValue("point_clicks", points.isChecked())
-            self.runtime.set_scope(scope.currentText())
-            dialog.accept()
-        layout.addRow(button("Apply", save))
+        dialog = PrivacyDialog(self, lambda: QSettings("AssistantWorker", "DesktopAgent"))
         dialog.exec()
+        dialog.deleteLater()
 
     def logs(self):
         dialog = QDialog(self.window)

@@ -3307,7 +3307,6 @@ class AssistantWorkerWindow(QMainWindow):
         # Voice Orb
         self._voice_orb = VoiceOrbWidget()
         self._voice_orb.setFixedSize(60, 60)
-        self._voice_orb.set_colors(C.PRI, C.PRI_DIM, C.PRI_GHO)
         self._assistant_state = "ready"
 
         central = QWidget()

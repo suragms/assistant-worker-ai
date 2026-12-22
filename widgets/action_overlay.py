@@ -1,8 +1,9 @@
 """Brief, click-through target indicator in Qt's logical monitor coordinates."""
 from PyQt6.QtCore import Qt, QTimer, QRectF
 from PyQt6.QtGui import QPainter, QColor, QPen
-from PyQt6.QtWidgets import QWidget, QApplication
+from PyQt6.QtWidgets import QWidget
 from theme import C
+from widgets.screens import screen_for
 
 
 class ActionOverlay(QWidget):
@@ -19,7 +20,7 @@ class ActionOverlay(QWidget):
     def highlight(self, bounds):
         import win32api
         info = win32api.GetMonitorInfo(win32api.MonitorFromRect(tuple(bounds)))
-        screen = next((s for s in QApplication.screens() if s.name() == info["Device"]), None)
+        screen = screen_for(info)
         if screen is None:
             return  # Never draw a misleading target on an unrecognized monitor.
         ratio = screen.devicePixelRatio()
