@@ -1,0 +1,82 @@
+"""Connects ChatAgent to the running app (kept out of main.py)."""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from core.providers import build_provider, current_provider
+from core.providers.base import ProviderError
+from core.providers.chat_agent import ChatAgent
+from memory.config_manager import load_api_keys
+
+# These only work inside a live Gemini session.
+SESSION_ONLY_TOOLS = {"screen_process"}
+
+
+def uses_other_provider() -> bool:
+    return current_provider(load_api_keys()) != "gemini"
+
+
+class ProviderBridge:
+    def __init__(self, app, declarations):
+        self.app = app
+        self.declarations = declarations  # callable returning the tool declarations
+        self._generation = None
+        self.agent = ChatAgent(self._run_tool, self._cancelled)
+
+    def submit(self, text: str) -> None:
+        """Thread-safe entry point for typed or locally recognised text."""
+        loop = getattr(self.app, "_loop", None)
+        if loop:
+            asyncio.run_coroutine_threadsafe(self.handle(text), loop)
+        else:
+            self.app.ui.write_log("SYS: Still starting up — try again in a moment.")
+
+    async def handle(self, text: str) -> None:
+        if not self.agent.busy:
+            self._generation = getattr(self.app, "_tool_generation", 0)
+        try:
+            provider = build_provider(load_api_keys())
+            tools = [d for d in self.declarations() if d["name"] not in SESSION_ONLY_TOOLS]
+            from core.resource_governor import get_resource_governor
+            policy = get_resource_governor().get_effective_policy()
+            self.app.ui.set_state("THINKING")
+            reply = await self.agent.ask(provider, text, tools, name=self.app._asst_name,
+                                         image=await asyncio.to_thread(self._screen_picture),
+                                         max_turns=policy.history_turns)
+        except asyncio.CancelledError:
+            reply = "Stopped."
+        except ProviderError as exc:
+            reply = str(exc)
+        except Exception as exc:  # never lose the run loop to one bad request
+            reply = f"That request failed ({type(exc).__name__})."
+        self._say(reply or "Done.")
+
+    def _screen_picture(self):
+        """The shared window, only when the user opted in to sending pictures."""
+        from core.agent_runtime import get_runtime
+        from core.screen_context import ScreenScope
+        runtime = get_runtime()
+        if not runtime.stream.enabled or runtime.screen.scope != ScreenScope.WINDOW:
+            return None
+        try:
+            return runtime.screen.observe(force=True, screenshot=True).screenshot
+        except Exception:
+            return None
+
+    async def _run_tool(self, call):
+        response = await self.app._execute_tool(SimpleNamespace(id=call.id, name=call.name, args=call.args))
+        data = response.response or {}
+        return data.get("result", data), data.get("status") in ("failed", "stopped")
+
+    def _cancelled(self) -> bool:
+        return getattr(self.app, "_tool_generation", 0) != self._generation
+
+    def _say(self, reply: str) -> None:
+        line = f"{self.app._asst_name}: {reply}"
+        self.app.ui.write_log(line)
+        self.app.ui.set_transcript(line)
+        if getattr(self.app, "_offline_active", False):
+            self.app._offline_voice.speak(reply, int(self.app._target_volume * 100))
+        if not self.app.ui.muted:
+            self.app.ui.set_state("LISTENING")

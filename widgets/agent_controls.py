@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLa
 from core.agent_runtime import get_runtime
 from core.takeover import InputWatcher
 from core.screen_context import ScreenScope
+from widgets.ai_provider_dialog import open_ai_provider_dialog
 from widgets.voice_orb import VoiceOrbWidget as VoiceSurface
 from theme import C, set_theme
 from widgets.action_overlay import ActionOverlay
@@ -337,6 +338,8 @@ class AgentControls(QObject):
         points.setChecked(self.runtime.executor.adapter.point_clicks)
         layout.addRow(points)
         layout.addRow(QLabel("Screen sharing starts off each session. Screenshots are not saved.\nExclusions use window titles/process names; review before sharing."))
+        layout.addRow(button("AI provider…", lambda: open_ai_provider_dialog(
+            self.window, getattr(self.window, "on_ai_provider_changed", None))))
         layout.addRow(button("Clear current context", self.runtime.screen.clear))
         layout.addRow(button("Stop sharing", lambda: self.runtime.set_scope(ScreenScope.OFF)))
         def save():

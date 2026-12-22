@@ -6099,7 +6099,9 @@ class AssistantWorkerWindow(QMainWindow):
         if not API_FILE.exists(): return False
         try:
             d = json.loads(API_FILE.read_text(encoding="utf-8"))
-            return bool(d.get("os_system")) and (d.get("voice_mode") == "offline" or bool(d.get("gemini_api_key")))
+            other_provider = d.get("ai_provider") in ("openai", "claude", "ollama")
+            return bool(d.get("os_system")) and (
+                d.get("voice_mode") == "offline" or other_provider or bool(d.get("gemini_api_key")))
         except Exception:
             return False
 

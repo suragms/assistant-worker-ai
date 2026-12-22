@@ -115,6 +115,7 @@ from memory.config_manager     import (
     get_tts_volume, get_voice_mode, save_voice_mode,
 )
 from core.offline_fallback        import OfflineFallbackManager
+from core.providers.bridge   import ProviderBridge, uses_other_provider
 from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
 from core                      import undo as undo_stack
@@ -673,6 +674,11 @@ class AssistantWorkerLive:
         )
         self._offline_active      = False
         self._reconnect_event: asyncio.Event | None = None
+        self._providers = ProviderBridge(self, self._tool_declarations)
+        window = getattr(self.ui, "_win", None)
+        if window is not None:
+            window.on_ai_provider_changed = lambda: self.request_reconnect(
+                keep_context=False, reason="AI provider")
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
 
         # ── Session resumption ─────────────────────────────────────────
@@ -940,6 +946,11 @@ class AssistantWorkerLive:
         manual = self._dashboard.get_manual_url()
         return url, key, f"{url}/auto-login?key={key}", manual
 
+    def _tool_declarations(self) -> list:
+        return (TOOL_DECLARATIONS
+                + self._action_registry.get_tool_declarations()
+                + self._plugin_registry.get_tool_declarations())
+
     def _on_text_command(self, text: str):
         if self._stopped.is_set():
             return
@@ -953,6 +964,12 @@ class AssistantWorkerLive:
             self.ui.set_transcript(f"{self._asst_name}: {local_reply}")
             if self._offline_active:
                 self._offline_voice.speak(local_reply, int(self._target_volume * 100))
+            return
+        if uses_other_provider():
+            if self._wake_enabled and not self._awake:
+                self.ui.write_log(f"SYS: I'm asleep — say 'Hey {self._asst_name}' or tap WAKE NOW first.")
+                return
+            self._providers.submit(text)
             return
         if not self._loop or not self.session or getattr(self, "_offline_active", False):
             # Process via safe offline fallback manager
@@ -1158,9 +1175,7 @@ class AssistantWorkerLive:
         # the host, the capability list from the registries that were just
         # discovered. Rename the assistant, add a plugin or move to another OS
         # and this follows without anyone editing a prompt.
-        _all_decls = (TOOL_DECLARATIONS
-                      + self._action_registry.get_tool_declarations()
-                      + self._plugin_registry.get_tool_declarations())
+        _all_decls = self._tool_declarations()
         _names = {(d.get("name") if isinstance(d, dict) else getattr(d, "name", ""))
                   for d in _all_decls}
         sys_prompt = _render_prompt(sys_prompt, {
@@ -2460,18 +2475,23 @@ class AssistantWorkerLive:
             try:
                 voice_mode = get_voice_mode()
                 self._voice_mode = voice_mode
-                if voice_mode == "offline":
+                # Other providers use the same local speech path as offline mode.
+                if voice_mode == "offline" or uses_other_provider():
                     if self._wake_enabled:
                         await asyncio.to_thread(self._ensure_wake_detector)
                     self._offline_voice.start()
                     self._offline_active = True
                     self.ui.set_cloud_mode("OFFLINE")
                     self.ui.set_state("READY")
-                    self.ui.write_log(f"SYS: {self._asst_name} running in OFFLINE mode.")
+                    if uses_other_provider():
+                        self.ui.write_log("SYS: Speech is recognised on this PC; requests go to your chosen AI provider.")
+                    else:
+                        self.ui.write_log(f"SYS: {self._asst_name} running in OFFLINE mode.")
                     if not getattr(self, "_briefing_done", False):
                         self._briefing_done = True
                         asyncio.create_task(self._send_startup_briefing())
-                    while get_voice_mode() == "offline":
+                    while not self._stopped.is_set() and (
+                            get_voice_mode() == "offline" or uses_other_provider()):
                         await asyncio.sleep(1.0)
                     await self._stop_offline_voice()
                     self._offline_active = False
@@ -2816,7 +2836,7 @@ def main():
     assistant_worker_ref = [None]
 
     def runner():
-        if get_voice_mode() != "offline":
+        if get_voice_mode() != "offline" and not uses_other_provider():
             ui.wait_for_api_key()
         assistant_worker = AssistantWorkerLive(ui)
         assistant_worker_ref[0] = assistant_worker

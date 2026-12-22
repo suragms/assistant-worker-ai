@@ -350,6 +350,14 @@ def _patch_config(**fields) -> None:
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
 
+AI_SETTING_NAMES = ("ai_provider", "openai_api_key", "openai_model", "openai_url",
+                    "anthropic_api_key", "claude_model", "ollama_model", "ollama_url")
+
+
+def save_ai_settings(values: dict) -> None:
+    _patch_config(**{k: str(v).strip() for k, v in values.items() if k in AI_SETTING_NAMES})
+
+
 def get_voice_mode() -> str:
     """Return voice mode: 'automatic', 'cloud', or 'offline'."""
     v = str(load_api_keys().get("voice_mode", "automatic")).strip().lower()
