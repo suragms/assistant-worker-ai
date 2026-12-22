@@ -12,6 +12,7 @@ import time
 from urllib.parse import urlparse
 
 from core.agent_actions import Action, ActionExecutor, ActionType, RiskLevel, TaskControl
+from core import routines, window_commands
 from core.screen_stream import ScreenStream
 from core.screen_context import ScreenContextEngine, ScreenScope, resolve_reference
 
@@ -253,6 +254,7 @@ class AgentRuntime:
         self.watcher = None  # InputWatcher, attached by the UI
         self.stream = ScreenStream(self.screen)
         self.plan_active = False
+        self.last_steps = []  # last verified task, so it can be saved as a routine
 
     def emit(self, event):
         if self.watcher and "state" in event:
@@ -301,6 +303,8 @@ class AgentRuntime:
         with self._watching():
             result = self.executor.execute(action, on_approved=None)
         self._mark_point(action, result)
+        if result.status == "completed":
+            self.last_steps = [routines.step_of(action)]
         return json.dumps(asdict_result(result), ensure_ascii=False)
 
     def run_plan(self, steps, dry_run=False):
@@ -336,14 +340,20 @@ class AgentRuntime:
                         status, message = result.status, result.message
                         break
                     done = index + 1
+                if done == total:
+                    self.last_steps = [routines.step_of(a) for a in actions]
         finally:
             self.plan_active = False
         return {"status": status, "completed_steps": done, "total_steps": total, "message": message}
 
     def _resume_after(self, actions, index, control):
         def resume(result):
-            if result.status == "completed" and not control.cancelled.is_set() and index + 1 < len(actions):
+            if result.status != "completed" or control.cancelled.is_set():
+                return
+            if index + 1 < len(actions):
                 self._run_steps(actions, index + 1)
+            else:
+                self.last_steps = [routines.step_of(a) for a in actions]
         return resume
 
     def _wait_to_continue(self, control):
@@ -381,6 +391,29 @@ class AgentRuntime:
         self.emit({"annotate": {"bounds": element.bounds, "shape": shape, "caption": caption, "seconds": 8}})
         return f"Pointed at {element.name or element.role}. Nothing was clicked."
 
+    def run_routine(self, name):
+        steps = routines.get(name)
+        if not steps:
+            return f"There is no routine called '{name}'. " + routines.describe()
+        return self.run_plan(steps)
+
+    def _routine_command(self, command):
+        """'save routine x', 'run routine x', 'delete routine x', 'list routines'."""
+        if command == "list routines":
+            return routines.describe()
+        verb, separator, name = command.partition(" routine ")
+        if not separator or verb not in ("save", "run", "delete"):
+            return ""
+        if verb == "save":
+            return routines.save(name, self.last_steps)
+        if verb == "delete":
+            return routines.delete(name)
+        if not routines.get(name):
+            return f"There is no routine called '{name}'. " + routines.describe()
+        # Off this thread: a routine can take a while and may wait on a pause.
+        threading.Thread(target=self.run_routine, args=(name,), daemon=True).start()
+        return f"Running routine '{name}'."
+
     def begin_request(self):
         """Only fresh user input may release the stop latch; a model tool cannot."""
         if self.executor._lock.locked():
@@ -391,9 +424,15 @@ class AgentRuntime:
 
     def local_text(self, text):
         """Deterministic context references available with and without cloud reasoning."""
-        command = text.strip().lower().rstrip(".!?")
+        command = window_commands.normalize(text)
         if self.executor.control.cancelled.is_set():
             return "Automation stopped. A new user request is required."
+        reply = self._routine_command(command)
+        if reply:
+            return reply
+        layout = window_commands.layout_for(command)
+        if layout:
+            return window_commands.arrange(layout)
         self.memory.check()
         if command in ("open downloads", "open documents"):
             folder = Path.home() / ("Downloads" if "downloads" in command else "Documents")

@@ -999,7 +999,8 @@ class AssistantWorkerLive:
     def _agent_control_command(self, text):
         from core.agent_runtime import get_runtime
         runtime = get_runtime()
-        command = text.strip().lower().rstrip(".!?")
+        from core.window_commands import normalize
+        command = normalize(text)
         if command in ("stop", "stop it", "take over", "pause", "wait", "continue", "resume"):
             command = {"stop it": "stop", "wait": "pause"}.get(command, command)
             runtime.control(command)

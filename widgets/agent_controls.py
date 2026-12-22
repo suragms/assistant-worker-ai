@@ -11,6 +11,7 @@ from core.agent_runtime import get_runtime
 from core.takeover import InputWatcher
 from core.screen_context import ScreenScope
 from widgets.ai_provider_dialog import open_ai_provider_dialog
+from widgets.command_bar import CommandBar
 from widgets.voice_orb import VoiceOrbWidget as VoiceSurface
 from theme import C, set_theme
 from widgets.action_overlay import ActionOverlay
@@ -143,6 +144,8 @@ class AgentControls(QObject):
         self.floating = FloatingVoice(self)
         self.highlight = ActionOverlay()
         self.marks = AnnotationOverlay()
+        self.command_bar = CommandBar(window)
+        window.destroyed.connect(self.command_bar.deleteLater)
         # Keep the controller independent when the main window is minimized,
         # while still releasing both top-level tools with their owning window.
         floating, highlight = self.floating, self.highlight
@@ -195,6 +198,7 @@ class AgentControls(QObject):
 
     def shutdown(self):
         self.timer.stop()
+        self.command_bar.shutdown()
         if self.runtime.watcher:
             self.runtime.watcher.stop()
             self.runtime.watcher = None
