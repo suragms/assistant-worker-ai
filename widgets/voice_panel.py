@@ -53,7 +53,6 @@ def build_voice_panel(self, file_drop_factory) -> QWidget:
     orb_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
     self._voice_orb.setFixedSize(100, 100)
-    self._voice_orb.set_colors(C.PRI, C.PRI_DIM, C.PRI_GHO)
     orb_lay.addWidget(self._voice_orb, alignment=Qt.AlignmentFlag.AlignCenter)
     lay.addWidget(orb_container)
 

@@ -4,9 +4,10 @@ from __future__ import annotations
 from typing import Optional, Tuple, Union
 from PyQt6.QtCore import Qt, QTimer, QRectF
 from PyQt6.QtGui import QPainter, QColor, QPen
-from PyQt6.QtWidgets import QWidget, QApplication
+from PyQt6.QtWidgets import QWidget
 
 from theme import C
+from widgets.screens import screen_for
 
 
 class ActionHighlight(QWidget):
@@ -55,7 +56,7 @@ class ActionHighlight(QWidget):
         try:
             import win32api
             info = win32api.GetMonitorInfo(win32api.MonitorFromRect((left, top, right, bottom)))
-            screen = next((s for s in QApplication.screens() if s.name() == info["Device"]), None)
+            screen = screen_for(info)
             if screen is not None:
                 ratio = screen.devicePixelRatio()
                 origin = info["Monitor"]

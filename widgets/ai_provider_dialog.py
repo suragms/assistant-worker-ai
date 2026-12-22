@@ -1,75 +1,193 @@
 """Pick the AI provider, its model and key."""
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QComboBox, QDialog, QFormLayout, QLabel, QLineEdit, QMessageBox, QPushButton
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtWidgets import (QButtonGroup, QDialog, QLineEdit, QRadioButton, QStackedWidget,
+                             QVBoxLayout, QWidget)
 
 from core.providers import NAMES, current_provider, ollama_allowed
 from memory.config_manager import load_api_keys, save_ai_settings
+from theme import C
+from widgets.ui_kit import field, ink_on, label, push, row, sheet
+
+# provider: (what to expect, key setting or "", [(label, setting, placeholder)])
+PROVIDERS = {
+    "gemini": ("Real-time voice.", "gemini_api_key", []),
+    "openai": ("Speech is recognised on this PC, then sent as text. Slower replies.", "openai_api_key",
+               [("Model", "openai_model", "model name from your account"),
+                ("Server", "openai_url", "https://api.openai.com")]),
+    "claude": ("Speech is recognised on this PC, then sent as text. Slower replies.", "anthropic_api_key",
+               [("Model", "claude_model", "claude-opus-5-6")]),
+    "ollama": ("Runs on this PC or your own server. No key needed.", "",
+               [("Model", "ollama_model", "model you have pulled"),
+                ("Server", "ollama_url", "http://localhost:11434")]),
+}
 
 
-def open_ai_provider_dialog(parent, on_change=None) -> None:
-    config = load_api_keys()
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("AI provider")
-    dialog.setMinimumWidth(460)
-    layout = QFormLayout(dialog)
+class ProviderRow(QRadioButton):
+    """A radio button drawn as a full-width row with a description and key status."""
 
-    provider = QComboBox()
-    for key, label in NAMES.items():
-        provider.addItem(label, key)
-    provider.setCurrentIndex(provider.findData(current_provider(config)))
-    layout.addRow("Provider", provider)
+    def __init__(self, name, hint, status):
+        super().__init__(name)
+        self.hint, self.status = hint, status
+        self.setAccessibleDescription(f"{hint} {status}".strip())
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(58)
 
-    def field(label, name, placeholder=""):
-        edit = QLineEdit(str(config.get(name, "")))
-        edit.setPlaceholderText(placeholder)
-        layout.addRow(label, edit)
-        return edit
+    def sizeHint(self):
+        return QSize(440, 58)
 
-    def secret(label, name):
-        edit = QLineEdit()
-        edit.setEchoMode(QLineEdit.EchoMode.Password)
-        edit.setPlaceholderText("Saved — leave empty to keep" if config.get(name) else "Paste your key")
-        layout.addRow(label, edit)
-        return edit
+    def hitButton(self, _point):
+        return True
 
-    fields = {
-        "openai_api_key": secret("OpenAI key", "openai_api_key"),
-        "openai_model": field("OpenAI model", "openai_model", "model name from your account"),
-        "openai_url": field("OpenAI server", "openai_url", "https://api.openai.com"),
-        "anthropic_api_key": secret("Claude key", "anthropic_api_key"),
-        "claude_model": field("Claude model", "claude_model", "claude-opus-5-6"),
-        "ollama_model": field("Ollama model", "ollama_model", "model you have pulled"),
-        "ollama_url": field("Ollama server", "ollama_url", "http://localhost:11434"),
-    }
-    note = QLabel("Gemini gives real-time voice (its key is set during setup).\n"
-                  "The others recognise speech on this PC, then send the text to the provider, "
-                  "so replies are slower.\nA shared screen picture is sent only if you turned "
-                  "live screen pictures on.")
-    note.setWordWrap(True)
-    layout.addRow(note)
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            area = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+            chosen = self.isChecked()
+            painter.setPen(QPen(QColor(C.PRI if chosen or self.hasFocus() else C.BORDER),
+                                2 if self.hasFocus() else 1.2))
+            painter.setBrush(QColor(C.PRI_GHO if chosen else C.PANEL2 if self.underMouse() else C.PANEL))
+            painter.drawRoundedRect(area, 10, 10)
+            dot = QPointF(area.left() + 22, area.center().y())
+            painter.setPen(QPen(QColor(C.PRI if chosen else C.TEXT_DIM), 1.5))
+            painter.setBrush(QColor(C.PRI) if chosen else Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(dot, 8, 8)
+            if chosen:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(ink_on(C.PRI)))
+                painter.drawEllipse(dot, 3, 3)
+            text = area.adjusted(44, 9, -14, -9)
+            painter.setFont(QFont("Segoe UI", 9))
+            painter.setPen(QColor(C.TEXT_DIM))
+            painter.drawText(text, Qt.AlignmentFlag.AlignBottom, self.hint)
+            painter.setPen(QColor(C.GREEN if self.status == "Key saved" else C.TEXT_DIM))
+            painter.drawText(text, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight, self.status)
+            font = QFont("Segoe UI", 10)
+            font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(font)
+            painter.setPen(QColor(C.TEXT))
+            painter.drawText(text, Qt.AlignmentFlag.AlignTop, self.text())
+        finally:
+            painter.end()
 
-    def save():
-        values = {name: edit.text().strip() for name, edit in fields.items()}
+
+class ProviderDialog(QDialog):
+    def __init__(self, parent=None, on_change=None):
+        super().__init__(parent)
+        self.on_change = on_change
+        config = load_api_keys()
+        self.setWindowTitle("AI provider")
+        self.setMinimumWidth(500)
+        self.setStyleSheet(sheet())
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(8)
+        layout.addWidget(label("AI provider", "title"))
+        layout.addWidget(label("Choose who answers. A shared screen picture is sent only if you "
+                               "turned live screen pictures on.", "hint"))
+        layout.addSpacing(4)
+
+        self.fields, self.rows = {}, {}
+        self.group, self.pages = QButtonGroup(self), QStackedWidget()
+        for number, (key, name) in enumerate(NAMES.items()):
+            hint, secret, settings = PROVIDERS[key]
+            saved = bool(config.get(secret)) if secret else False
+            option = ProviderRow(name, hint, ("Key saved" if saved else "No key yet") if secret else "")
+            self.rows[key] = option
+            self.group.addButton(option, number)
+            layout.addWidget(option)
+            self.pages.addWidget(self._page(config, key, secret, saved, settings))
+        self.group.idToggled.connect(self._choose)
+        layout.addSpacing(4)
+        layout.addWidget(self.pages)
+        self.error = label("", "error")
+        self.error.hide()
+        layout.addWidget(self.error)
+        layout.addSpacing(8)
+        save = push("Save", self.save, "primary")
+        save.setDefault(True)
+        layout.addLayout(row(push("Cancel", self.reject), save, stretch_first=True))
+        self.rows[current_provider(config)].setChecked(True)
+
+    def _page(self, config, key, secret, saved, settings):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        if key == "gemini":
+            layout.addWidget(label("Its key is set during setup, so there is nothing to fill in here.", "hint"))
+        elif secret:
+            editor = QLineEdit()
+            editor.setEchoMode(QLineEdit.EchoMode.Password)
+            editor.setPlaceholderText("Saved. Leave empty to keep it" if saved else "Paste your key")
+            layout.addWidget(label("API key"))
+            editor.setAccessibleName(f"{NAMES[key]} API key")
+            show = push("Show", lambda: None)
+            show.setCheckable(True)
+            show.setAccessibleName("Show the key you typed")
+
+            def reveal(on):
+                editor.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
+                show.setText("Hide" if on else "Show")
+            show.toggled.connect(reveal)
+            line = row(editor, show)
+            line.setStretch(0, 1)
+            layout.addLayout(line)
+            layout.addSpacing(6)
+            self.fields[secret] = editor
+        for caption, name, placeholder in settings:
+            editor = QLineEdit(str(config.get(name, "")))
+            editor.setPlaceholderText(placeholder)
+            self.fields[name] = field(layout, caption, editor)
+            layout.addSpacing(6)
+        layout.addStretch()
+        return page
+
+    def showEvent(self, event):
+        # Real field heights are known only once the style sheet has been applied.
+        for child in self.findChildren(QWidget):
+            child.ensurePolished()
+        self.pages.setMinimumHeight(max(self.pages.widget(number).sizeHint().height()
+                                        for number in range(self.pages.count())))
+        self.adjustSize()
+        super().showEvent(event)
+
+    def _choose(self, number, on):
+        if on:
+            self.pages.setCurrentIndex(number)
+            self.error.hide()
+
+    def provider(self):
+        return list(NAMES)[self.group.checkedId()]
+
+    def _fail(self, message):
+        self.error.setText(message)
+        self.error.show()
+
+    def save(self):
+        values = {name: edit.text().strip() for name, edit in self.fields.items()}
         for name in ("openai_api_key", "anthropic_api_key"):
             if not values[name]:
                 del values[name]  # keep the stored key
-        values["ai_provider"] = provider.currentData()
+        values["ai_provider"] = self.provider()
         if values["ai_provider"] == "ollama" and not ollama_allowed(values["ollama_url"]):
-            QMessageBox.warning(dialog, "Not enough memory",
-                                "A local model does not fit on this PC. Enter the address of an "
-                                "Ollama server on another computer, or choose a cloud provider.")
+            self._fail("A local model does not fit in this PC's memory. Enter the address of an Ollama "
+                       "server on another computer, or choose a cloud provider.")
             return
         try:
             save_ai_settings(values)
         except OSError:
-            QMessageBox.warning(dialog, "Not saved", "The settings file could not be written.")
+            self._fail("Not saved. The settings file could not be written.")
             return
-        dialog.accept()
-        if on_change:
-            on_change()
+        self.accept()
+        if self.on_change:
+            self.on_change()
 
-    button = QPushButton("Save")
-    button.clicked.connect(save)
-    layout.addRow(button)
+
+def open_ai_provider_dialog(parent, on_change=None) -> None:
+    dialog = ProviderDialog(parent, on_change)
     dialog.exec()
+    dialog.deleteLater()
