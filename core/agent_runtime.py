@@ -1,15 +1,17 @@
 """Desktop-agent service shared by voice tools and the Qt controller."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import threading
+import time
 from urllib.parse import urlparse
 
-from core.agent_actions import Action, ActionExecutor, ActionType, TaskControl
+from core.agent_actions import Action, ActionExecutor, ActionType, RiskLevel, TaskControl
 from core.screen_context import ScreenContextEngine, ScreenScope, resolve_reference
 
 
@@ -208,8 +210,12 @@ class AgentRuntime:
         self.listeners = []
         self.executor = ActionExecutor(self.screen, DesktopAdapter(self.screen), self.emit)
         self._events = None
+        self.watcher = None  # InputWatcher, attached by the UI
+        self.plan_active = False
 
     def emit(self, event):
+        if self.watcher and "state" in event:
+            self.watcher.detector.set_acting(event["state"] == "Acting")
         for callback in tuple(self.listeners):
             try:
                 callback(event)
@@ -240,19 +246,87 @@ class AgentRuntime:
         elif command == "pause":
             self.executor.control.pause()
         elif command in ("continue", "resume"):
+            if self.watcher:
+                self.watcher.resume()
             self.executor.control.resume()
         self.emit({"state": command})
         return command.capitalize() + "."
 
+    MAX_PLAN_STEPS = 15
+    PAUSE_LIMIT_SECONDS = 300
+
     def run(self, payload):
         action = Action.from_dict(payload)
-        result = self.executor.execute(action)
+        with self._watching():
+            result = self.executor.execute(action, on_approved=None)
         return json.dumps(asdict_result(result), ensure_ascii=False)
+
+    def run_plan(self, steps, dry_run=False):
+        """Run several actions in order, stopping at the first one not verified."""
+        if not isinstance(steps, list) or not 1 <= len(steps) <= self.MAX_PLAN_STEPS:
+            raise ValueError(f"A plan needs between 1 and {self.MAX_PLAN_STEPS} steps.")
+        actions = [Action.from_dict(step) for step in steps]  # reject bad plans before acting
+        if dry_run:
+            return json.dumps({"status": "dry_run", "steps": [
+                {"step": i, "type": a.type.value, "target": a.target_str, "reason": a.reason,
+                 "needs_confirmation": a.risk_level >= RiskLevel.HIGH}
+                for i, a in enumerate(actions, 1)]}, ensure_ascii=False)
+        if self.plan_active:
+            return json.dumps({"status": "busy", "message": "A plan is already running."})
+        return json.dumps(self._run_steps(actions, 0), ensure_ascii=False)
+
+    def _run_steps(self, actions, start):
+        control = self.executor.control
+        total, done, status, message = len(actions), start, "completed", "Every step was verified."
+        self.plan_active = True
+        try:
+            with self._watching():
+                for index in range(start, total):
+                    if not self._wait_to_continue(control):
+                        status, message = "stopped", "Stopped. No further steps will run."
+                        break
+                    action = actions[index]
+                    self.emit({"step": index + 1, "total": total, "reason": action.reason})
+                    result = self.executor.execute(
+                        action, on_approved=self._resume_after(actions, index, control))
+                    if result.status != "completed":
+                        status, message = result.status, result.message
+                        break
+                    done = index + 1
+        finally:
+            self.plan_active = False
+        return {"status": status, "completed_steps": done, "total_steps": total, "message": message}
+
+    def _resume_after(self, actions, index, control):
+        def resume(result):
+            if result.status == "completed" and not control.cancelled.is_set() and index + 1 < len(actions):
+                self._run_steps(actions, index + 1)
+        return resume
+
+    def _wait_to_continue(self, control):
+        deadline = time.monotonic() + self.PAUSE_LIMIT_SECONDS
+        while not control.resumed.wait(.05):
+            if control.cancelled.is_set() or time.monotonic() >= deadline:
+                return False
+        return control is self.executor.control and not control.cancelled.is_set()
+
+    @contextmanager
+    def _watching(self):
+        if self.watcher:
+            self.watcher.start()
+        try:
+            yield
+        finally:
+            if self.watcher:
+                self.watcher.stop()
 
     def begin_request(self):
         """Only fresh user input may release the stop latch; a model tool cannot."""
-        if not self.executor._lock.locked():
-            self.executor.control = TaskControl()
+        if self.executor._lock.locked():
+            return
+        if self.plan_active and not self.executor.control.cancelled.is_set():
+            return  # "continue" must not replace the plan's pause latch
+        self.executor.control = TaskControl()
 
     def local_text(self, text):
         """Deterministic context references available with and without cloud reasoning."""

@@ -8,6 +8,7 @@ from PyQt6.QtGui import QCursor, QFont
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
                              QDialog, QComboBox, QLineEdit, QFormLayout, QCheckBox, QApplication, QTextEdit)
 from core.agent_runtime import get_runtime
+from core.takeover import InputWatcher
 from core.screen_context import ScreenScope
 from widgets.voice_orb import VoiceOrbWidget as VoiceSurface
 from theme import C, set_theme
@@ -104,6 +105,9 @@ class AgentControls(QObject):
         self.runtime = get_runtime()
         self._runtime_listener = self.update_received.emit
         self.runtime.listeners.append(self._runtime_listener)
+        runtime_ref = self.runtime
+        self.runtime.watcher = InputWatcher(lambda: runtime_ref.control("pause"),
+                                            lambda: runtime_ref.control("stop"))
         self.update_received.connect(self.receive)
         self.observed.connect(self.receive_context)
         self._busy = False
@@ -185,6 +189,9 @@ class AgentControls(QObject):
 
     def shutdown(self):
         self.timer.stop()
+        if self.runtime.watcher:
+            self.runtime.watcher.stop()
+            self.runtime.watcher = None
         self.governor.remove_listener(self._policy_listener)
         self.governor.stop_monitoring()
         self.runtime.control("stop")
@@ -254,10 +261,15 @@ class AgentControls(QObject):
                 self.observe()
         if "context" in event:
             self.receive_context(event["context"])
+        if "step" in event:
+            self.task_controls.show()
+            self.activity.setText("\n".join(
+                [*self.history, f"Step {event['step']} of {event['total']}: {event['reason']}"]))
         if "state" in event:
             state = event["state"]
             text = f"{state.capitalize()} · {event.get('action', '')}"
-            self.task_controls.setVisible(state in ("Observing", "Acting", "Verifying", "pause", "confirmation"))
+            self.task_controls.setVisible(self.runtime.plan_active or
+                                          state in ("Observing", "Acting", "Verifying", "pause", "confirmation"))
             if state in ("completed", "failed", "stopped", "unverified"):
                 self.history.append(text)
                 self.activity.setText("\n".join(self.history))

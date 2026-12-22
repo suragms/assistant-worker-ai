@@ -1287,6 +1287,9 @@ class AssistantWorkerLive:
         def stopped_response():
             return get_genai_types().FunctionResponse(id=fc.id, name=fc.name,
                 response={"result": "Stopped by the user; no action was started.", "status": "stopped"})
+        # Stop/pause/continue must never queue behind the task they control.
+        if fc.name == "desktop_agent" and (fc.args or {}).get("operation") in ("stop", "pause", "continue", "take over"):
+            return await self._execute_tool_impl(fc)
         while getattr(self, "_active_expensive", 0) >= get_resource_governor().get_effective_policy().max_expensive_operations:
             if stopped():
                 return stopped_response()

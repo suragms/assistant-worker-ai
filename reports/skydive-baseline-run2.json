@@ -1,0 +1,89 @@
+{
+  "timestamp_utc": "2026-12-22T07:30:33.209891+00:00",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.14.4",
+  "physical_ram_mib": 15952.55,
+  "logical_cpus": 8,
+  "constrained_memory": false,
+  "requested_profile_override": null,
+  "scope": "Source imports, UI and runtime constructor; no actual voice, network, screen capture or browser session",
+  "import_seconds": 2.101,
+  "constructor_seconds": 9.36,
+  "optional_modules_loaded": [],
+  "states": {
+    "visible_idle": {
+      "rss_mib": 159.168,
+      "private_mib": 308.32,
+      "threads": 22,
+      "handles": 1138,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CRITICAL",
+      "duration_seconds": 3.015,
+      "cpu_percent_one_core": 0.0
+    },
+    "listening_ui_simulation": {
+      "rss_mib": 159.52,
+      "private_mib": 308.328,
+      "threads": 22,
+      "handles": 1138,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CRITICAL",
+      "duration_seconds": 2.995,
+      "cpu_percent_one_core": 1.565
+    },
+    "speaking_ui_simulation": {
+      "rss_mib": 159.527,
+      "private_mib": 308.328,
+      "threads": 22,
+      "handles": 1138,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CRITICAL",
+      "duration_seconds": 2.986,
+      "cpu_percent_one_core": 0.523
+    },
+    "minimized": {
+      "rss_mib": 159.562,
+      "private_mib": 308.328,
+      "threads": 22,
+      "handles": 1137,
+      "children": 0,
+      "active_qt_timers": 0,
+      "effective_profile": "ECO",
+      "pressure": "CRITICAL",
+      "duration_seconds": 3.027,
+      "cpu_percent_one_core": 0.516
+    },
+    "tray_hidden": {
+      "rss_mib": 159.574,
+      "private_mib": 308.328,
+      "threads": 22,
+      "handles": 1138,
+      "children": 0,
+      "active_qt_timers": 0,
+      "effective_profile": "ECO",
+      "pressure": "CRITICAL",
+      "duration_seconds": 3.025,
+      "cpu_percent_one_core": 0.0
+    },
+    "restored_idle": {
+      "rss_mib": 159.59,
+      "private_mib": 308.328,
+      "threads": 22,
+      "handles": 1138,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CRITICAL",
+      "duration_seconds": 3.005,
+      "cpu_percent_one_core": 2.6
+    }
+  },
+  "vosk_ui_load_release_cycles": [],
+  "available_ram_mib_at_finish": 978.66
+}

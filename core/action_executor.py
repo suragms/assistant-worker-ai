@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
-from core.agent_actions import AgentAction, ActionType, ActionTarget, ActionResult, RiskLevel, TaskControl
+from core.agent_actions import AgentAction, ActionType, ActionTarget, ActionResult, RiskLevel, TaskControl, classify_risk
 from core.screen_context import ScreenContext, ScreenContextEngine, Element, resolve_reference
 
 logger = logging.getLogger("assistant.agent")
@@ -43,199 +43,126 @@ class ActionExecutor:
         self.control = TaskControl()
         self._lock = threading.Lock()
 
-    def execute(self, action: AgentAction) -> ActionResult:
-        """Executes an action following the safety hierarchy and postcondition verification."""
-        with self._lock:
-            start_time = time.monotonic()
+    # Actions that need a resolved on-screen element before they can run.
+    TARGETED = {"ClickElement", "DoubleClickElement", "RightClickElement", "SetValue",
+                "TypeText", "SelectItem", "ToggleElement", "Scroll"}
+    VERIFY_ATTEMPTS = 20
 
-            # Check for cancellation before starting
-            if self.control.cancelled.is_set():
-                return ActionResult(
-                    action_id=action.action_id,
-                    status="stopped",
-                    message="Automation stopped. A new user request is required.",
-                    error="Task cancelled",
-                    requires_verification=False,
-                )
+    def execute(self, action: AgentAction, approved: bool = False, expected_target: Any = None,
+                on_approved: Optional[Callable[[ActionResult], None]] = None) -> ActionResult:
+        """Observe, check risk, act once, then verify.
 
-            # High risk & confirmation checks
-            if action.risk_level and action.risk_level >= RiskLevel.HIGH:
-                if action.type == ActionType.DeleteFile or "DeleteFile" in action.type.value:
-                    from core import confirm
-                    key = f"delete:{action.target_str}"
-                    title = f"Delete {action.target_str}"
-                    detail = f"Delete local file {action.target_str}"
-
-                    identity_at_request = None
-                    if self.adapter and hasattr(self.adapter, "identity"):
-                        try:
-                            identity_at_request = self.adapter.identity(action, None, None)
-                        except Exception:
-                            pass
-
-                    def run_del():
-                        if self.adapter and hasattr(self.adapter, "identity") and identity_at_request is not None:
-                            try:
-                                current_identity = self.adapter.identity(action, None, None)
-                                if current_identity != identity_at_request:
-                                    return "The target file changed while awaiting confirmation. The action was cancelled."
-                            except Exception as e:
-                                return f"The target file was altered or inaccessible: {e}"
-                        res = self._execute_internal(action, start_time)
-                        return res.message
-
-                    res = confirm.request(key, title, detail, run_del)
-                    return ActionResult(
-                        action_id=action.action_id,
-                        status="confirmation",
-                        message="Deletion requires human confirmation.",
-                        requires_verification=True,
-                    )
-
-            return self._execute_internal(action, start_time)
-
-    def _execute_internal(self, action: AgentAction, start_time: float) -> ActionResult:
-        kind = action.type.value if isinstance(action.type, ActionType) else str(action.type)
-
-        # Observe context if needed
-        context = None
+        `approved` is only ever set by the on-screen confirmation callback below;
+        nothing the model sends reaches it.
+        """
+        if not self._lock.acquire(blocking=False):
+            return ActionResult(action.action_id, "busy", "Another action is running. Stop or wait for it.")
+        started = time.monotonic()
+        kind = action.type.value
+        strategy = ExecutionStrategy.BUILTIN
         element = None
-        needs_screen = True
-        if self.adapter and hasattr(self.adapter, "needs_screen"):
-            needs_screen = self.adapter.needs_screen(action)
-
-        if needs_screen and self.screen:
-            context = self.screen.observe()
-            if context and context.privacy_flags:
-                return ActionResult(
-                    action_id=action.action_id,
-                    status="failed",
-                    message="The request was declined because screen capture is disabled or private.",
-                    error="Privacy policy active",
-                )
-
-            # Wrong Window Protection check right after context observation
-            if not self._check_wrong_window_protection(action, context, None):
-                return ActionResult(
-                    action_id=action.action_id,
-                    status="failed",
-                    message="Wrong window protection triggered: active window does not match expected target context.",
-                    error="Wrong window mismatch",
-                )
-
-            # Resolve element if target specified and relevant
-            if action.target_str and kind in (
-                "ClickElement", "DoubleClickElement", "RightClickElement",
-                "SetValue", "TypeText", "SelectItem", "ToggleElement", "FindElement"
-            ):
-                try:
-                    element = resolve_reference(context, action.target_str)
-                except Exception as exc:
-                    return ActionResult(
-                        action_id=action.action_id,
-                        status="failed",
-                        message=f"Target resolution failed: {exc}",
-                        error=str(exc),
-                    )
-
-        # Validate action parameters if adapter has validator
-        if self.adapter and hasattr(self.adapter, "validate"):
-            try:
-                self.adapter.validate(action, context, element)
-            except Exception as exc:
-                return ActionResult(
-                    action_id=action.action_id,
-                    status="failed",
-                    message=str(exc),
-                    error=str(exc),
-                )
-
-        # Wrong Window Protection
-        if not self._check_wrong_window_protection(action, context, element):
-            return ActionResult(
-                action_id=action.action_id,
-                status="failed",
-                message="Wrong window protection triggered: active window does not match expected target context.",
-                error="Wrong window mismatch",
-            )
-
-        # Pre-execution identity/receipt
-        identity_before = None
-        if self.adapter and hasattr(self.adapter, "identity"):
-            identity_before = self.adapter.identity(action, context, element)
-
-        # Determine execution strategy
-        strategy = self._select_strategy(action, element)
-
-        # Perform execution via adapter or native executor
-        receipt = None
+        result = ActionResult(action.action_id, "failed", "Action did not complete.")
         try:
-            self.control.checkpoint(time.monotonic() + action.timeout)
+            deadline = started + action.timeout
+            self.control.checkpoint(deadline)
+            self._notify({"state": "Observing", "action": kind})
+            needs_screen = True
+            if self.adapter and hasattr(self.adapter, "needs_screen"):
+                needs_screen = self.adapter.needs_screen(action)
+            context = self.screen.observe(force=True) if needs_screen and self.screen else None
+            if context and context.privacy_flags:
+                raise PermissionError("Screen context is off, excluded or changed. Enable sharing and try again.")
+            if not self._check_wrong_window_protection(action, context, None):
+                result = ActionResult(
+                    action.action_id, "failed",
+                    "Wrong window protection triggered: active window does not match expected target context.",
+                    error="Wrong window mismatch")
+                return result
+            if context and action.target_str and (kind in self.TARGETED or kind == "FindElement"):
+                element = resolve_reference(context, action.target_str)
+            if element is not None and element.password:
+                raise PermissionError("Protected fields cannot be read or automated.")
+
+            identity = None
+            if self.adapter and hasattr(self.adapter, "identity"):
+                identity = self.adapter.identity(action, context, element)
+            if approved and expected_target != identity:
+                raise PermissionError("The target changed after approval. Please request the action again.")
+            if self.adapter and hasattr(self.adapter, "validate"):
+                self.adapter.validate(action, context, element)
+
+            # Classified here, from the observed element, never from the request.
+            if classify_risk(action, element) >= RiskLevel.HIGH and not approved:
+                result = self._ask_approval(action, element, identity, on_approved)
+                return result
+
+            strategy = self._select_strategy(action, element)
+            self.control.checkpoint(deadline)
+            self._notify({"state": "Acting", "action": kind,
+                          "bounds": element.bounds if element else None})
             if self.adapter and hasattr(self.adapter, "perform"):
                 receipt = self.adapter.perform(action, context, element)
             else:
                 receipt = self._perform_fallback(action, context, element, strategy)
+            if hasattr(self.screen, "invalidate"):
+                self.screen.invalidate()
+            self._notify({"state": "Verifying", "action": kind})
+
+            # Look again as often as needed; never repeat the action itself.
+            if self.adapter and hasattr(self.adapter, "verify"):
+                for _ in range(self.VERIFY_ATTEMPTS):
+                    self.control.checkpoint(deadline)
+                    after = self.screen.observe(force=True) if context else None
+                    if self.adapter.verify(action, context, after, element, receipt):
+                        result = ActionResult(action.action_id, "completed", str(receipt or "Verified."), True)
+                        return result
+                    if self.control.cancelled.wait(.15):
+                        self.control.checkpoint(deadline)
+            result = ActionResult(
+                action.action_id, "unverified",
+                "The action was attempted, but I could not verify the result. It was not repeated.")
+            return result
         except Exception as exc:
-            duration = time.monotonic() - start_time
-            return ActionResult(
-                action_id=action.action_id,
-                status="failed",
-                message=f"Action execution error: {exc}",
-                duration=duration,
-                error=str(exc),
-            )
+            status = "stopped" if isinstance(exc, InterruptedError) else "failed"
+            result = ActionResult(action.action_id, status, str(exc), error=str(exc))
+            return result
+        finally:
+            result.duration = time.monotonic() - started
+            result.execution_strategy = strategy.value
+            result.resolved_target = element
+            self._notify({"state": result.status, "action": kind, "message": result.message})
+            logger.info(json.dumps({"action_id": action.action_id, "type": kind,
+                                    "verified": result.verified, "status": result.status}))
+            self._lock.release()
 
-        # Postcondition verification
-        verified = False
-        after_context = None
-        if needs_screen and self.screen:
-            after_context = self.screen.observe(force=True)
+    def _ask_approval(self, action, element, identity, on_approved):
+        from core import confirm
+        # Frozen copy: the caller cannot change the plan after the user has seen it.
+        frozen = AgentAction(
+            type=action.type, target=action.target_str,
+            arguments=json.loads(json.dumps(action.arguments)), reason=action.reason,
+            timeout=action.timeout, expected_result=action.expected_result,
+            verification=action.verification, action_id=action.action_id)
 
-        if self.adapter and hasattr(self.adapter, "verify"):
-            try:
-                verified = self.adapter.verify(action, context, after_context, element, receipt)
-            except Exception as exc:
-                logger.warning(f"Verification exception: {exc}")
-                verified = False
+        def run_approved():
+            done = self.execute(frozen, approved=True, expected_target=identity)
+            if on_approved:
+                on_approved(done)
+            return done.message
 
-        duration = time.monotonic() - start_time
+        detail = f"Target: {element.name if element else action.target_str}\n{action.reason}"
+        if "destination" in action.arguments:
+            detail += f"\nDestination: {action.arguments['destination']}"
+        reply = confirm.request(action.action_id, action.type.value, detail, run_approved)
+        return ActionResult(action.action_id, "confirmation",
+                            f"This action requires human confirmation. {reply}")
 
-        if not verified and kind in ("ClickElement", "DoubleClickElement", "RightClickElement", "SetValue", "TypeText"):
-            status = "failed"
-            msg = "Action dispatched but postcondition verification failed (expected result not observed)."
-        elif verified or receipt:
-            status = "completed" if verified else "SUCCESS"
-            msg = "Action executed successfully."
-        else:
-            status = "failed"
-            msg = "Action failed verification."
-
-        logger.info(json.dumps({"action_id": action.action_id, "type": kind, "verified": verified, "status": status}))
-
-        # Emit telemetry event
+    def _notify(self, event: Dict[str, Any]) -> None:
         if self.listener:
             try:
-                self.listener({
-                    "action_id": action.action_id,
-                    "type": kind,
-                    "verified": verified,
-                    "status": status,
-                    "duration": duration,
-                    "strategy": strategy.value,
-                })
-            except Exception as e:
-                logger.warning(f"Listener notification error: {e}")
-
-        return ActionResult(
-            action_id=action.action_id,
-            status=status,
-            message=msg,
-            verified=verified,
-            duration=duration,
-            execution_strategy=strategy.value,
-            resolved_target=element,
-            requires_verification=True,
-        )
+                self.listener(event)
+            except Exception as exc:
+                logger.warning(f"Listener notification error: {exc}")
 
     def _select_strategy(self, action: AgentAction, element: Optional[Element]) -> ExecutionStrategy:
         kind = action.type.value if isinstance(action.type, ActionType) else str(action.type)
