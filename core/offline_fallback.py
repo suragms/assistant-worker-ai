@@ -27,11 +27,6 @@ import psutil
 from core.paths import MODELS_DIR
 
 try:
-    import pyttsx3
-except Exception:
-    pyttsx3 = None
-
-try:
     from core import confirm as confirm_gate
 except Exception:
     confirm_gate = None
@@ -455,7 +450,8 @@ class OfflineFallbackManager:
 
         self._tts_engine = None
         self._tts_lock = threading.Lock()
-        self._init_tts()
+        self._tts_thread_id = None
+        self._tts_cancel = threading.Event()
 
     @property
     def model_manager(self) -> ModelManager:
@@ -492,12 +488,14 @@ class OfflineFallbackManager:
         probe_ok = False
         try:
             # 1. DNS / socket check to 8.8.8.8
-            socket.create_connection(("8.8.8.8", 53), timeout=2.0)
+            with socket.create_connection(("8.8.8.8", 53), timeout=2.0):
+                pass
             probe_ok = True
         except Exception:
             try:
                 # 2. Fallback check to Gemini API host
-                socket.create_connection(("generativelanguage.googleapis.com", 443), timeout=2.0)
+                with socket.create_connection(("generativelanguage.googleapis.com", 443), timeout=2.0):
+                    pass
                 probe_ok = True
             except Exception:
                 probe_ok = False
@@ -511,11 +509,25 @@ class OfflineFallbackManager:
 
     def _init_tts(self) -> None:
         try:
-            if pyttsx3 is not None:
-                self._tts_engine = pyttsx3.init()
+            if sys.platform == "win32":
+                import pythoncom
+                pythoncom.CoInitialize()
+                self._tts_thread_id = threading.get_ident()
+            import pyttsx3
+            self._tts_engine = pyttsx3.init()
+            self._tts_thread_id = threading.get_ident()
         except Exception as e:
             print(f"[OfflineTTS] Init error: {e}")
             self._tts_engine = None
+            if self._tts_thread_id == threading.get_ident():
+                self.release_tts_on_failure()
+
+    def release_tts_on_failure(self):
+        # Called with _tts_lock held by speak; do not acquire it again.
+        self._tts_thread_id = None
+        if sys.platform == "win32":
+            import pythoncom
+            pythoncom.CoUninitialize()
 
     def speak(self, text: str, volume: int = 100, rate: float = 1.0) -> None:
         """Speak text using local Windows TTS (pyttsx3/SAPI5)."""
@@ -523,17 +535,46 @@ class OfflineFallbackManager:
             return
         with self._tts_lock:
             try:
-                if self._tts_engine is None:
+                if self._tts_engine is None or self._tts_thread_id != threading.get_ident():
                     self._init_tts()
                 if self._tts_engine is not None:
+                    self._tts_cancel.clear()
                     vol = max(0.0, min(1.0, volume / 100.0))
                     self._tts_engine.setProperty('volume', vol)
                     base_rate = 200
                     self._tts_engine.setProperty('rate', int(base_rate * rate))
                     self._tts_engine.say(text)
-                    self._tts_engine.runAndWait()
+                    # Pump the provider on its owner thread so Escape/Stop can
+                    # cancel local speech without cross-apartment COM calls.
+                    self._tts_engine.startLoop(False)
+                    try:
+                        while not self._tts_cancel.is_set():
+                            self._tts_engine.iterate()
+                            if not self._tts_engine.isBusy():
+                                break
+                            time.sleep(.01)
+                        if self._tts_cancel.is_set():
+                            self._tts_engine.stop()
+                    finally:
+                        self._tts_engine.endLoop()
             except Exception as e:
                 print(f"[OfflineTTS] Speak error: {e}")
+
+    def cancel_speech(self):
+        self._tts_cancel.set()
+
+    def release_tts(self):
+        """Release only on the owning worker, after active speech completes."""
+        with self._tts_lock:
+            if self._tts_thread_id != threading.get_ident():
+                return
+            if self._tts_engine is not None:
+                self._tts_engine.stop()
+            self._tts_engine = None
+            self._tts_thread_id = None
+            if sys.platform == "win32":
+                import pythoncom
+                pythoncom.CoUninitialize()
 
     def handle_local_intent(self, text: str, request_id: str | None = None) -> tuple[str, str]:
         """

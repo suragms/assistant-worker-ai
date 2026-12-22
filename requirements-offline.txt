@@ -1,0 +1,3 @@
+# Small local voice provider; download Vosk model explicitly in Settings.
+vosk==0.3.45
+pyttsx3==2.99

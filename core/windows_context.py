@@ -133,7 +133,9 @@ class WindowsContextProvider:
                 from PIL import ImageGrab
                 bounds = win32gui.GetWindowRect(context.window_handle)
                 picture = ImageGrab.grab(window=context.window_handle)
-                picture.thumbnail((1280, 1280))
+                from core.resource_governor import get_resource_governor
+                dimension = min(1280, get_resource_governor().get_effective_policy().screen_max_dimension)
+                picture.thumbnail((dimension, dimension))
                 foreground = self.metadata()
                 if foreground.window_handle != context.window_handle and foreground.process_id != os.getpid():
                     raise PermissionError("Window changed during capture; image discarded.")
@@ -190,11 +192,16 @@ class WindowEvents:
         if os.name != "nt" or self._thread:
             return
         import threading
+        self._stop.clear()
         self._thread = threading.Thread(target=self._run, daemon=True, name="screen-events")
         self._thread.start()
 
     def stop(self):
         self._stop.set()
+        if self._thread and self._thread is not __import__("threading").current_thread():
+            self._thread.join(timeout=1)
+            if not self._thread.is_alive():
+                self._thread = None
 
     def _run(self):
         import ctypes

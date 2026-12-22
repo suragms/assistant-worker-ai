@@ -1,0 +1,302 @@
+{
+  "timestamp_utc": "2026-10-15T08:06:13.619113+00:00",
+  "platform": "Windows-10-10.0.26300-SP0",
+  "python": "3.11.15",
+  "physical_ram_mib": 15952.55,
+  "logical_cpus": 8,
+  "constrained_memory": false,
+  "requested_profile_override": null,
+  "scope": "Source imports, UI and runtime constructor; no actual voice, network, screen capture or browser session",
+  "import_seconds": 1.965,
+  "constructor_seconds": 3.471,
+  "optional_modules_loaded": [
+    "vosk"
+  ],
+  "states": {
+    "visible_idle": {
+      "rss_mib": 149.188,
+      "private_mib": 305.809,
+      "threads": 21,
+      "handles": 1170,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "duration_seconds": 1.996,
+      "cpu_percent_one_core": 3.131
+    },
+    "listening_ui_simulation": {
+      "rss_mib": 149.852,
+      "private_mib": 306.648,
+      "threads": 21,
+      "handles": 1170,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "duration_seconds": 2.0,
+      "cpu_percent_one_core": 2.343
+    },
+    "speaking_ui_simulation": {
+      "rss_mib": 149.957,
+      "private_mib": 306.648,
+      "threads": 21,
+      "handles": 1172,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "duration_seconds": 1.996,
+      "cpu_percent_one_core": 3.914
+    },
+    "minimized": {
+      "rss_mib": 149.988,
+      "private_mib": 306.648,
+      "threads": 21,
+      "handles": 1172,
+      "children": 0,
+      "active_qt_timers": 0,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "duration_seconds": 1.995,
+      "cpu_percent_one_core": 0.0
+    },
+    "tray_hidden": {
+      "rss_mib": 149.988,
+      "private_mib": 306.648,
+      "threads": 21,
+      "handles": 1172,
+      "children": 0,
+      "active_qt_timers": 0,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "duration_seconds": 2.026,
+      "cpu_percent_one_core": 0.771
+    },
+    "restored_idle": {
+      "rss_mib": 152.199,
+      "private_mib": 306.77,
+      "threads": 22,
+      "handles": 1192,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "duration_seconds": 1.999,
+      "cpu_percent_one_core": 0.782
+    }
+  },
+  "vosk_ui_load_release_cycles": [
+    {
+      "rss_mib": 275.367,
+      "private_mib": 695.895,
+      "threads": 23,
+      "handles": 1210,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 2.253,
+      "after_release": {
+        "rss_mib": 159.016,
+        "private_mib": 569.328,
+        "threads": 23,
+        "handles": 1209,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 274.891,
+      "private_mib": 695.707,
+      "threads": 23,
+      "handles": 1210,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.699,
+      "after_release": {
+        "rss_mib": 161.223,
+        "private_mib": 571.559,
+        "threads": 23,
+        "handles": 1209,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 276.379,
+      "private_mib": 697.301,
+      "threads": 23,
+      "handles": 1210,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.583,
+      "after_release": {
+        "rss_mib": 161.699,
+        "private_mib": 571.785,
+        "threads": 23,
+        "handles": 1208,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 276.293,
+      "private_mib": 696.902,
+      "threads": 23,
+      "handles": 1209,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.59,
+      "after_release": {
+        "rss_mib": 161.148,
+        "private_mib": 572.59,
+        "threads": 23,
+        "handles": 1208,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 276.605,
+      "private_mib": 697.527,
+      "threads": 23,
+      "handles": 1209,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.611,
+      "after_release": {
+        "rss_mib": 161.996,
+        "private_mib": 572.418,
+        "threads": 23,
+        "handles": 1208,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 276.184,
+      "private_mib": 696.91,
+      "threads": 23,
+      "handles": 1209,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.49,
+      "after_release": {
+        "rss_mib": 159.703,
+        "private_mib": 571.918,
+        "threads": 23,
+        "handles": 1208,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 275.258,
+      "private_mib": 697.984,
+      "threads": 23,
+      "handles": 1209,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.607,
+      "after_release": {
+        "rss_mib": 160.641,
+        "private_mib": 573.0,
+        "threads": 23,
+        "handles": 1208,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 275.359,
+      "private_mib": 697.922,
+      "threads": 23,
+      "handles": 1209,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.582,
+      "after_release": {
+        "rss_mib": 160.754,
+        "private_mib": 572.785,
+        "threads": 23,
+        "handles": 1208,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 275.277,
+      "private_mib": 698.059,
+      "threads": 23,
+      "handles": 1209,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.595,
+      "after_release": {
+        "rss_mib": 160.531,
+        "private_mib": 573.422,
+        "threads": 23,
+        "handles": 1208,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    },
+    {
+      "rss_mib": 275.0,
+      "private_mib": 698.07,
+      "threads": 23,
+      "handles": 1209,
+      "children": 0,
+      "active_qt_timers": 1,
+      "effective_profile": "ECO",
+      "pressure": "CONSTRAINED",
+      "load_seconds": 1.595,
+      "after_release": {
+        "rss_mib": 160.82,
+        "private_mib": 573.391,
+        "threads": 23,
+        "handles": 1208,
+        "children": 0,
+        "active_qt_timers": 1,
+        "effective_profile": "ECO",
+        "pressure": "CONSTRAINED"
+      }
+    }
+  ],
+  "available_ram_mib_at_finish": 3741.79
+}

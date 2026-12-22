@@ -319,6 +319,14 @@ def _query() -> dict[str, list[str]]:
     return out
 
 
+_prefetch_thread = None
+
+
+def devices_ready() -> bool:
+    with _cache_lock:
+        return _cache is not None
+
+
 def prefetch() -> None:
     """Warm the cache on a background thread. Called once at startup so the
     settings drawer never pays for enumeration on the Qt thread."""
@@ -329,16 +337,24 @@ def prefetch() -> None:
             _cache = result
         print(f"[Audio] {len(result['input'])} input / "
               f"{len(result['output'])} output devices found")
-    threading.Thread(target=_work, daemon=True, name="audio-devices").start()
+    global _prefetch_thread
+    with _cache_lock:
+        if _cache is not None or (_prefetch_thread is not None and _prefetch_thread.is_alive()):
+            return
+        _prefetch_thread = threading.Thread(target=_work, daemon=True, name="audio-devices")
+        _prefetch_thread.start()
 
 
-def list_devices(kind: str, refresh: bool = False) -> list[str]:
+def list_devices(kind: str, refresh: bool = False, nonblocking: bool = False) -> list[str]:
     """Device names for 'input' or 'output'. Falls back to a synchronous query
     if the prefetch has not landed yet — correctness over the cache."""
     global _cache
     with _cache_lock:
         cached = None if refresh else _cache
     if cached is None:
+        if nonblocking:
+            prefetch()
+            return []
         cached = _query()
         with _cache_lock:
             _cache = cached

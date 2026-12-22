@@ -1,0 +1,4 @@
+# UI, Gemini Live, deterministic desktop commands and local Vosk/SAPI voice.
+-r requirements-core.txt
+-r requirements-cloud.txt
+-r requirements-offline.txt

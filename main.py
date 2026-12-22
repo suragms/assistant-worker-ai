@@ -68,8 +68,13 @@ import time
 import json
 import sys
 import traceback
+import weakref
 from datetime import datetime
 from pathlib import Path
+from typing import Any
+
+from core.runtime_environment import configure_native_threads
+configure_native_threads()
 
 import sounddevice as sd
 import numpy as np
@@ -87,13 +92,22 @@ from memory.memory_manager import (
 # Only tools that are tied to live-session state stay inline in this file
 # (screen_process, close_camera, save_memory, manage_monitor, shutdown_assistant,
 # system_status).
-from actions.screen_processor  import _capture_camera, _capture_screen
+def _capture_camera(*args, **kwargs):
+    from actions.screen_processor import _capture_camera as capture
+    return capture(*args, **kwargs)
+
+
+def _capture_screen(*args, **kwargs):
+    from actions.screen_processor import _capture_screen as capture
+    return capture(*args, **kwargs)
 from actions.system_monitor    import SystemMonitor, get_system_status
 from actions.proactive         import ProactiveEngine
 from actions.background_monitor import (
     add_monitor, remove_monitor, list_monitors, check_all as monitor_check_all,
 )
-from actions.web_search        import _news as _fetch_news_sync
+def _fetch_news_sync(*args, **kwargs):
+    from actions.web_search import _news
+    return _news(*args, **kwargs)
 from memory.config_manager     import (
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
@@ -584,6 +598,10 @@ class AssistantWorkerLive:
         self.audio_in_queue       = None
         self.out_queue            = None
         self._loop                     = None
+        self._stopped = threading.Event()
+        self._run_task = None
+        self._tool_generation = 0
+        self._dashboard_tasks = []
         self._is_speaking         = False
         self._speaking_lock       = threading.Lock()
         self._phone_active        = False   # True while phone mic is streaming; pauses PC mic
@@ -631,6 +649,28 @@ class AssistantWorkerLive:
         self.ui.on_audio_device_change = self._on_audio_device_change
         self.ui.on_volume_change  = self._on_volume_change    # volume slider → scale PCM output
         self._offline_mgr         = OfflineFallbackManager()
+        from core.offline_voice import OfflineVoiceService
+        owner_reference = weakref.ref(self)
+        def offline_text(text):
+            owner = owner_reference()
+            if owner is not None:
+                owner._on_offline_text(text)
+        def can_listen():
+            owner = owner_reference()
+            return bool(owner and not owner.ui.muted and not owner._is_speaking
+                        and (not owner._wake_enabled or owner._awake)
+                        and (not owner._ptt_enabled or owner._ptt_held))
+        def feed_wake(pcm):
+            owner = owner_reference()
+            if owner is not None and owner._wake_detector is not None:
+                owner._wake_detector.feed(np.frombuffer(pcm, dtype=np.int16))
+        self._offline_voice = OfflineVoiceService(
+            self._offline_mgr, offline_text,
+            lambda message, ui=ui: ui.write_log(f"Offline voice: {message}"),
+            can_listen,
+            self.ui.set_audio_level,
+            feed_wake,
+        )
         self._offline_active      = False
         self._reconnect_event: asyncio.Event | None = None
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
@@ -656,7 +696,7 @@ class AssistantWorkerLive:
         self._sys_monitor      = SystemMonitor()  # persistent cooldown state
         self._proactive        = ProactiveEngine()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
-        self._session_log: list[str] = []          # conversation turns for end-of-session summary
+        self._session_log: list[str] = []          # bounded recent turns for end-of-session summary
 
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
         self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
@@ -672,6 +712,7 @@ class AssistantWorkerLive:
             actions_dir=_actions_dir,
             reserved_names=_inline_names,
             logger=lambda msg: print(f"[Actions] {msg}"),
+            lazy=True,
         )
 
         # Plugins must not collide with either an inline tool or a discovered action.
@@ -683,7 +724,8 @@ class AssistantWorkerLive:
             # what the user has to know about. Every plugin loading correctly is
             # the expected case and does not belong in their conversation.
             logger=lambda msg: print(f"[Plugins] {msg}"),
-            notify=lambda msg: self.ui.write_log(f"SYS: {msg}"),
+            notify=lambda msg, ui=ui: ui.write_log(f"SYS: {msg}"),
+            lazy=True,
         )
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # ⚙ settings tab
@@ -886,9 +928,11 @@ class AssistantWorkerLive:
     def _make_remote_key(self):
         """Called from Qt main thread when user presses Remote Control."""
         if self._dashboard is None:
+            if self._loop and self._loop.is_running():
+                asyncio.run_coroutine_threadsafe(self._start_dashboard(), self._loop)
             self.ui.write_log(
-                "SYS: Dashboard unavailable. "
-                "Run: pip install fastapi \"uvicorn[standard]\" cryptography"
+                "Remote Control is starting. Open Remote Control again when it is ready. "
+                "If unavailable, install requirements-optional.txt."
             )
             return None
         key    = self._dashboard.new_key()
@@ -897,6 +941,8 @@ class AssistantWorkerLive:
         return url, key, f"{url}/auto-login?key={key}", manual
 
     def _on_text_command(self, text: str):
+        if self._stopped.is_set():
+            return
         if self._agent_control_command(text):
             return
         from core.agent_runtime import get_runtime
@@ -905,6 +951,8 @@ class AssistantWorkerLive:
         if local_reply:
             self.ui.write_log(f"{self._asst_name}: {local_reply}")
             self.ui.set_transcript(f"{self._asst_name}: {local_reply}")
+            if self._offline_active:
+                self._offline_voice.speak(local_reply, int(self._target_volume * 100))
             return
         if not self._loop or not self.session or getattr(self, "_offline_active", False):
             # Process via safe offline fallback manager
@@ -914,7 +962,7 @@ class AssistantWorkerLive:
                     self.ui.write_log(f"{self._asst_name}: {resp}")
                     self.ui.set_transcript(f"{self._asst_name}: {resp}")
                     vol = int(getattr(self, "_target_volume", 1.0) * 100)
-                    threading.Thread(target=self._offline_mgr.speak, args=(resp, vol), daemon=True).start()
+                    self._offline_voice.speak(resp, vol)
                     return
             return
         # Respect wake-word sleep: a typed command must not be answered while
@@ -1016,8 +1064,10 @@ class AssistantWorkerLive:
 
     def interrupt(self) -> None:
         """Stop Assistant Worker mid-speech: drain queued audio and open mic immediately."""
+        self._tool_generation += 1
         from core.agent_runtime import get_runtime
         get_runtime().control("stop")
+        self._offline_voice.cancel_speech()
         self._interrupted = True
         q = self.audio_in_queue
         if q:
@@ -1227,6 +1277,29 @@ class AssistantWorkerLive:
         return out
 
     async def _execute_tool(self, fc) -> Any:
+        # Audio uses the executor too: admission happens before submitting heavy
+        # work so microphone/playback cannot be starved by optional tool calls.
+        from core.resource_governor import get_resource_governor
+        generation = getattr(self, "_tool_generation", 0)
+        def stopped():
+            flag = getattr(self, "_stopped", None)
+            return generation != getattr(self, "_tool_generation", 0) or bool(flag and flag.is_set())
+        def stopped_response():
+            return get_genai_types().FunctionResponse(id=fc.id, name=fc.name,
+                response={"result": "Stopped by the user; no action was started.", "status": "stopped"})
+        while getattr(self, "_active_expensive", 0) >= get_resource_governor().get_effective_policy().max_expensive_operations:
+            if stopped():
+                return stopped_response()
+            await asyncio.sleep(.05)
+        if stopped():
+            return stopped_response()
+        self._active_expensive = getattr(self, "_active_expensive", 0) + 1
+        try:
+            return await self._execute_tool_impl(fc)
+        finally:
+            self._active_expensive -= 1
+
+    async def _execute_tool_impl(self, fc) -> Any:
         name = fc.name
         args = dict(fc.args or {})
 
@@ -1482,7 +1555,7 @@ class AssistantWorkerLive:
             if not self.ui.muted and not self._phone_active:
                 data = indata.tobytes()
                 loop.call_soon_threadsafe(
-                    self.out_queue.put_nowait,
+                    self._enqueue_microphone,
                     {"data": data, "mime_type": "audio/pcm"}
                 )
                 # Feed smoothed mic level to the HUD and VoiceOrb so meters react smoothly
@@ -1627,7 +1700,8 @@ class AssistantWorkerLive:
                             _audio_data = response.data
                             _SLICE = 2400
                             for _i in range(0, len(_audio_data), _SLICE):
-                                self.audio_in_queue.put_nowait(_audio_data[_i : _i + _SLICE])
+                                if not await self._queue_playback(_audio_data[_i : _i + _SLICE]):
+                                    break
 
                     if response.server_content:
                         sc = response.server_content
@@ -1679,6 +1753,7 @@ class AssistantWorkerLive:
                                 if hasattr(self.ui, "set_transcript"):
                                     self.ui.set_transcript(f"You: {full_in}")
                                 self._session_log.append(f"User: {full_in}")
+                                self._compact_session_history()
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "user",
@@ -1700,6 +1775,7 @@ class AssistantWorkerLive:
                                 if hasattr(self.ui, "set_transcript"):
                                     self.ui.set_transcript(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
+                                self._compact_session_history()
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "Assistant Worker",
@@ -1943,7 +2019,7 @@ class AssistantWorkerLive:
             self.ui.set_transcript(f"{self._asst_name}: {briefing_text}")
             vol = int(getattr(self, "_target_volume", 1.0) * 100)
             if hasattr(self, "_offline_mgr"):
-                await asyncio.to_thread(self._offline_mgr.speak, briefing_text, vol)
+                self._offline_voice.speak(briefing_text, vol)
             return
 
         # Start fetching news immediately — runs in parallel while phase 1 plays
@@ -2096,6 +2172,8 @@ class AssistantWorkerLive:
         """Background task: voice alerts when metrics exceed thresholds."""
         while True:
             await asyncio.sleep(10)
+            if not self._background_allowed():
+                continue
             alert = await asyncio.to_thread(self._sys_monitor.check)
             if not alert or not self.session or not self._awake:
                 continue
@@ -2118,7 +2196,7 @@ class AssistantWorkerLive:
         """Check user-configured topics once per day; speak alerts when new headlines appear."""
         await asyncio.sleep(300)          # wait 5 min after startup before first check
         while True:
-            if self.session and self._awake:
+            if self.session and self._awake and self._background_allowed():
                 # Don't interrupt if user spoke recently or Assistant Worker is mid-sentence
                 with self._speaking_lock:
                     speaking = self._is_speaking
@@ -2155,6 +2233,8 @@ class AssistantWorkerLive:
         """
         while True:
             await asyncio.sleep(60)   # evaluate once per minute
+            if not self._background_allowed():
+                continue
 
             if not self.session or not self._awake:
                 continue
@@ -2246,7 +2326,87 @@ class AssistantWorkerLive:
 
     # ── main loop ───────────────────────────────────────────────────────────
 
+    def _background_allowed(self):
+        from core.resource_governor import get_resource_governor
+        return get_resource_governor().get_effective_policy().allow_background_work
+
+    def _on_offline_text(self, text):
+        self.ui.write_log(f"You: {text}")
+        self.ui.set_transcript(text)
+        self._on_text_command(text)
+
+    async def _stop_offline_voice(self):
+        self._offline_voice.stop()
+        while not await asyncio.to_thread(self._offline_voice.join, .2):
+            await asyncio.sleep(.05)
+
+    def _compact_session_history(self):
+        from core.resource_governor import get_resource_governor
+        limit = get_resource_governor().get_effective_policy().history_turns
+        del self._session_log[:-limit]
+
+    def _enqueue_microphone(self, chunk):
+        if self.out_queue is None or self._stopped.is_set():
+            return
+        try:
+            self.out_queue.put_nowait(chunk)
+        except asyncio.QueueFull:
+            # Keep current speech instead of replaying stale microphone input
+            # after a slow network send. Never block the PortAudio callback.
+            self.out_queue.get_nowait()
+            self.out_queue.put_nowait(chunk)
+
+    async def _queue_playback(self, chunk):
+        # A plain awaited put can enqueue an old response after Stop drains a
+        # full queue. Recheck the interrupt latch before each atomic enqueue.
+        while not self._interrupted:
+            try:
+                self.audio_in_queue.put_nowait(chunk)
+                return True
+            except asyncio.QueueFull:
+                await asyncio.sleep(.01)
+        return False
+    async def _start_dashboard(self):
+        if self._dashboard is not None or getattr(self, "_dashboard_starting", False):
+            return
+        self._dashboard_starting = True
+        try:
+            from dashboard.server import DashboardServer
+            self._dashboard = DashboardServer()
+            self._dashboard.set_connect_callback(self._on_phone_connected)
+            self._dashboard_tasks = [asyncio.create_task(self._dashboard.serve()),
+                                     asyncio.create_task(self._process_dashboard_commands())]
+            self.ui.write_log("Remote Control is ready. Open Remote Control to connect your phone.")
+        except Exception as exc:
+            self._dashboard = None
+            self.ui.write_log(f"Remote Control unavailable: {exc}")
+        finally:
+            self._dashboard_starting = False
+
     async def run(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from core.resource_governor import get_resource_governor
+        self._loop = asyncio.get_running_loop()
+        self._run_task = asyncio.current_task()
+        workers = get_resource_governor().get_effective_policy().max_expensive_operations + 4
+        self._loop.set_default_executor(ThreadPoolExecutor(max_workers=workers, thread_name_prefix="assistant-worker"))
+        try:
+            await self._run()
+        finally:
+            self._offline_voice.stop()
+            await asyncio.to_thread(self._offline_voice.join, 2)
+            for task in self._dashboard_tasks:
+                task.cancel()
+            await asyncio.gather(*self._dashboard_tasks, return_exceptions=True)
+            self._dashboard_tasks.clear()
+            browser = sys.modules.get("actions.browser_control")
+            if browser is not None:
+                await asyncio.to_thread(browser._registry.close_all)
+            self._run_task = None
+            self._loop = None
+
+    async def _run(self):
+        global LIVE_MODEL
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
 
@@ -2270,23 +2430,18 @@ class AssistantWorkerLive:
         # for host-API enumeration on the Qt thread.
         audio_devices.prefetch()
 
-        # Start dashboard (optional — needs: pip install fastapi "uvicorn[standard]" cryptography)
-        try:
-            from dashboard.server import DashboardServer
-            self._dashboard = DashboardServer()
-            self._dashboard.set_connect_callback(self._on_phone_connected)
-            asyncio.create_task(self._dashboard.serve())
-            # Runs for the whole lifetime, not just inside an active session
-            asyncio.create_task(self._process_dashboard_commands())
-        except Exception as e:
-            print(f"[Dashboard] Disabled: {e}")
-            self._dashboard = None
-
-        while True:
+        # Remote control starts only when explicitly requested from its button.
+        while not self._stopped.is_set():
+            client = None
+            live_model = LIVE_MODEL
+            _resumed_with = False
             try:
                 voice_mode = get_voice_mode()
                 self._voice_mode = voice_mode
                 if voice_mode == "offline":
+                    if self._wake_enabled:
+                        await asyncio.to_thread(self._ensure_wake_detector)
+                    self._offline_voice.start()
                     self._offline_active = True
                     self.ui.set_cloud_mode("OFFLINE")
                     self.ui.set_state("READY")
@@ -2296,8 +2451,11 @@ class AssistantWorkerLive:
                         asyncio.create_task(self._send_startup_briefing())
                     while get_voice_mode() == "offline":
                         await asyncio.sleep(1.0)
+                    await self._stop_offline_voice()
                     self._offline_active = False
                     continue
+
+                await self._stop_offline_voice()
 
                 # Safe engine transition: never switch or connect while audio is active
                 while getattr(self, "_is_speaking", False) or self._tail_active():
@@ -2314,7 +2472,6 @@ class AssistantWorkerLive:
                 # Pick the rung to open the conversation on. A model resting
                 # off a quota limit is skipped; the name is published back to
                 # LIVE_MODEL so plugins follow whatever is actually in use.
-                global LIVE_MODEL
                 LIVE_MODEL = _gemini.live_model()
                 live_model = LIVE_MODEL
                 print(f"[ASSISTANT] Live model: {live_model}")
@@ -2335,8 +2492,8 @@ class AssistantWorkerLive:
                     asyncio.TaskGroup() as tg,
                 ):
                     self.session          = session
-                    self.audio_in_queue   = asyncio.Queue()
-                    self.out_queue        = asyncio.Queue(maxsize=200)
+                    self.audio_in_queue   = asyncio.Queue(maxsize=80)
+                    self.out_queue        = asyncio.Queue(maxsize=32)
                     self._turn_done_event = asyncio.Event()
 
                     # Reset transient state that must not carry over from a previous session
@@ -2397,6 +2554,8 @@ class AssistantWorkerLive:
             except KeyboardInterrupt:
                 raise
             except SystemExit:
+                raise
+            except asyncio.CancelledError:
                 raise
             except BaseException as e:
                 # Catches both Exception and BaseExceptionGroup (Python 3.11+
@@ -2505,6 +2664,7 @@ class AssistantWorkerLive:
                     delay = self._offline_mgr.backoff.next_delay() if hasattr(self, "_offline_mgr") else 5
                     self._conn_backoff = delay
                     if getattr(self, "_voice_mode", "automatic") == "automatic":
+                        self._offline_voice.start()
                         self._offline_active = True
                         self.ui.set_cloud_mode("OFFLINE")
                         self.ui.set_state("READY")
@@ -2517,7 +2677,7 @@ class AssistantWorkerLive:
 
                         # Flap-protected wait loop
                         waited = 0
-                        while get_voice_mode() == "automatic" and not self._offline_mgr.check_connectivity():
+                        while get_voice_mode() == "automatic" and not await asyncio.to_thread(self._offline_mgr.check_connectivity):
                             await asyncio.sleep(min(3.0, delay))
                             waited += 3
                             if waited >= delay:
@@ -2539,8 +2699,13 @@ class AssistantWorkerLive:
                     self._conn_backoff = 5
             finally:
                 self.session = None
+                if client is not None:
+                    try:
+                        await client.aio.aclose()
+                    except Exception:
+                        pass
                 # Only save if there was a real conversation (≥3 turns)
-                if len(self._session_log) >= 3:
+                if len(self._session_log) >= 3 and not self._stopped.is_set():
                     asyncio.create_task(self._save_session_summary())
 
             # Safe engine transition: ensure audio is stopped before restarting
@@ -2559,6 +2724,14 @@ class AssistantWorkerLive:
 
     def stop(self):
         """Cleanly terminate all audio streams, session, and background tasks."""
+        if self._stopped.is_set():
+            return
+        self._stopped.set()
+        self._offline_voice.stop()
+        if self._loop and self._loop.is_running() and self._run_task:
+            self._loop.call_soon_threadsafe(self._run_task.cancel)
+        if self._wake_detector:
+            self._wake_detector.stop()
         print("[ASSISTANT] Clean shutdown starting...")
         # 1. Stop speaker output
         if self._out_stream:
@@ -2620,7 +2793,8 @@ def main():
     assistant_worker_ref = [None]
 
     def runner():
-        ui.wait_for_api_key()
+        if get_voice_mode() != "offline":
+            ui.wait_for_api_key()
         assistant_worker = AssistantWorkerLive(ui)
         assistant_worker_ref[0] = assistant_worker
         try:
@@ -2669,6 +2843,14 @@ def _show_fatal_error(msg: str) -> None:
 
 
 if __name__ == "__main__":
+    if "--runtime-smoke-test" in sys.argv:
+        from core.smoke import smoke_test
+        try:
+            raise SystemExit(smoke_test(runtime_factory=AssistantWorkerLive))
+        except Exception:
+            if "--report" in sys.argv:
+                Path(sys.argv[sys.argv.index("--report")+1]).write_text(traceback.format_exc(), encoding="utf-8")
+            raise
     # ── Logging (must be first) ──────────────────────────────────────────
     import logging
     try:

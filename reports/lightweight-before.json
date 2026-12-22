@@ -1,0 +1,239 @@
+{
+  "method": "Independent fresh processes; real Qt event loop; UI voice states simulated",
+  "runs": [
+    {
+      "timestamp_utc": "2026-10-15T07:16:35.525686+00:00",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "python": "3.14.4",
+      "physical_ram_mib": 15952.55,
+      "logical_cpus": 8,
+      "constrained_memory": false,
+      "scope": "Source imports, UI and runtime constructor; no actual voice, network, screen capture or browser session",
+      "import_seconds": 0.829,
+      "constructor_seconds": 1.815,
+      "optional_modules_loaded": [
+        "cv2",
+        "playwright.async_api",
+        "PyQt6.QtMultimediaWidgets"
+      ],
+      "states": {
+        "visible_idle": {
+          "rss_mib": 187.734,
+          "private_mib": 333.883,
+          "threads": 22,
+          "handles": 1260,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.018,
+          "cpu_percent_one_core": 1.553
+        },
+        "listening_ui_simulation": {
+          "rss_mib": 188.602,
+          "private_mib": 334.746,
+          "threads": 22,
+          "handles": 1260,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.0,
+          "cpu_percent_one_core": 3.125
+        },
+        "speaking_ui_simulation": {
+          "rss_mib": 188.699,
+          "private_mib": 334.746,
+          "threads": 22,
+          "handles": 1262,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.017,
+          "cpu_percent_one_core": 1.036
+        },
+        "minimized": {
+          "rss_mib": 188.934,
+          "private_mib": 335.605,
+          "threads": 22,
+          "handles": 1262,
+          "children": 0,
+          "active_qt_timers": 1,
+          "duration_seconds": 2.99,
+          "cpu_percent_one_core": 0.523
+        },
+        "tray_hidden": {
+          "rss_mib": 188.957,
+          "private_mib": 335.605,
+          "threads": 22,
+          "handles": 1262,
+          "children": 0,
+          "active_qt_timers": 1,
+          "duration_seconds": 3.012,
+          "cpu_percent_one_core": 1.557
+        },
+        "restored_idle": {
+          "rss_mib": 188.988,
+          "private_mib": 335.605,
+          "threads": 22,
+          "handles": 1262,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.0,
+          "cpu_percent_one_core": 1.563
+        }
+      }
+    },
+    {
+      "timestamp_utc": "2026-10-15T07:16:58.589736+00:00",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "python": "3.14.4",
+      "physical_ram_mib": 15952.55,
+      "logical_cpus": 8,
+      "constrained_memory": false,
+      "scope": "Source imports, UI and runtime constructor; no actual voice, network, screen capture or browser session",
+      "import_seconds": 1.113,
+      "constructor_seconds": 1.549,
+      "optional_modules_loaded": [
+        "cv2",
+        "playwright.async_api",
+        "PyQt6.QtMultimediaWidgets"
+      ],
+      "states": {
+        "visible_idle": {
+          "rss_mib": 187.496,
+          "private_mib": 334.191,
+          "threads": 22,
+          "handles": 1260,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.001,
+          "cpu_percent_one_core": 4.165
+        },
+        "listening_ui_simulation": {
+          "rss_mib": 188.348,
+          "private_mib": 335.043,
+          "threads": 22,
+          "handles": 1260,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.0,
+          "cpu_percent_one_core": 3.646
+        },
+        "speaking_ui_simulation": {
+          "rss_mib": 188.473,
+          "private_mib": 335.043,
+          "threads": 22,
+          "handles": 1262,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 2.999,
+          "cpu_percent_one_core": 6.251
+        },
+        "minimized": {
+          "rss_mib": 189.363,
+          "private_mib": 335.891,
+          "threads": 22,
+          "handles": 1262,
+          "children": 0,
+          "active_qt_timers": 1,
+          "duration_seconds": 2.995,
+          "cpu_percent_one_core": 1.043
+        },
+        "tray_hidden": {
+          "rss_mib": 189.383,
+          "private_mib": 335.891,
+          "threads": 22,
+          "handles": 1262,
+          "children": 0,
+          "active_qt_timers": 1,
+          "duration_seconds": 3.012,
+          "cpu_percent_one_core": 1.556
+        },
+        "restored_idle": {
+          "rss_mib": 189.395,
+          "private_mib": 335.891,
+          "threads": 22,
+          "handles": 1262,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 2.99,
+          "cpu_percent_one_core": 2.09
+        }
+      }
+    },
+    {
+      "timestamp_utc": "2026-10-15T07:17:22.441526+00:00",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "python": "3.14.4",
+      "physical_ram_mib": 15952.55,
+      "logical_cpus": 8,
+      "constrained_memory": false,
+      "scope": "Source imports, UI and runtime constructor; no actual voice, network, screen capture or browser session",
+      "import_seconds": 1.029,
+      "constructor_seconds": 2.281,
+      "optional_modules_loaded": [
+        "cv2",
+        "playwright.async_api",
+        "PyQt6.QtMultimediaWidgets"
+      ],
+      "states": {
+        "visible_idle": {
+          "rss_mib": 188.855,
+          "private_mib": 334.301,
+          "threads": 22,
+          "handles": 1285,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.013,
+          "cpu_percent_one_core": 1.556
+        },
+        "listening_ui_simulation": {
+          "rss_mib": 189.789,
+          "private_mib": 335.156,
+          "threads": 22,
+          "handles": 1285,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 2.998,
+          "cpu_percent_one_core": 1.564
+        },
+        "speaking_ui_simulation": {
+          "rss_mib": 189.816,
+          "private_mib": 335.156,
+          "threads": 22,
+          "handles": 1287,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.012,
+          "cpu_percent_one_core": 1.556
+        },
+        "minimized": {
+          "rss_mib": 190.027,
+          "private_mib": 336.02,
+          "threads": 22,
+          "handles": 1287,
+          "children": 0,
+          "active_qt_timers": 1,
+          "duration_seconds": 2.992,
+          "cpu_percent_one_core": 0.522
+        },
+        "tray_hidden": {
+          "rss_mib": 190.051,
+          "private_mib": 336.02,
+          "threads": 22,
+          "handles": 1287,
+          "children": 0,
+          "active_qt_timers": 1,
+          "duration_seconds": 3.026,
+          "cpu_percent_one_core": 0.516
+        },
+        "restored_idle": {
+          "rss_mib": 190.062,
+          "private_mib": 336.02,
+          "threads": 22,
+          "handles": 1287,
+          "children": 0,
+          "active_qt_timers": 2,
+          "duration_seconds": 3.001,
+          "cpu_percent_one_core": 3.124
+        }
+      }
+    }
+  ]
+}

@@ -10,15 +10,11 @@ import subprocess
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
-from playwright.async_api import (
-    async_playwright,
-    BrowserContext,
-    Page,
-    Playwright,
-    TimeoutError as PlaywrightTimeout,
-)
+if TYPE_CHECKING:
+    from playwright.async_api import BrowserContext, Page, Playwright
+PlaywrightTimeout = TimeoutError
 _OS = platform.system()   # "Windows" | "Darwin" | "Linux"
 
 def _normalize_url(url: str) -> str:
@@ -454,6 +450,7 @@ class _BrowserSession:
         self._loop:    asyncio.AbstractEventLoop | None = None
         self._thread:  threading.Thread | None          = None
         self._ready    = threading.Event()
+        self._start_error = None
 
         self._pw:      Playwright     | None = None
         self._context: BrowserContext | None = None
@@ -462,22 +459,44 @@ class _BrowserSession:
     def start(self):
         if self._thread and self._thread.is_alive():
             return
+        self._ready.clear()
+        self._start_error = None
         self._thread = threading.Thread(
             target=self._run_loop,
             daemon=True,
             name=f"BrowserThread-{self.browser_name}",
         )
         self._thread.start()
-        self._ready.wait(timeout=20)
+        if not self._ready.wait(timeout=20):
+            self.close()
+            raise TimeoutError("Browser service did not initialize within 20 seconds.")
+        if self._start_error:
+            self._thread.join(timeout=1)
+            raise RuntimeError(f"Browser automation unavailable: {self._start_error}") from self._start_error
 
     def _run_loop(self):
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
-        self._loop.run_until_complete(self._async_init())
-        self._ready.set()
-        self._loop.run_forever()
+        try:
+            try:
+                self._loop.run_until_complete(self._async_init())
+            except Exception as exc:
+                self._start_error = exc
+                return
+            finally:
+                self._ready.set()
+            self._loop.run_forever()
+        finally:
+            pending = asyncio.all_tasks(self._loop)
+            for task in pending:
+                task.cancel()
+            self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            self._loop.run_until_complete(self._loop.shutdown_asyncgens())
+            self._loop.close()
 
     async def _async_init(self):
+        global PlaywrightTimeout
+        from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
         self._pw = await async_playwright().start()
 
     def run(self, coro, timeout: int = 60) -> str:
@@ -491,8 +510,20 @@ class _BrowserSession:
             raise
 
     def close(self):
-        if self._loop:
-            asyncio.run_coroutine_threadsafe(self._async_close(), self._loop).result(10)
+        loop = self._loop
+        try:
+            if loop and loop.is_running():
+                future = asyncio.run_coroutine_threadsafe(self._async_close(), loop)
+                try:
+                    future.result(10)
+                except TimeoutError:
+                    future.cancel()
+                    raise
+        finally:
+            if loop and loop.is_running():
+                loop.call_soon_threadsafe(loop.stop)
+            if self._thread and self._thread is not threading.current_thread():
+                self._thread.join(timeout=2)
 
     async def _async_close(self):
         if self._context:

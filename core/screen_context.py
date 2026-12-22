@@ -1,7 +1,7 @@
 """Privacy-first, ephemeral structured screen observations. No Qt dependencies."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, replace
 from enum import Enum
 import fnmatch
 import hashlib
@@ -152,7 +152,8 @@ class ScreenContextEngine:
             if self._cache and result.fingerprint != self._cache.fingerprint:
                 result.changed_regions = [e.bounds for e in result.visible_elements
                                           if e not in self._cache.visible_elements][:64]
-            self._cache, self._at, self._dirty = result, time.monotonic(), False
+            self._cache = replace(result, screenshot=None) if result.screenshot else result
+            self._at, self._dirty = time.monotonic(), False
             return result
 
 

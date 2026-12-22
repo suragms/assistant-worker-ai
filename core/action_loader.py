@@ -158,7 +158,7 @@ def _validate(module, filename: str) -> ActionRecord:
 
 
 def discover_actions(actions_dir: Path, reserved_names: set[str] | None = None,
-                     logger: Callable[[str], None] = print) -> ActionRegistry:
+                     logger: Callable[[str], None] = print, lazy: bool = False) -> ActionRegistry:
     """
     Scans actions_dir for *.py files (skips files starting with '_'). A file is
     only treated as an action if it exposes a module-level TOOL dict; files
@@ -180,6 +180,14 @@ def discover_actions(actions_dir: Path, reserved_names: set[str] | None = None,
             # Reuse the already-imported module when present so handlers are the
             # same objects the rest of the app holds.
             module = sys.modules.get(module_name)
+            if module is None and lazy:
+                from core.lazy_tools import literal_module, load_module
+                def invoke(parameters, _path=path, _name=module_name, **ctx):
+                    actual = _validate(load_module(_name, _path), _path.name)
+                    if not actual.valid:
+                        raise RuntimeError(actual.error)
+                    return _call_handler(actual.handler, parameters, ctx)
+                module = literal_module(path, "TOOL", invoke)
             if module is None:
                 spec = importlib.util.spec_from_file_location(module_name, path)
                 if spec is None or spec.loader is None:

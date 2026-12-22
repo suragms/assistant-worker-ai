@@ -67,13 +67,18 @@ def _check_assets() -> None:
 
 
 def main() -> None:
+    import argparse
+    parser = argparse.ArgumentParser(description="Install Assistant Worker dependencies")
+    parser.add_argument("--lightweight", action="store_true", help="Install core/cloud/Vosk voice without optional integrations")
+    args = parser.parse_args()
     print(f"⚙  Assistant Worker setup — detected OS: {OS or 'unknown'}, "
           f"Python {sys.version_info[0]}.{sys.version_info[1]}")
     _check_python()
 
     # requirements.txt filters OS-specific extras by itself via pip markers.
     _run("Installing Python dependencies (OS-specific extras auto-filtered)…",
-         [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
+         [sys.executable, "-m", "pip", "install", "-r",
+          "requirements-lightweight.txt" if args.lightweight else "requirements.txt"])
 
     # Chromium covers Chrome/Edge/Opera/Brave/Vivaldi; Firefox for Firefox.
     # (Safari automation additionally needs: python -m playwright install webkit)
@@ -82,8 +87,11 @@ def main() -> None:
     # automation works without them. Failing the whole install there would send
     # a user away from a working app.
     try:
-        _run("Installing Playwright browsers (chromium + firefox)…",
-             [sys.executable, "-m", "playwright", "install", "chromium", "firefox"])
+        if args.lightweight:
+            print("Browser automation is optional: install requirements-automation.txt when needed.")
+        else:
+            _run("Installing Playwright browsers (chromium + firefox)…",
+                 [sys.executable, "-m", "playwright", "install", "chromium", "firefox"])
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
         print(f"\n⚠️  Playwright browsers were not installed ({e}).")
         print("    Everything except browser automation works. Retry later with:")

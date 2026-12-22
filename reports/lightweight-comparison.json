@@ -1,0 +1,134 @@
+{
+  "visible_idle": {
+    "before": {
+      "rss_mib": 187.734,
+      "private_mib": 334.191,
+      "threads": 22,
+      "handles": 1260,
+      "children": 0,
+      "active_qt_timers": 2,
+      "duration_seconds": 3.013,
+      "cpu_percent_one_core": 1.556
+    },
+    "after": {
+      "rss_mib": 156.883,
+      "private_mib": 308.668,
+      "threads": 22,
+      "handles": 1128,
+      "children": 0,
+      "active_qt_timers": 1,
+      "duration_seconds": 2.997,
+      "cpu_percent_one_core": 3.137
+    }
+  },
+  "listening_ui_simulation": {
+    "before": {
+      "rss_mib": 188.602,
+      "private_mib": 335.043,
+      "threads": 22,
+      "handles": 1260,
+      "children": 0,
+      "active_qt_timers": 2,
+      "duration_seconds": 3.0,
+      "cpu_percent_one_core": 3.125
+    },
+    "after": {
+      "rss_mib": 156.27,
+      "private_mib": 308.203,
+      "threads": 22,
+      "handles": 1129,
+      "children": 0,
+      "active_qt_timers": 1,
+      "duration_seconds": 2.992,
+      "cpu_percent_one_core": 9.4
+    }
+  },
+  "speaking_ui_simulation": {
+    "before": {
+      "rss_mib": 188.699,
+      "private_mib": 335.043,
+      "threads": 22,
+      "handles": 1262,
+      "children": 0,
+      "active_qt_timers": 2,
+      "duration_seconds": 3.012,
+      "cpu_percent_one_core": 1.556
+    },
+    "after": {
+      "rss_mib": 157.117,
+      "private_mib": 309.516,
+      "threads": 22,
+      "handles": 1131,
+      "children": 0,
+      "active_qt_timers": 1,
+      "duration_seconds": 2.993,
+      "cpu_percent_one_core": 11.491
+    }
+  },
+  "minimized": {
+    "before": {
+      "rss_mib": 189.363,
+      "private_mib": 335.891,
+      "threads": 22,
+      "handles": 1262,
+      "children": 0,
+      "active_qt_timers": 1,
+      "duration_seconds": 2.992,
+      "cpu_percent_one_core": 0.523
+    },
+    "after": {
+      "rss_mib": 157.16,
+      "private_mib": 309.516,
+      "threads": 22,
+      "handles": 1131,
+      "children": 0,
+      "active_qt_timers": 0,
+      "duration_seconds": 3.003,
+      "cpu_percent_one_core": 0.0
+    }
+  },
+  "tray_hidden": {
+    "before": {
+      "rss_mib": 189.383,
+      "private_mib": 335.891,
+      "threads": 22,
+      "handles": 1262,
+      "children": 0,
+      "active_qt_timers": 1,
+      "duration_seconds": 3.012,
+      "cpu_percent_one_core": 1.556
+    },
+    "after": {
+      "rss_mib": 156.988,
+      "private_mib": 309.516,
+      "threads": 22,
+      "handles": 1131,
+      "children": 0,
+      "active_qt_timers": 0,
+      "duration_seconds": 3.001,
+      "cpu_percent_one_core": 0.521
+    }
+  },
+  "restored_idle": {
+    "before": {
+      "rss_mib": 189.395,
+      "private_mib": 335.891,
+      "threads": 22,
+      "handles": 1262,
+      "children": 0,
+      "active_qt_timers": 2,
+      "duration_seconds": 3.0,
+      "cpu_percent_one_core": 2.09
+    },
+    "after": {
+      "rss_mib": 157.043,
+      "private_mib": 309.516,
+      "threads": 22,
+      "handles": 1131,
+      "children": 0,
+      "active_qt_timers": 1,
+      "duration_seconds": 3.01,
+      "cpu_percent_one_core": 3.623
+    }
+  }
+}

@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 
 import psutil
+from core.runtime_environment import configure_native_threads
+configure_native_threads()
 
 if platform.system() == "Windows":
     _WIN_HIDE: dict = {"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -40,14 +42,11 @@ from PyQt6.QtGui import (
 # but the multimedia plugins are a separate piece of the Qt install and can be
 # absent on a stripped-down system, so a failure here disables one feature
 # rather than stopping Assistant Worker from starting.
-try:
-    from widgets.voice_orb import VoiceOrbWidget
-    from PyQt6.QtMultimediaWidgets import QGraphicsVideoItem
-    HAVE_VIDEO = True
-except Exception as _e:            # noqa: BLE001 - reported, never fatal
-    QAudioOutput = QMediaPlayer = QGraphicsVideoItem = None
-    HAVE_VIDEO = False
-    print(f"[Video] playback unavailable ({_e}) — the HUD will not show video.")
+from widgets.voice_orb import VoiceOrbWidget
+# The current facade has no embedded media surface; availability is determined
+# by the player instance, without loading FFmpeg/Qt multimedia at startup.
+QAudioOutput = QMediaPlayer = QGraphicsVideoItem = None
+HAVE_VIDEO = True
 
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -305,7 +304,17 @@ class _SysMetrics:
             }
 
 
-_metrics = _SysMetrics()
+class _LazyMetrics:
+    def __init__(self):
+        self._instance = None
+
+    def snapshot(self):
+        if self._instance is None:
+            self._instance = _SysMetrics()
+        return self._instance.snapshot()
+
+
+_metrics = _LazyMetrics()
 
 class HudCanvas(QWidget):
     def __init__(self, face_path: str, assistant_name: str = "J.A.R.V.I.S", parent=None):
@@ -1210,6 +1219,7 @@ class _CameraPreview(QWidget):
 
 class SetupOverlay(QWidget):
     done = pyqtSignal(str, str)
+    offline_selected = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1241,7 +1251,7 @@ class SetupOverlay(QWidget):
             return w
 
         layout.addWidget(_lbl("◈  INITIALISATION REQUIRED", 13, True))
-        layout.addWidget(_lbl("Configure J.A.R.V.I.S. before first boot.", 9, color=C.PRI_DIM))
+        layout.addWidget(_lbl("Configure Assistant Worker before first boot.", 9, color=C.PRI_DIM))
         layout.addSpacing(6)
 
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
@@ -1303,7 +1313,15 @@ class SetupOverlay(QWidget):
             }}
         """)
         init_btn.clicked.connect(self._submit)
-        layout.addWidget(init_btn)
+        start_row = QHBoxLayout()
+        start_row.addWidget(init_btn, 1)
+        offline_btn = QPushButton("Use offline")
+        offline_btn.setFixedHeight(36)
+        offline_btn.setAccessibleName("Continue with offline voice")
+        offline_btn.setToolTip("Use local speech and commands. A downloaded speech model is required.")
+        offline_btn.clicked.connect(lambda: self.offline_selected.emit(self._sel_os))
+        start_row.addWidget(offline_btn)
+        layout.addLayout(start_row)
 
     def _sel(self, key: str):
         self._sel_os = key
@@ -1925,7 +1943,7 @@ class AudioDeviceOverlay(_HudOverlay):
             # startup, so opening this panel never blocks the Qt thread on the
             # host audio API.
             box.addItem(DEFAULT_LABEL, "")
-            for name in list_devices(kind):
+            for name in list_devices(kind, nonblocking=True):
                 box.addItem(name, name)
             idx = box.findData(current) if current else 0
             box.setCurrentIndex(idx if idx >= 0 else 0)
@@ -1942,6 +1960,26 @@ class AudioDeviceOverlay(_HudOverlay):
         lay.addSpacing(4)
         self._out_box = _row("SPEAKERS — what Assistant Worker talks through",
                              "output", get_output_device())
+        from core.audio_devices import devices_ready
+        if not devices_ready():
+            self._devices_timer = QTimer(self)
+            def refresh_devices():
+                if not devices_ready():
+                    return
+                self._devices_timer.stop()
+                for kind, box in (("input", self._in_box), ("output", self._out_box)):
+                    current = box.currentData()
+                    box.clear()
+                    box.addItem(DEFAULT_LABEL, "")
+                    for name in list_devices(kind, nonblocking=True):
+                        box.addItem(name, name)
+                    index = box.findData(current)
+                    if current and index < 0:
+                        box.addItem(f"{current}  (not connected)", current)
+                        index = box.count()-1
+                    box.setCurrentIndex(max(0, index))
+            self._devices_timer.timeout.connect(refresh_devices)
+            self._devices_timer.start(250)
 
         lay.addSpacing(4)
         from memory.config_manager import get_voice_mode, save_voice_mode
@@ -2034,12 +2072,31 @@ class AudioDeviceOverlay(_HudOverlay):
             self.picked.emit()
 
 
+_MODEL_DOWNLOADS = set()
+_MODEL_DOWNLOAD_CLEANUP_REGISTERED = False
+
+
+def _cancel_model_downloads():
+    for thread in tuple(_MODEL_DOWNLOADS):
+        thread.cancel_token.cancel()
+
+
+def _finish_model_downloads():
+    """Interpreter-exit cleanup, after the GUI closes; never terminate workers."""
+    _cancel_model_downloads()
+    for thread in tuple(_MODEL_DOWNLOADS):
+        thread.wait()
+        _MODEL_DOWNLOADS.discard(thread)
+
+
 class _ModelDownloadThread(QThread):
     progress = pyqtSignal(str, int, int, int)  # (model_key, downloaded_bytes, total_bytes, percent)
     finished = pyqtSignal(str, bool, str)      # (model_key, success, message)
 
     def __init__(self, manager, model_key: str, cancel_token, parent=None):
-        super().__init__(parent)
+        # A closing overlay must not destroy a still-running native QThread.
+        # The explicit registry owns it until completion/interpreter shutdown.
+        super().__init__(None)
         self.manager = manager
         self.model_key = model_key
         self.cancel_token = cancel_token
@@ -2296,9 +2353,32 @@ class OfflineModelsOverlay(_HudOverlay):
         from core.offline_fallback import CancellationToken
         if key in self._active_threads:
             return
+        from core.resource_governor import get_resource_governor
+        if len(self._active_threads) >= get_resource_governor().get_effective_policy().max_expensive_operations:
+            card = self._model_cards.get(key)
+            if card:
+                card["p_lbl"].setText("Finish or cancel the active download before starting another.")
+            return
+        global _MODEL_DOWNLOAD_CLEANUP_REGISTERED
+        if not _MODEL_DOWNLOAD_CLEANUP_REGISTERED:
+            import atexit
+            atexit.register(_finish_model_downloads)
+            QApplication.instance().aboutToQuit.connect(_cancel_model_downloads)
+            _MODEL_DOWNLOAD_CLEANUP_REGISTERED = True
         token = CancellationToken()
         self._cancel_tokens[key] = token
         thread = _ModelDownloadThread(self._manager, key, token, parent=self)
+        _MODEL_DOWNLOADS.add(thread)
+        import weakref
+        reference = weakref.ref(thread)
+        def forget():
+            worker = reference()
+            if worker is not None:
+                _MODEL_DOWNLOADS.discard(worker)
+        thread.destroyed.connect(forget)
+        # Preserve the existing result signal while using QThread's real,
+        # zero-argument completion signal for native lifecycle cleanup.
+        QThread.finished.__get__(thread, type(thread)).connect(thread.deleteLater)
         thread.progress.connect(self._on_download_progress)
         thread.finished.connect(self._on_download_finished)
         self._active_threads[key] = thread
@@ -2330,6 +2410,8 @@ class OfflineModelsOverlay(_HudOverlay):
             del self._cancel_tokens[key]
         self._refresh_card(key)
         self._update_storage_summary()
+        if not ok and key in self._model_cards:
+            self._model_cards[key]["p_lbl"].setText(msg)
 
 
 class MemoryOverlay(_HudOverlay):
@@ -3319,7 +3401,7 @@ class AssistantWorkerWindow(QMainWindow):
         self._displayed_mic_pct = -1
         self._mic_meter_tmr = QTimer(self)
         self._mic_meter_tmr.timeout.connect(self._tick_mic_meter)
-        self._mic_meter_tmr.start(33)
+        # Audio signals already refresh the meter; no idle polling is needed.
 
         # Metric update timer
         # self._metric_tmr = QTimer(self)
@@ -6017,7 +6099,7 @@ class AssistantWorkerWindow(QMainWindow):
         if not API_FILE.exists(): return False
         try:
             d = json.loads(API_FILE.read_text(encoding="utf-8"))
-            return bool(d.get("gemini_api_key")) and bool(d.get("os_system"))
+            return bool(d.get("os_system")) and (d.get("voice_mode") == "offline" or bool(d.get("gemini_api_key")))
         except Exception:
             return False
 
@@ -6031,20 +6113,61 @@ class AssistantWorkerWindow(QMainWindow):
             ow, oh,
         )
         ov.done.connect(self._on_setup_done)
+        ov.offline_selected.connect(self._on_offline_setup)
         ov.show()
         self._overlay = ov
 
     def _on_setup_done(self, key: str, os_name: str):
-        os.makedirs(CONFIG_DIR, exist_ok=True)
-        API_FILE.write_text(
-            json.dumps({"gemini_api_key": key, "os_system": os_name}, indent=4),
-            encoding="utf-8",
-        )
+        if not self._save_setup_config(os_name, key=key):
+            return
+        self._finish_setup(os_name)
+
+    def _on_offline_setup(self, os_name: str):
+        if not self._save_setup_config(os_name, offline=True):
+            return
+        self._finish_setup(os_name, offline=True)
+
+    def _save_setup_config(self, os_name, key=None, offline=False):
+        """Merge setup/recovery choices without resetting the user's preferences."""
+        import tempfile
+        temporary = None
+        try:
+            config = json.loads(API_FILE.read_text(encoding="utf-8")) if API_FILE.exists() else {}
+            if not isinstance(config, dict):
+                raise ValueError("Invalid settings document")
+            config["os_system"] = os_name
+            if key is not None:
+                config["gemini_api_key"] = key
+            if offline:
+                config["voice_mode"] = "offline"
+            API_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=API_FILE.parent,
+                    prefix=".assistant-worker-config-", suffix=".tmp", delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(config, stream, indent=4)
+            temporary.replace(API_FILE)
+            return True
+        except (OSError, ValueError):
+            self._status_label.setText("Setup could not save settings. Check the configuration file and try again.")
+            self._log.append_log("Setup could not save settings; existing settings were left unchanged.")
+            return False
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def _finish_setup(self, os_name, offline=False):
         self._ready = True
         if self._overlay:
+            self._overlay._key_input.clear()
             self._overlay.hide()
+            self._overlay.deleteLater()
             self._overlay = None
-        self._apply_state("LISTENING")
+        self._apply_state("READY" if offline else "LISTENING")
+        if offline:
+            self._apply_mode("OFFLINE")
         self._assistant_name = _read_full_config().get("assistant_name", "Assistant Worker") or "Assistant Worker"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
 

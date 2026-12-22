@@ -11,7 +11,7 @@ import numpy as np
 class WhisperSTT:
     """Offline transcription using faster-whisper."""
 
-    def __init__(self, model_name: str = "base", language: str | None = None):
+    def __init__(self, model_name: str = "base", language: str | None = None, local_files_only: bool = False):
         import os
         from faster_whisper import WhisperModel
         from core.paths import MODELS_DIR
@@ -23,16 +23,24 @@ class WhisperSTT:
         model_target = str(local_cand) if (local_cand.exists() and (local_cand / "model.bin").exists()) else model_name
 
         print(f"[STT] Loading Whisper '{model_name}'…")
-        try:
-            import torch
-            device  = "cuda" if torch.cuda.is_available() else "cpu"
-            compute = "float16" if device == "cuda" else "int8"
-        except Exception:
-            device, compute = "cpu", "int8"
+        # CTranslate2 is the runtime; probing availability must not load torch.
+        device, compute = "cpu", "int8"
+        from core.resource_governor import get_resource_governor, PerformanceMode
+        policy = get_resource_governor().get_effective_policy()
+        cpu_threads = 2 if policy.effective_mode == PerformanceMode.ECO else 4
+        if policy.effective_mode != PerformanceMode.ECO:
+            try:
+                import ctranslate2
+                if ctranslate2.get_cuda_device_count() > 0:
+                    device, compute = "cuda", "float16"
+            except (ImportError, RuntimeError):
+                pass
 
         try:
-            self._model = WhisperModel(model_target, device=device, compute_type=compute)
+            self._model = WhisperModel(model_target, device=device, compute_type=compute, cpu_threads=cpu_threads, num_workers=1, local_files_only=local_files_only)
         except Exception as _first_err:
+            if local_files_only:
+                raise
             # Offline flag set but model not cached yet → clear flags and download once.
             # Keywords cover multiple huggingface_hub error message variants across versions.
             _e = str(_first_err).lower()
@@ -46,7 +54,7 @@ class WhisperSTT:
                 os.environ.pop("TRANSFORMERS_OFFLINE", None)
                 os.environ.pop("HF_DATASETS_OFFLINE",  None)
                 try:
-                    self._model = WhisperModel(model_name, device=device, compute_type=compute)
+                    self._model = WhisperModel(model_name, device=device, compute_type=compute, cpu_threads=cpu_threads, num_workers=1)
                 except Exception as _dl_err:
                     raise RuntimeError(
                         f"Whisper '{model_name}' model download failed.\n"
@@ -59,6 +67,9 @@ class WhisperSTT:
 
         self._language = None if (not language or language.strip().lower() == "auto") else language.strip().lower()
         print(f"[STT] Whisper '{model_name}' ready ({device})")
+
+    def close(self):
+        self._model = None
 
     def transcribe(self, audio: np.ndarray) -> str:
         """Transcribe a float32 mono 16 kHz numpy array. Returns transcript string."""
@@ -98,6 +109,13 @@ class VoskSTT:
                 model = Model(lang=lang)
         self._rec = KaldiRecognizer(model, 16000)
         print("[STT] Vosk ready.")
+
+    def close(self):
+        self._rec = None
+
+    def reset(self):
+        if self._rec is not None:
+            self._rec.Reset()
 
     def process_chunk(self, audio_bytes: bytes) -> tuple[str, bool]:
         """Feed raw int16 LE PCM bytes. Returns (text, is_final)."""

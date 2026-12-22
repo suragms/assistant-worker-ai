@@ -1,5 +1,14 @@
 # Phase 2 Performance Summary
 
+**Methodology correction — 15 October 2026:** the scripts behind this historical
+report pause Qt event processing while sampling. Listening/speaking are UI
+states, the cloud row does not connect to Gemini, and the STT row constructs a
+fallback manager rather than loading a recognizer. Consequently these CPU/voice
+labels cannot validate active rendering, live voice resource budgets or leak
+freedom. The raw historical files are retained. Use the corrected
+[lightweight engineering report](../docs/performance-optimization-report.md)
+and `scripts/benchmark_lightweight.py` for current evidence.
+
 **Measurements:** 2026-10-06 on Windows 11 / Python 3.14.4 with 15.95 GB RAM.
 
 ## Measured before/after comparison

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import time
+import weakref
 
 from PyQt6.QtCore import Qt, QTimer, QPointF, QRectF, pyqtSignal, QEvent
 from PyQt6.QtGui import (
@@ -43,6 +44,7 @@ class VoiceOrbWidget(QWidget):
 
     States: IDLE, LISTENING, THINKING, SPEAKING, SLEEPING, MUTED.
     """
+    _policy_changed = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -76,11 +78,19 @@ class VoiceOrbWidget(QWidget):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.setInterval(50)
+        self._policy_changed.connect(self._sync_timer)
 
         # Connect to ResourceGovernor if available
         try:
             from core.resource_governor import get_resource_governor
-            get_resource_governor().add_listener(lambda pressure, policy: self._sync_timer())
+            governor = get_resource_governor()
+            reference = weakref.ref(self)
+            def changed(pressure, policy):
+                widget = reference()
+                if widget is not None:
+                    widget._policy_changed.emit()
+            governor.add_listener(changed)
+            self.destroyed.connect(lambda: governor.remove_listener(changed))
         except Exception:
             pass
 

@@ -1,0 +1,94 @@
+{
+  "method": "Independent fresh processes; real Qt event loop; UI voice states simulated",
+  "runs": [
+    {
+      "timestamp_utc": "2026-10-15T08:01:17.687356+00:00",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "python": "3.14.4",
+      "physical_ram_mib": 15952.55,
+      "logical_cpus": 8,
+      "constrained_memory": false,
+      "requested_profile_override": "ECO",
+      "scope": "Source imports, UI and runtime constructor; no actual voice, network, screen capture or browser session",
+      "import_seconds": 1.069,
+      "constructor_seconds": 1.162,
+      "optional_modules_loaded": [],
+      "states": {
+        "visible_idle": {
+          "rss_mib": 155.637,
+          "private_mib": 307.938,
+          "threads": 22,
+          "handles": 1128,
+          "children": 0,
+          "active_qt_timers": 1,
+          "effective_profile": "ECO",
+          "pressure": "NORMAL",
+          "duration_seconds": 2.013,
+          "cpu_percent_one_core": 0.776
+        },
+        "listening_ui_simulation": {
+          "rss_mib": 155.531,
+          "private_mib": 307.773,
+          "threads": 22,
+          "handles": 1128,
+          "children": 0,
+          "active_qt_timers": 1,
+          "effective_profile": "ECO",
+          "pressure": "NORMAL",
+          "duration_seconds": 1.999,
+          "cpu_percent_one_core": 3.909
+        },
+        "speaking_ui_simulation": {
+          "rss_mib": 154.539,
+          "private_mib": 306.797,
+          "threads": 22,
+          "handles": 1128,
+          "children": 0,
+          "active_qt_timers": 1,
+          "effective_profile": "ECO",
+          "pressure": "NORMAL",
+          "duration_seconds": 2.018,
+          "cpu_percent_one_core": 1.549
+        },
+        "minimized": {
+          "rss_mib": 154.582,
+          "private_mib": 306.793,
+          "threads": 22,
+          "handles": 1132,
+          "children": 0,
+          "active_qt_timers": 0,
+          "effective_profile": "ECO",
+          "pressure": "CONSTRAINED",
+          "duration_seconds": 2.0,
+          "cpu_percent_one_core": 1.562
+        },
+        "tray_hidden": {
+          "rss_mib": 155.465,
+          "private_mib": 307.664,
+          "threads": 22,
+          "handles": 1132,
+          "children": 0,
+          "active_qt_timers": 0,
+          "effective_profile": "ECO",
+          "pressure": "CONSTRAINED",
+          "duration_seconds": 2.009,
+          "cpu_percent_one_core": 0.778
+        },
+        "restored_idle": {
+          "rss_mib": 155.484,
+          "private_mib": 307.664,
+          "threads": 22,
+          "handles": 1132,
+          "children": 0,
+          "active_qt_timers": 1,
+          "effective_profile": "ECO",
+          "pressure": "CONSTRAINED",
+          "duration_seconds": 1.999,
+          "cpu_percent_one_core": 3.127
+        }
+      },
+      "vosk_ui_load_release_cycles": [],
+      "available_ram_mib_at_finish": 4120.61
+    }
+  ]
+}

@@ -8,6 +8,7 @@ __pycache__/
 
 # Virtual environments
 .venv/
+.venv-*/
 venv/
 env/
 ENV/
@@ -46,6 +47,8 @@ memory/long_term.json
 memory/*.db
 downloads/
 screenshots/
+!docs/screenshots/
+!docs/screenshots/main-interface.png
 
 # Scratch & temporary logs
 .claude/

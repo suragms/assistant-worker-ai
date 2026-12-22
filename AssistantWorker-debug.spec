@@ -10,7 +10,7 @@
 import sys
 import os
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs
 
 ROOT = Path(SPECPATH)
 sys.path.insert(0, str(ROOT))
@@ -34,21 +34,24 @@ if _new_icon_src.exists():
 
 _static = ROOT / "dashboard" / "static"
 if _static.is_dir():
-    for _f in _static.iterdir():
+    for _f in sorted(_static.iterdir()):
         if _f.is_file():
             datas.append((str(_f), "dashboard/static"))
 
-for _f in (ROOT / "actions").glob("*.py"):
+for _f in sorted((ROOT / "actions").glob("*.py")):
     datas.append((str(_f), "actions"))
 
-for _f in (ROOT / "plugins").glob("*.py"):
+for _f in sorted((ROOT / "plugins").glob("*.py")):
     datas.append((str(_f), "plugins"))
 
 try:
-    import openwakeword as _oww
-    _oww_models = Path(_oww.__file__).resolve().parent / "resources" / "models"
+    import importlib.util
+    _oww_spec = importlib.util.find_spec("openwakeword")
+    if _oww_spec is None:
+        raise ImportError("Wake word absent")
+    _oww_models = Path(_oww_spec.origin).resolve().parent / "resources" / "models"
     if _oww_models.is_dir():
-        for _mf in _oww_models.iterdir():
+        for _mf in sorted(_oww_models.iterdir()):
             if _mf.is_file():
                 datas.append((str(_mf), "openwakeword/resources/models"))
 except Exception:
@@ -83,16 +86,22 @@ hiddenimports = [
 
 for _pkg in ("uvicorn", "starlette", "fastapi", "anyio", "google.genai"):
     try:
-        hiddenimports += collect_submodules(_pkg)
+        hiddenimports += collect_submodules(_pkg, filter=lambda name: ".tests" not in name and ".testing" not in name)
     except Exception:
         pass
+
+voice_binaries = []
+try:
+    voice_binaries += collect_dynamic_libs("vosk")
+except Exception:
+    pass
 
 a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
-    binaries=[],
-    datas=datas,
-    hiddenimports=hiddenimports,
+    binaries=sorted(set(voice_binaries)),
+    datas=sorted(set(datas)),
+    hiddenimports=sorted(set(hiddenimports)),
     hookspath=[str(ROOT / "hooks")],
     hooksconfig={},
     runtime_hooks=[],

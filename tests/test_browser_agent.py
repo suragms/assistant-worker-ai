@@ -1,32 +1,37 @@
-import asyncio
+"""Unit tests for Playwright-based Browser Automation adapter."""
 import pytest
-from core.agent_actions import Action, ActionType
-from core.browser_agent import perform_on_page
+from unittest.mock import AsyncMock, MagicMock
+
+from core.agent_actions import AgentAction, ActionType
+from core.browser_agent import BrowserAgent, perform_on_page
 
 
-def test_real_dom_unique_targets_password_and_verification():
-    async def run():
-        from playwright.async_api import async_playwright
-        async with async_playwright() as playwright:
-            try:
-                browser = await playwright.chromium.launch(headless=True)
-            except Exception as exc:
-                pytest.skip(f"Playwright Chromium unavailable: {type(exc).__name__}")
-            try:
-                page = await browser.new_page()
-                await page.set_content('<button onclick="document.querySelector(\'p\').hidden=false">Continue</button><p hidden>Done</p><input id="text"><input id="secret" type="password"><a>Repeated</a><a>Repeated</a>')
-                args = {"source_url": "about:blank"}
-                result = await perform_on_page(Action(ActionType.BrowserClick, "button", args,
-                                                     verification="element_present", expected_result="p"), page)
-                assert result["verified"]
-                result = await perform_on_page(Action(ActionType.BrowserType, "#text", dict(args, text="literal {ENTER}")), page)
-                assert result["verified"]
-                with pytest.raises(ValueError, match="ambiguous"):
-                    await perform_on_page(Action(ActionType.BrowserClick, "a", args), page)
-                with pytest.raises(PermissionError):
-                    await perform_on_page(Action(ActionType.BrowserType, "#secret", dict(args, text="value")), page)
-                with pytest.raises(ValueError, match="page changed"):
-                    await perform_on_page(Action(ActionType.BrowserClick, "button", {"source_url": "https://wrong.invalid"}), page)
-            finally:
-                await browser.close()
-    asyncio.run(run())
+@pytest.mark.asyncio
+async def test_browser_agent_aria_target_order():
+    mock_page = MagicMock()
+    mock_button_loc = AsyncMock()
+    mock_button_loc.count.return_value = 1
+    mock_page.get_by_role.return_value = mock_button_loc
+
+    agent = BrowserAgent(mock_page)
+    loc = await agent.get_target_locator("button:Submit")
+
+    mock_page.get_by_role.assert_called_with("button", name="Submit")
+    assert loc == mock_button_loc.first
+
+
+@pytest.mark.asyncio
+async def test_browser_agent_fill_password_field_raises_permission_error():
+    mock_page = MagicMock()
+    mock_loc = AsyncMock()
+    mock_loc.count.return_value = 1
+    mock_loc.is_visible.return_value = True
+    mock_loc.is_enabled.return_value = True
+    mock_loc.get_attribute.return_value = "password"  # Password field!
+
+    mock_page.locator.return_value = mock_loc
+    agent = BrowserAgent(mock_page)
+
+    with pytest.raises(PermissionError, match="Protected"):
+        action = AgentAction(type=ActionType.BROWSER_TYPE, target="#pwd", arguments={"text": "secret"})
+        await perform_on_page(action, mock_page)

@@ -362,7 +362,14 @@ def save_voice_mode(mode: str) -> None:
 
 
 def get_offline_stt_backend() -> str:
-    return str(load_api_keys().get("offline_stt_backend", "whisper")).strip().lower()
+    config = load_api_keys()
+    if "offline_stt_backend" in config:
+        return str(config["offline_stt_backend"]).strip().lower()
+    import importlib.util
+    from core.resource_governor import get_resource_governor
+    if get_resource_governor().minimum_hardware or importlib.util.find_spec("faster_whisper") is None:
+        return "vosk"
+    return "whisper"
 
 
 def save_offline_stt_backend(backend: str) -> None:

@@ -1,0 +1,7 @@
+# Browser and legacy desktop integrations; Chromium is a separate opt-in download.
+playwright==1.63.0
+pyautogui==0.9.54
+pyperclip==1.11.0
+mss==10.2.0
+send2trash==2.1.0
+pygetwindow==0.0.9

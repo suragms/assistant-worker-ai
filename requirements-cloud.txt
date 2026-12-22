@@ -1,0 +1,2 @@
+# Gemini Live; SDK remains lazy until the first cloud request.
+google-genai==2.25.0

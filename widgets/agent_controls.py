@@ -1,6 +1,7 @@
 """Compact agent activity, visible sharing controls and floating voice controller."""
 from __future__ import annotations
 from collections import deque
+import weakref
 
 from PyQt6.QtCore import Qt, QObject, QTimer, QSettings, pyqtSignal, QPoint, QRunnable, QThreadPool
 from PyQt6.QtGui import QCursor, QFont
@@ -95,12 +96,14 @@ class FloatingVoice(QWidget):
 class AgentControls(QObject):
     update_received = pyqtSignal(object)
     observed = pyqtSignal(object)
+    policy_received = pyqtSignal(object)
 
     def __init__(self, window):
         super().__init__(window)
         self.window = window
         self.runtime = get_runtime()
-        self.runtime.listeners.append(self.update_received.emit)
+        self._runtime_listener = self.update_received.emit
+        self.runtime.listeners.append(self._runtime_listener)
         self.update_received.connect(self.receive)
         self.observed.connect(self.receive_context)
         self._busy = False
@@ -128,12 +131,46 @@ class AgentControls(QObject):
         self.activity.setWordWrap(True)
         self.activity.setAccessibleName("Current agent activity")
         layout.addWidget(self.activity)
+        self.resource_status = QLabel()
+        self.resource_status.setAccessibleName("Performance profile")
+        layout.addWidget(self.resource_status)
         self.floating = FloatingVoice(self)
         self.highlight = ActionOverlay()
+        # Keep the controller independent when the main window is minimized,
+        # while still releasing both top-level tools with their owning window.
+        floating, highlight = self.floating, self.highlight
+        runtime, listener = self.runtime, self._runtime_listener
+        def detach_listener():
+            if listener in runtime.listeners:
+                runtime.listeners.remove(listener)
+        self.destroyed.connect(detach_listener)
+        window.destroyed.connect(floating.deleteLater)
+        window.destroyed.connect(highlight.deleteLater)
         self.show_highlights = False
         self.timer = QTimer(self)
         self.timer.setInterval(2000)
         self.timer.timeout.connect(self.observe)
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(1)
+        from core.resource_governor import get_resource_governor
+        self.governor = get_resource_governor()
+        preferences = QSettings("AssistantWorker", "DesktopAgent")
+        try:
+            self.governor.set_mode(preferences.value("performance_mode", "AUTO"))
+        except ValueError:
+            self.governor.set_mode(None)
+        self.policy_received.connect(self.apply_policy)
+        reference = weakref.ref(self)
+        def changed(pressure, policy):
+            controller = reference()
+            if controller is not None:
+                controller.policy_received.emit(policy)
+        self._policy_listener = changed
+        self.governor.add_listener(self._policy_listener)
+        governor = self.governor
+        self.destroyed.connect(lambda: governor.remove_listener(changed))
+        self.apply_policy(self.governor.get_effective_policy())
+        self.governor.start_monitoring()
         preferences = QSettings("AssistantWorker", "DesktopAgent")
         for key, attribute in (("excluded_processes", "excluded_processes"), ("excluded_windows", "excluded_windows")):
             value = preferences.value(key)
@@ -148,14 +185,25 @@ class AgentControls(QObject):
 
     def shutdown(self):
         self.timer.stop()
+        self.governor.remove_listener(self._policy_listener)
+        self.governor.stop_monitoring()
         self.runtime.control("stop")
         self.runtime.screen.set_scope(ScreenScope.OFF)
         if self.runtime._events:
             self.runtime._events.stop()
-        if self.update_received.emit in self.runtime.listeners:
-            self.runtime.listeners.remove(self.update_received.emit)
+        if self._runtime_listener in self.runtime.listeners:
+            self.runtime.listeners.remove(self._runtime_listener)
         self.floating.hide()
         self.highlight.hide()
+
+    def apply_policy(self, policy):
+        self.timer.setInterval(policy.observation_interval_ms)
+        self.window._log.document().setMaximumBlockCount(policy.history_turns * 3)
+        text = f"{policy.effective_mode.value.capitalize()} · {policy.pressure.value.capitalize()} resources"
+        if self.governor._on_battery:
+            text += " · Battery"
+        self.resource_status.setText(text)
+        self.resource_status.setToolTip("Voice and requested actions stay available. Optional background work is reduced when resources are limited.")
 
     def keyboard(self):
         self.window.showNormal()
@@ -178,7 +226,7 @@ class AgentControls(QObject):
                 self.observed.emit(self.runtime.screen.observe())
             except Exception as exc:
                 self.observed.emit(str(exc))
-        QThreadPool.globalInstance().start(Work(run))
+        self.pool.start(Work(run))
 
     def receive_context(self, context):
         self._busy = False
@@ -252,6 +300,11 @@ class AgentControls(QObject):
         appearance.addItems(["Dark", "Light", "System"])
         appearance.setCurrentText(QSettings("AssistantWorker", "DesktopAgent").value("theme", "Dark"))
         layout.addRow("Appearance", appearance)
+        performance = QComboBox()
+        performance.addItems(["AUTO", "ECO", "BALANCED", "PERFORMANCE"])
+        performance.setCurrentText(QSettings("AssistantWorker", "DesktopAgent").value("performance_mode", "AUTO"))
+        layout.addRow("Performance profile", performance)
+        layout.addRow(QLabel("Profile changes apply immediately. Restart to apply all memory settings."))
         highlights = QCheckBox("Show brief action highlights")
         highlights.setChecked(self.show_highlights)
         layout.addRow(highlights)
@@ -268,6 +321,8 @@ class AgentControls(QObject):
             settings.setValue("reduce_motion", reduced.isChecked())
             settings.setValue("exclude_private", private.isChecked())
             settings.setValue("theme", appearance.currentText())
+            settings.setValue("performance_mode", performance.currentText())
+            self.governor.set_mode(performance.currentText())
             set_theme(appearance.currentText())
             self.window._voice_orb.set_reduce_motion(reduced.isChecked())
             self.floating.orb.set_reduce_motion(reduced.isChecked())

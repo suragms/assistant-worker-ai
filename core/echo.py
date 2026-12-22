@@ -50,6 +50,7 @@ agnostic, which matters here: the microphone runs at 16 kHz and playback at
 from __future__ import annotations
 
 import time
+from functools import lru_cache
 
 import numpy as np
 
@@ -93,6 +94,15 @@ _WARMUP = 16          # blocks (~1 s) of listening before judging anyone
 _RELEARN_RUN = 28     # a 'voice' lasting this long means the room changed
 
 
+@lru_cache(maxsize=8)
+def _spectral_layout(size: int, sr: int):
+    n = 1 << (size - 1).bit_length()
+    frequencies = np.fft.rfftfreq(n, 1.0 / sr)
+    masks = tuple((frequencies >= low) & (frequencies < high)
+                  for low, high in zip(_BAND_EDGES, _BAND_EDGES[1:]))
+    return n, np.hanning(size), masks
+
+
 def band_energies(pcm, sr: int) -> np.ndarray:
     """Raw energy per speech band — the fingerprint we compare.
 
@@ -103,13 +113,11 @@ def band_energies(pcm, sr: int) -> np.ndarray:
     if x.size < 64:
         return np.zeros(len(_BAND_EDGES) - 1, dtype=np.float32)
     x = x - x.mean()
-    n = 1 << (int(x.size) - 1).bit_length()          # next power of two
-    mag = np.abs(np.fft.rfft(x * np.hanning(x.size), n=n))
-    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    n, window, masks = _spectral_layout(int(x.size), sr)
+    mag = np.abs(np.fft.rfft(x * window, n=n))
     out = np.empty(len(_BAND_EDGES) - 1, dtype=np.float32)
     for i in range(len(_BAND_EDGES) - 1):
-        m = (freqs >= _BAND_EDGES[i]) & (freqs < _BAND_EDGES[i + 1])
-        out[i] = float(mag[m].sum())
+        out[i] = float(mag[masks[i]].sum())
     return out
 
 

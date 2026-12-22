@@ -119,7 +119,7 @@ class ScreenObserver:
         context.change_score = score
 
         with self._lock:
-            self._last_observation = context
+            self._last_observation = replace(context, screenshot=None)
             self._last_time = time.monotonic()
             listeners = list(self._event_listeners)
 

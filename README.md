@@ -6,7 +6,7 @@ migration adds structured screen context, explicit action verification and
 visible privacy controls while retaining the existing voice and tray facade.
 
 **Status:** an incremental implementation, not completion of every workflow in
-the product brief. See [delivery status and limitations](docs/implementation-report.md)
+the product brief. See [delivery status and limitations](docs/performance-optimization-report.md)
 and the [repository audit / migration plan](docs/architecture-upgrade.md).
 
 ## Features
@@ -34,9 +34,17 @@ and the [repository audit / migration plan](docs/architecture-upgrade.md).
 
 ## Installation and development
 
-Use Windows 10/11 and Python 3.11 or newer. A clean virtual environment is
-recommended; optional speech packages may not have wheels for every Python
-version. Verification on this machine used Python 3.14.4.
+Use Python 3.11 x64 on Windows 11 in a clean virtual environment. Source was
+also verified on Python 3.14.4. Windows 10 and other Python versions require
+separate compatibility checks; optional speech packages may lack native wheels.
+
+For a smaller installation, use Python 3.11 x64 and
+`python -m pip install -r requirements-lightweight.txt` (or
+`python setup.py --lightweight`). It includes Gemini Live, core Windows controls
+and Vosk/SAPI local voice. Download the Vosk model in Settings → Offline models.
+The full install below retains optional browser, dashboard, camera and document
+integrations. See [system requirements](docs/minimum-system-requirements.md).
+4 GB RAM is a target awaiting physical-device validation.
 
 ```powershell
 git clone https://github.com/suragms/assistant-worker-ai.git
@@ -151,6 +159,16 @@ palette and semantic tokens. Extracted builders/widgets live under `widgets/`;
 
 ## Runtime performance policy
 
+AUTO now selects a stable tier using total physical RAM and processor count;
+temporary memory pressure is a separate policy input. Battery and sustained CPU
+pressure temporarily reduce optional work. The effective profile is visible in
+the conversation, with a saved override in Screen, privacy & appearance settings.
+Resource sampling, tool loading and device enumeration run outside the GUI
+thread. Remote Control starts when explicitly requested. See the
+[current engineering report](docs/performance-optimization-report.md) for measured
+before/after results and acceptance limits; older Phase 2 figures below used a
+different method and do not validate real voice workloads.
+
 The runtime combines the selected **ECO**, **BALANCED**, or **PERFORMANCE** mode
 with available-RAM pressure. The governor uses hysteresis to avoid toggling
 policy while memory hovers around a threshold. The resulting policy controls
@@ -197,6 +215,12 @@ native DLL discovery from unrelated programs on PATH; do not manually copy DLLs
 from other applications into the bundle. Optional engines absent from the build
 environment are absent from the executable too.
 
+For the optional smaller onedir distribution, build `AssistantWorker-lightweight.spec`
+inside an environment installed from `requirements-lock-windows-py311.txt`.
+It excludes browser automation, camera/video, neural speech models, dashboard and
+large document integrations while retaining Gemini Live, Vosk/SAPI voice and
+verified Windows desktop actions. Keep the complete output folder together.
+
 ## Screenshots
 
 ![Main conversation window](docs/screenshots/main-interface.png)
@@ -233,5 +257,5 @@ moved into modules; the voice surface is upgraded in place. The old hidden HUD
 remains for camera/video compatibility and its idle animation timer is stopped.
 No remote was changed and no release was published by this migration.
 
-See [implementation report](docs/implementation-report.md) for verification,
+See [engineering report](docs/performance-optimization-report.md) for verification,
 unsupported actions, performance limits and the remaining acceptance work.

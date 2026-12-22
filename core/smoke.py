@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 
-def smoke_test():
+def smoke_test(runtime_factory=None):
     from PyQt6.QtWidgets import QApplication
     from PyQt6.QtCore import QTimer
     from core.paths import FACE_MODEL_PATH, resource_path
@@ -13,12 +13,21 @@ def smoke_test():
     from core.agent_runtime import get_runtime
     app = QApplication.instance() or QApplication([])
     ui = AssistantWorkerUI(str(FACE_MODEL_PATH))
+    runtime = runtime_factory(ui) if runtime_factory else None
     ui.muted = True
     ui.set_cloud_mode("OFFLINE")
-    registry = discover_actions(resource_path("actions"), logger=lambda message: None)
+    registry = discover_actions(resource_path("actions"), logger=lambda message: None, lazy=True)
     assert "desktop_agent" in registry.names(), "Desktop agent missing from bundle"
     assert get_runtime().screen.scope.value == "SCREEN OFF"
-    result = {"ui": True, "desktop_agent": True, "screen": "off", "voice_started": False}
+    result = {"ui": True, "desktop_agent": True, "screen": "off", "voice_started": False,
+              "runtime_constructed": runtime is not None}
+    if "--voice-providers" in sys.argv:
+        import vosk
+        import pyttsx3
+        from win32com.client import Dispatch
+        assert Dispatch("SAPI.SpVoice") is not None
+        result["vosk_native_library"] = True
+        result["sapi_provider"] = True
     def finish():
         if "--screenshot" in sys.argv:
             path = Path(sys.argv[sys.argv.index("--screenshot")+1]).resolve()
@@ -27,6 +36,8 @@ def smoke_test():
         if "--report" in sys.argv:
             path = Path(sys.argv[sys.argv.index("--report")+1]).resolve()
             path.write_text(json.dumps(result), encoding="utf-8")
+        if runtime:
+            runtime.stop()
         app.quit()
     QTimer.singleShot(600, finish)
     app.exec()

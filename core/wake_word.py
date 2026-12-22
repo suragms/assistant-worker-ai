@@ -52,8 +52,9 @@ def is_ready() -> bool:
     if not is_installed():
         return False
     try:
-        import openwakeword
-        models_dir = Path(openwakeword.__file__).resolve().parent / "resources" / "models"
+        import importlib.util
+        spec = importlib.util.find_spec("openwakeword")
+        models_dir = Path(spec.origin).resolve().parent / "resources" / "models"
         if not models_dir.is_dir():
             return False
         has_wake = (any(models_dir.glob(f"{WAKE_MODEL}*.onnx"))

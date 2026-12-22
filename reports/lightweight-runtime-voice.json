@@ -1,0 +1,239 @@
+{
+  "python": "3.11.15",
+  "physical_ram_mib": 15952.55,
+  "profile": "ECO override on physical 16 GB host; no memory constraint",
+  "audio_io": "Synthetic fixed phrase/silent input and paced silent output; actual hardware tested separately",
+  "personal_memory_or_microphone_uploaded": false,
+  "cycles": [
+    {
+      "mode": "cloud",
+      "cycle": 1,
+      "before": {
+        "rss_mib": 160.664,
+        "private_mib": 86.961,
+        "threads": 18,
+        "handles": 1267,
+        "children": 0
+      },
+      "status": "passed",
+      "active": {
+        "rss_mib": 193.316,
+        "private_mib": 113.605,
+        "threads": 19,
+        "handles": 1295,
+        "children": 0
+      },
+      "peak_rss_mib": 193.316,
+      "audio_bytes_played": 36962,
+      "offline_reply_completed": false,
+      "offline_fixed_phrase_recognized": true,
+      "tuning_retained": true,
+      "streams_closed": true,
+      "after_loop_closed": {
+        "rss_mib": 193.309,
+        "private_mib": 113.547,
+        "threads": 18,
+        "handles": 1282,
+        "children": 0
+      }
+    },
+    {
+      "mode": "cloud",
+      "cycle": 2,
+      "before": {
+        "rss_mib": 195.809,
+        "private_mib": 115.383,
+        "threads": 18,
+        "handles": 1295,
+        "children": 0
+      },
+      "status": "timed_out",
+      "active": {
+        "rss_mib": 193.59,
+        "private_mib": 116.02,
+        "threads": 19,
+        "handles": 1307,
+        "children": 0
+      },
+      "peak_rss_mib": 196.391,
+      "audio_bytes_played": 0,
+      "offline_reply_completed": false,
+      "offline_fixed_phrase_recognized": true,
+      "tuning_retained": true,
+      "streams_closed": true,
+      "after_loop_closed": {
+        "rss_mib": 193.578,
+        "private_mib": 115.961,
+        "threads": 18,
+        "handles": 1294,
+        "children": 0
+      }
+    },
+    {
+      "mode": "offline",
+      "cycle": 1,
+      "before": {
+        "rss_mib": 194.41,
+        "private_mib": 116.262,
+        "threads": 18,
+        "handles": 1297,
+        "children": 0
+      },
+      "status": "passed",
+      "active": {
+        "rss_mib": 333.105,
+        "private_mib": 1289.895,
+        "threads": 20,
+        "handles": 1316,
+        "children": 0
+      },
+      "peak_rss_mib": 333.105,
+      "audio_bytes_played": 0,
+      "offline_reply_completed": true,
+      "offline_fixed_phrase_recognized": true,
+      "tuning_retained": true,
+      "streams_closed": true,
+      "after_loop_closed": {
+        "rss_mib": 204.07,
+        "private_mib": 1150.559,
+        "threads": 18,
+        "handles": 1300,
+        "children": 0
+      }
+    },
+    {
+      "mode": "offline",
+      "cycle": 2,
+      "before": {
+        "rss_mib": 205.758,
+        "private_mib": 1152.461,
+        "threads": 18,
+        "handles": 1292,
+        "children": 0
+      },
+      "status": "passed",
+      "active": {
+        "rss_mib": 336.531,
+        "private_mib": 1293.102,
+        "threads": 20,
+        "handles": 1302,
+        "children": 0
+      },
+      "peak_rss_mib": 336.531,
+      "audio_bytes_played": 0,
+      "offline_reply_completed": true,
+      "offline_fixed_phrase_recognized": true,
+      "tuning_retained": true,
+      "streams_closed": true,
+      "after_loop_closed": {
+        "rss_mib": 207.566,
+        "private_mib": 1155.133,
+        "threads": 18,
+        "handles": 1288,
+        "children": 0
+      }
+    },
+    {
+      "mode": "offline",
+      "cycle": 3,
+      "before": {
+        "rss_mib": 207.539,
+        "private_mib": 1155.133,
+        "threads": 17,
+        "handles": 1286,
+        "children": 0
+      },
+      "status": "passed",
+      "active": {
+        "rss_mib": 337.055,
+        "private_mib": 1293.75,
+        "threads": 19,
+        "handles": 1303,
+        "children": 0
+      },
+      "peak_rss_mib": 337.055,
+      "audio_bytes_played": 0,
+      "offline_reply_completed": true,
+      "offline_fixed_phrase_recognized": true,
+      "tuning_retained": true,
+      "streams_closed": true,
+      "after_loop_closed": {
+        "rss_mib": 207.551,
+        "private_mib": 1152.699,
+        "threads": 17,
+        "handles": 1289,
+        "children": 0
+      }
+    },
+    {
+      "mode": "offline",
+      "cycle": 4,
+      "before": {
+        "rss_mib": 207.547,
+        "private_mib": 1152.699,
+        "threads": 17,
+        "handles": 1291,
+        "children": 0
+      },
+      "status": "passed",
+      "active": {
+        "rss_mib": 336.73,
+        "private_mib": 1293.398,
+        "threads": 19,
+        "handles": 1305,
+        "children": 0
+      },
+      "peak_rss_mib": 336.73,
+      "audio_bytes_played": 0,
+      "offline_reply_completed": true,
+      "offline_fixed_phrase_recognized": true,
+      "tuning_retained": true,
+      "streams_closed": true,
+      "after_loop_closed": {
+        "rss_mib": 208.078,
+        "private_mib": 1154.648,
+        "threads": 17,
+        "handles": 1291,
+        "children": 0
+      }
+    },
+    {
+      "mode": "offline",
+      "cycle": 5,
+      "before": {
+        "rss_mib": 207.773,
+        "private_mib": 1154.516,
+        "threads": 17,
+        "handles": 1293,
+        "children": 0
+      },
+      "status": "passed",
+      "active": {
+        "rss_mib": 337.094,
+        "private_mib": 1293.934,
+        "threads": 19,
+        "handles": 1307,
+        "children": 0
+      },
+      "peak_rss_mib": 337.094,
+      "audio_bytes_played": 0,
+      "offline_reply_completed": true,
+      "offline_fixed_phrase_recognized": true,
+      "tuning_retained": true,
+      "streams_closed": true,
+      "after_loop_closed": {
+        "rss_mib": 207.949,
+        "private_mib": 1153.914,
+        "threads": 17,
+        "handles": 1293,
+        "children": 0
+      }
+    }
+  ],
+  "native_thread_environment": {
+    "OPENBLAS_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1"
+  },
+  "failure_types": []
+}

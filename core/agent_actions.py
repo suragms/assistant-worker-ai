@@ -1,4 +1,4 @@
-"""Validated action protocol, independent policy and bounded verification loop."""
+"""Typed agent action protocol, risk classification, and action target models."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
@@ -9,8 +9,10 @@ import math
 import re
 import threading
 import time
+from typing import Any, Dict, Optional, Tuple, Union
 import uuid
-from core.screen_context import resolve_reference
+
+from core.screen_context import resolve_reference, Element
 
 
 class RiskLevel(IntEnum):
@@ -21,79 +23,230 @@ class RiskLevel(IntEnum):
     CRITICAL = 4
 
 
-ActionType = Enum("ActionType", {name: name for name in (
-    "OpenApplication CloseApplication FocusWindow ClickElement DoubleClickElement RightClickElement "
-    "TypeText PressKey Hotkey Scroll DragDrop SelectItem SetValue Copy Paste OpenURL BrowserNavigate "
-    "BrowserClick BrowserType ReadScreen ReadWindow FindElement MoveFile CopyFile RenameFile DeleteFile "
-    "CreateFolder OpenFile LaunchTerminal RunCommand VolumeControl MediaControl Screenshot WaitForCondition"
-).split()}, type=str)
+class ActionType(str, Enum):
+    # Standard snake/upper names
+    OPEN_APPLICATION = "OpenApplication"
+    CLOSE_APPLICATION = "CloseApplication"
+    FOCUS_WINDOW = "FocusWindow"
+    CLICK_ELEMENT = "ClickElement"
+    DOUBLE_CLICK_ELEMENT = "DoubleClickElement"
+    RIGHT_CLICK_ELEMENT = "RightClickElement"
+    SET_TEXT = "SetValue"
+    TYPE_TEXT = "TypeText"
+    PRESS_KEY = "PressKey"
+    HOTKEY = "Hotkey"
+    SCROLL = "Scroll"
+    SELECT_ITEM = "SelectItem"
+    TOGGLE_ELEMENT = "ToggleElement"
+    DRAG_DROP = "DragDrop"
+    OPEN_URL = "OpenURL"
+    LAUNCH_PROCESS = "LaunchProcess"
+    READ_SCREEN = "ReadScreen"
+    READ_WINDOW = "ReadWindow"
+    READ_ELEMENT = "FindElement"
+    FIND_ELEMENT = "FindElement"
+    COPY_TEXT = "Copy"
+    PASTE_TEXT = "Paste"
+    MOVE_FILE = "MoveFile"
+    COPY_FILE = "CopyFile"
+    RENAME_FILE = "RenameFile"
+    CREATE_FOLDER = "CreateFolder"
+    DELETE_FILE = "DeleteFile"
+    BROWSER_NAVIGATE = "BrowserNavigate"
+    BROWSER_CLICK = "BrowserClick"
+    BROWSER_TYPE = "BrowserType"
+    BROWSER_DOWNLOAD = "BrowserDownload"
+    WAIT_FOR_CONDITION = "WaitForCondition"
+    TAKE_SCREENSHOT = "Screenshot"
+    SCREENSHOT = "Screenshot"
+    RUN_COMMAND = "RunCommand"
+    LAUNCH_TERMINAL = "LaunchTerminal"
+
+    # PascalCase aliases for backward compatibility with existing tests
+    OpenApplication = "OpenApplication"
+    CloseApplication = "CloseApplication"
+    FocusWindow = "FocusWindow"
+    ClickElement = "ClickElement"
+    DoubleClickElement = "DoubleClickElement"
+    RightClickElement = "RightClickElement"
+    SetValue = "SetValue"
+    TypeText = "TypeText"
+    PressKey = "PressKey"
+    Hotkey = "Hotkey"
+    Scroll = "Scroll"
+    SelectItem = "SelectItem"
+    DragDrop = "DragDrop"
+    OpenURL = "OpenURL"
+    ReadScreen = "ReadScreen"
+    ReadWindow = "ReadWindow"
+    FindElement = "FindElement"
+    Copy = "Copy"
+    Paste = "Paste"
+    MoveFile = "MoveFile"
+    CopyFile = "CopyFile"
+    RenameFile = "RenameFile"
+    CreateFolder = "CreateFolder"
+    DeleteFile = "DeleteFile"
+    BrowserNavigate = "BrowserNavigate"
+    BrowserClick = "BrowserClick"
+    BrowserType = "BrowserType"
+    WaitForCondition = "WaitForCondition"
+    Screenshot = "Screenshot"
+    RunCommand = "RunCommand"
 
 
-@dataclass(frozen=True)
-class Action:
+@dataclass
+class ActionTarget:
+    """Structured representation of an action target."""
+    semantic_name: str = ""
+    automation_id: str = ""
+    control_type: str = ""
+    window_title: str = ""
+    process_name: str = ""
+    bounds: Optional[Tuple[int, int, int, int]] = None
+    file_path: str = ""
+    url: str = ""
+    ordinal: str = ""
+    raw_reference: str = ""
+    resolved_element_id: str = ""
+
+    def __post_init__(self):
+        if not self.raw_reference:
+            self.raw_reference = self.semantic_name or self.file_path or self.url or self.automation_id
+
+    @classmethod
+    def from_str_or_target(cls, target: Union[str, ActionTarget, dict, None]) -> ActionTarget:
+        if isinstance(target, ActionTarget):
+            return target
+        if isinstance(target, dict):
+            return cls(**target)
+        if isinstance(target, str):
+            return cls(semantic_name=target, raw_reference=target)
+        return cls()
+
+    def to_str(self) -> str:
+        return self.raw_reference or self.semantic_name or self.file_path or self.url
+
+
+@dataclass
+class AgentAction:
+    """Strict typed action model for the desktop agent execution loop."""
     type: ActionType
-    target: str = ""
-    arguments: dict = field(default_factory=dict)
+    target: Union[str, ActionTarget] = ""
+    arguments: Dict[str, Any] = field(default_factory=dict)
     reason: str = "User request"
     timeout: float = 8.0
     expected_result: str = ""
     verification: str = ""
     action_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    risk_level: Optional[RiskLevel] = None
 
     def __post_init__(self):
         if not isinstance(self.type, ActionType):
-            object.__setattr__(self, "type", ActionType(self.type))
-        if not isinstance(self.target, str) or len(self.target) > 2048:
+            try:
+                object.__setattr__(self, "type", ActionType(self.type))
+            except ValueError:
+                object.__setattr__(self, "type", ActionType(str(self.type)))
+
+        if isinstance(self.target, dict):
+            object.__setattr__(self, "target", ActionTarget.from_str_or_target(self.target))
+
+        target_str = self.target.to_str() if isinstance(self.target, ActionTarget) else str(self.target)
+        if len(target_str) > 2048:
             raise ValueError("Invalid target.")
+
         if not isinstance(self.arguments, dict):
             raise ValueError("Action arguments must be an object.")
+
         if not isinstance(self.timeout, (int, float)) or not math.isfinite(self.timeout) or not 0 < self.timeout <= 30:
             raise ValueError("Action timeout must be between 0 and 30 seconds.")
-        if self.verification not in ("", "observed", "element_present", "element_absent", "window_title", "window_closed", "file_exists", "file_absent", "value_equals", "selected", "url_equals"):
+
+        valid_verifications = (
+            "", "observed", "element_present", "element_absent", "window_title",
+            "window_closed", "file_exists", "file_absent", "value_equals",
+            "selected", "url_equals", "WINDOW_APPEARED", "WINDOW_CLOSED",
+            "ELEMENT_APPEARED", "ELEMENT_DISAPPEARED", "ELEMENT_VALUE_CHANGED",
+            "FILE_EXISTS", "FILE_MISSING", "FILE_MOVED", "URL_CHANGED", "SCREEN_CHANGED"
+        )
+        if self.verification not in valid_verifications:
             raise ValueError("Unknown verification strategy.")
+
         if len(json.dumps(self.arguments)) > 16000:
             raise ValueError("Action arguments are too large.")
 
+        if self.risk_level is None:
+            object.__setattr__(self, "risk_level", classify_risk(self))
+
+    @property
+    def target_str(self) -> str:
+        if isinstance(self.target, ActionTarget):
+            return self.target.to_str()
+        return str(self.target)
+
+    @property
+    def is_retry_safe(self) -> bool:
+        """Determines if the action is safe and idempotent to retry automatically."""
+        kind = self.type.value if isinstance(self.type, ActionType) else str(self.type)
+        if kind in ("DeleteFile", "RunCommand", "Paste", "DragDrop"):
+            return False
+        if self.risk_level and self.risk_level >= RiskLevel.HIGH:
+            return False
+        if kind in ("ReadScreen", "ReadWindow", "FindElement", "FocusWindow", "Scroll", "OpenApplication", "BrowserNavigate", "WaitForCondition"):
+            return True
+        return True
+
     @classmethod
-    def from_dict(cls, value):
+    def from_dict(cls, value: dict) -> AgentAction:
         if not isinstance(value, dict):
             raise ValueError("Plan must contain a single action object.")
+        val = dict(value)
+        val.pop("risk", None)
         allowed = {f for f in cls.__dataclass_fields__}
-        if set(value) - allowed:
+        if set(val) - allowed:
             raise ValueError("Unknown action fields; model-supplied approvals are not accepted.")
-        return cls(**value)
+        return cls(**val)
 
-    def to_dict(self):
+    def to_dict(self) -> dict:
         result = asdict(self)
-        result["type"] = self.type.value
+        result["type"] = self.type.value if isinstance(self.type, ActionType) else str(self.type)
+        result["target"] = self.target.to_str() if isinstance(self.target, ActionTarget) else str(self.target)
         result["risk"] = classify_risk(self).name
         return result
 
 
-def classify_risk(action, element=None):
-    kind = action.type.value
-    if kind == "RunCommand":
+# Backward compatibility alias
+Action = AgentAction
+
+
+def classify_risk(action: AgentAction, element: Optional[Element] = None) -> RiskLevel:
+    kind = action.type.value if isinstance(action.type, ActionType) else str(action.type)
+    if kind in ("RunCommand", "LAUNCH_TERMINAL"):
         return RiskLevel.CRITICAL
     if kind in ("DeleteFile", "CloseApplication", "BrowserType", "Paste", "Hotkey", "PressKey", "DragDrop"):
         return RiskLevel.HIGH
-    if element and element.password:
+    if element and getattr(element, "password", False):
         return RiskLevel.CRITICAL
-    text = " ".join((action.target, element.name if element else "", str(action.arguments.get("text", ""))))
+
+    target_str = action.target_str
+    text = " ".join((target_str, element.name if element else "", str(action.arguments.get("text", ""))))
     if re.search(r"\b(delete|remove|erase|format|purchase|buy|pay|send|submit|publish|uninstall|shutdown|restart|sign out|password|secret|transfer|confirm|allow)\b", text, re.I):
         return RiskLevel.HIGH
-    # An unlabeled or opaque invoke target cannot be classified as ordinary navigation.
+
     if kind in ("ClickElement", "BrowserClick", "DoubleClickElement", "RightClickElement"):
         return RiskLevel.LOW if element and element.name and re.fullmatch(
             r"(back|next|continue|cancel|home|downloads|documents|settings|search|open|close|help)",
             element.name.strip(), re.I) else RiskLevel.HIGH
+
     if kind in ("MoveFile", "RenameFile", "CopyFile"):
         return RiskLevel.MEDIUM
-    if kind in ("ReadScreen", "ReadWindow", "FindElement", "WaitForCondition"):
+    if kind in ("ReadScreen", "ReadWindow", "FindElement", "WaitForCondition", "Screenshot"):
         return RiskLevel.SAFE
     return RiskLevel.LOW
 
 
 class TaskControl:
+    """Execution cancellation and pause control latch."""
     def __init__(self):
         self.cancelled = threading.Event()
         self.resumed = threading.Event()
@@ -109,7 +262,7 @@ class TaskControl:
     def resume(self):
         self.resumed.set()
 
-    def checkpoint(self, deadline):
+    def checkpoint(self, deadline: float):
         while not self.resumed.wait(.05):
             if self.cancelled.is_set() or time.monotonic() >= deadline:
                 raise InterruptedError("Task stopped or timed out while paused.")
@@ -125,78 +278,20 @@ class ActionResult:
     status: str
     message: str
     verified: bool = False
-    duration: float = 0
+    duration: float = 0.0
+    execution_strategy: str = "UIA"
+    resolved_target: Any = None
+    error: str = ""
+    requires_verification: bool = True
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def success(self) -> bool:
+        return self.status in ("completed", "SUCCESS") or self.verified
 
 
-class ActionExecutor:
-    TARGETED = {"ClickElement", "SelectItem", "TypeText", "SetValue", "Scroll"}
-
-    def __init__(self, screen, adapter, activity=lambda event: None):
-        self.screen, self.adapter, self.activity = screen, adapter, activity
-        self.control = TaskControl()
-        self.task_id = uuid.uuid4().hex
-        self._lock = threading.Lock()
-
-    def execute(self, action, approved=False, expected_target=None):
-        if not self._lock.acquire(blocking=False):
-            return ActionResult(action.action_id, "busy", "Another action is running. Stop or wait for it.")
-        started = time.monotonic()
-        result = ActionResult(action.action_id, "failed", "Action did not complete.")
-        try:
-            deadline = started + action.timeout
-            self.control.checkpoint(deadline)
-            self.activity({"state": "Observing", "action": action.type.value})
-            before = self.screen.observe(force=True) if self.adapter.needs_screen(action) else None
-            if before and before.privacy_flags:
-                raise PermissionError("Screen context is off, excluded or changed. Enable sharing and try again.")
-            target = resolve_reference(before, action.target) if action.type.value in self.TARGETED else None
-            identity = self.adapter.identity(action, before, target)
-            if approved and expected_target != identity:
-                raise PermissionError("The target changed after approval. Please request the action again.")
-            self.adapter.validate(action, before, target)
-            risk = classify_risk(action, target)
-            if target and target.password:
-                raise PermissionError("Protected fields cannot be read or automated.")
-            if risk >= RiskLevel.HIGH and not approved:
-                from core import confirm
-                # Copy the plan so a caller cannot mutate it after the user sees it.
-                payload = asdict(action)
-                payload["arguments"] = json.loads(json.dumps(action.arguments))
-                frozen = Action(**payload)
-                def run_approved():
-                    return self.execute(frozen, approved=True, expected_target=identity).message
-                detail = f"Target: {target.name if target else action.target}\n{action.reason}"
-                if action.type.value == "RunCommand":
-                    detail += "\nCommand: " + str(action.arguments.get("command", ""))
-                message = confirm.request(action.action_id, action.type.value, detail, run_approved)
-                result = ActionResult(action.action_id, "confirmation", message)
-                return result
-            self.control.checkpoint(deadline)
-            self.activity({"state": "Acting", "action": action.type.value,
-                           "bounds": target.bounds if target else None})
-            receipt = self.adapter.perform(action, before, target)
-            self.screen.invalidate()
-            self.activity({"state": "Verifying", "action": action.type.value})
-            # Retry observations, never replay a click, send, shell command or file mutation.
-            for _ in range(20):
-                self.control.checkpoint(deadline)
-                after = self.screen.observe(force=True) if before else None
-                if self.adapter.verify(action, before, after, target, receipt):
-                    self.control.checkpoint(deadline)
-                    result = ActionResult(action.action_id, "completed", str(receipt or "Verified."), True)
-                    return result
-                if self.control.cancelled.wait(.15):
-                    self.control.checkpoint(deadline)
-            result = ActionResult(action.action_id, "unverified", "The action was attempted, but I could not verify the result. It was not repeated.")
-            return result
-        except Exception as exc:
-            result = ActionResult(action.action_id, "stopped" if isinstance(exc, InterruptedError) else "failed", str(exc))
-            return result
-        finally:
-            result.duration = time.monotonic() - started
-            self.activity({"state": result.status, "action": action.type.value, "message": result.message})
-            logging.getLogger("assistant.agent").info(json.dumps({
-                "timestamp": time.time(), "task_id": self.task_id, "action_id": action.action_id,
-                "action_type": action.type.value, "target": "[redacted]", "duration": result.duration,
-                "result": result.status, "verified": result.verified}))
-            self._lock.release()
+def __getattr__(name: str):
+    if name == "ActionExecutor":
+        from core.action_executor import ActionExecutor
+        return ActionExecutor
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")

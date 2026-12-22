@@ -223,7 +223,8 @@ def _load_error(path: Path, plugins_dir: Path, exc: Exception) -> str:
 
 def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
                       logger: Callable[[str], None] = print,
-                      notify: Callable[[str], None] | None = None) -> PluginRegistry:
+                      notify: Callable[[str], None] | None = None,
+                      lazy: bool = False) -> PluginRegistry:
     """
     Scans plugins_dir for *.py files (skips files starting with '_', e.g. __init__.py,
     _template.py, and any shared-helper modules an author prefixes with '_').
@@ -241,6 +242,26 @@ def discover_plugins(plugins_dir: Path, core_tool_names: set[str],
             continue
         try:
             module_name = f"plugins.{path.stem}"
+            if lazy:
+                from core.lazy_tools import literal_module, load_module
+                def invoke(parameters, player=None, session_memory=None, _path=path, _name=module_name):
+                    actual = _validate(load_module(_name, _path), _path.name)
+                    if not actual.valid:
+                        raise RuntimeError(actual.error)
+                    return _call_run(actual.run, parameters, player, session_memory)
+                module = literal_module(path, "PLUGIN", invoke)
+                if module is not None:
+                    rec = _validate(module, path.name)
+                    if rec.valid and rec.name in core_tool_names:
+                        rec.valid, rec.error = False, "Name collides with a core tool — rejected."
+                    elif rec.valid and rec.name in valid:
+                        rec.valid, rec.error = False, "Duplicate plugin name — rejected."
+                    all_records.append(rec)
+                    if rec.valid:
+                        valid[rec.name] = rec
+                    else:
+                        logger(f"Plugin rejected: {path.name} — {rec.error}")
+                    continue
             spec = importlib.util.spec_from_file_location(module_name, path)
             if spec is None or spec.loader is None:
                 raise ImportError("could not build import spec")

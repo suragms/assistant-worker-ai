@@ -1,0 +1,39 @@
+{
+  "lightweight": {
+    "exit_code": 0,
+    "duration_seconds": 4.745,
+    "smoke": {
+      "ui": true,
+      "desktop_agent": true,
+      "screen": "off",
+      "voice_started": false,
+      "runtime_constructed": true,
+      "vosk_native_library": true,
+      "sapi_provider": true
+    },
+    "files": 275,
+    "exe_sha256": "031f4d06b43e286380f8b4fc91feb331f7b12a2840c5812070a1ff5df88aac8f",
+    "directory_mib": 215.903,
+    "credentials_bundled": false,
+    "excluded_heavy_paths_found": []
+  },
+  "full": {
+    "exit_code": 0,
+    "duration_seconds": 4.506,
+    "smoke": {
+      "ui": true,
+      "desktop_agent": true,
+      "screen": "off",
+      "voice_started": false,
+      "runtime_constructed": true
+    },
+    "files": 1386,
+    "exe_sha256": "7f398d5537105250598b8f6cd786049eba9d40f1d934f61494be273e43bef555",
+    "directory_mib": 510.172,
+    "credentials_bundled": false,
+    "excluded_heavy_paths_found": null
+  },
+  "source_date_epoch": "1791282191",
+  "python_hash_seed": "0",
+  "note": "Different Python/dependency environments; directory size is observed, not a controlled packaging ratio. Smoke starts no real voice session."
+}

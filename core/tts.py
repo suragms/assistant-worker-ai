@@ -231,7 +231,7 @@ class KokoroTTSEngine:
         self.speed     = speed
         self._pipeline = None
         self._lock     = threading.Lock()
-        self._init()   # blocking, but called from background thread
+        self._cancel = threading.Event()
 
     @property
     def _lang_code(self) -> str:
@@ -303,12 +303,14 @@ class KokoroTTSEngine:
 
         print("[TTS] Kokoro compiling (first-time only)…")
         # Warmup: compiles PyTorch JIT graph so first real speak() call is instant.
-        try:
-            for _ in self._pipeline("hello", voice=self.voice, speed=self.speed):
-                pass
-            print("[TTS] Kokoro ready.")
-        except Exception as e:
-            print(f"[TTS] Kokoro warmup warning: {e}")
+        from core.resource_governor import get_resource_governor
+        if get_resource_governor().get_effective_policy().allow_model_preload:
+            try:
+                for _ in self._pipeline("hello", voice=self.voice, speed=self.speed):
+                    pass
+                print("[TTS] Kokoro ready.")
+            except Exception as e:
+                print(f"[TTS] Kokoro warmup warning: {e}")
 
     def speak(self, text: str) -> None:
         with self._lock:
@@ -323,34 +325,54 @@ class KokoroTTSEngine:
         # the last chunk (typically 1-3 s on multi-sentence responses).
         audio_q: "_queue.Queue[np.ndarray | None]" = _queue.Queue(maxsize=4)
         synth_error: list[Exception] = []
+        self._cancel.clear()
+
+        def put(item):
+            while not self._cancel.is_set():
+                try:
+                    audio_q.put(item, timeout=.1)
+                    return
+                except _queue.Full:
+                    continue
 
         def _synth():
             try:
                 for _, _, audio in self._pipeline(text, voice=self.voice, speed=self.speed):
+                    if self._cancel.is_set():
+                        break
                     if audio is not None:
                         arr = _to_numpy(audio)
                         arr = _compress_silence(arr)
                         if arr.size > 0:
-                            audio_q.put(arr)          # blocks if player is slow (backpressure)
+                            put(arr)
             except Exception as exc:
                 synth_error.append(exc)
             finally:
-                audio_q.put(None)                     # sentinel → player exits
+                put(None)
 
         synth_thread = threading.Thread(target=_synth, daemon=True)
         synth_thread.start()
 
         # Player runs in this thread so sd.wait() doesn't block the synth thread.
-        while True:
-            arr = audio_q.get()
-            if arr is None:
-                break
-            _play_np(arr, 24000)
-
-        synth_thread.join()
+        try:
+            while not self._cancel.is_set():
+                try:
+                    arr = audio_q.get(timeout=.1)
+                except _queue.Empty:
+                    continue
+                if arr is None:
+                    break
+                _play_np(arr, 24000)
+        finally:
+            self._cancel.set()
+            synth_thread.join(timeout=2)
 
         if synth_error:
             raise synth_error[0]
+
+    def stop(self):
+        self._cancel.set()
+        sd.stop()
 
 
 class ElevenLabsTTSEngine:
@@ -437,6 +459,7 @@ class TTSPlayer:
         self._engine  = engine
         self._playing = False
         self._lock    = threading.Lock()
+        self._speak_lock = threading.Lock()
 
     @property
     def is_playing(self) -> bool:
@@ -452,6 +475,9 @@ class TTSPlayer:
         cleaned = clean_tts_text(text)
         if not cleaned:
             return
+        if not self._speak_lock.acquire(blocking=False):
+            print("[TTS] Speech is already active; additional synthesis was not started.")
+            return
         try:
             with self._lock:
                 self._playing = True
@@ -463,10 +489,25 @@ class TTSPlayer:
         finally:
             with self._lock:
                 self._playing = False
+            self._speak_lock.release()
             if on_done:
                 on_done()
 
+    def release_idle(self) -> bool:
+        """Discard a large optional model only between utterances; reload on use."""
+        if not self._speak_lock.acquire(blocking=False):
+            return False
+        try:
+            if hasattr(self._engine, "_pipeline"):
+                self._engine._pipeline = None
+            return True
+        finally:
+            self._speak_lock.release()
+
     def stop(self) -> None:
+        stop = getattr(self._engine, "stop", None)
+        if callable(stop):
+            stop()
         sd.stop()
         with self._lock:
             self._playing = False

@@ -11,9 +11,11 @@
 import sys
 import os
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs
 
 ROOT = Path(SPECPATH)   # repo root (where this .spec lives)
+LIGHTWEIGHT = globals().get("AW_LIGHTWEIGHT", False)
+BUILD_NAME = "AssistantWorker-lightweight" if LIGHTWEIGHT else "AssistantWorker"
 sys.path.insert(0, str(ROOT))
 from scripts.build_support import isolate_native_search_path
 isolate_native_search_path()
@@ -43,27 +45,30 @@ if _new_icon_src.exists():
 
 # Dashboard static files
 _static = ROOT / "dashboard" / "static"
-if _static.is_dir():
-    for _f in _static.iterdir():
+if _static.is_dir() and not LIGHTWEIGHT:
+    for _f in sorted(_static.iterdir()):
         if _f.is_file():
             datas.append((str(_f), "dashboard/static"))
 
 # Actions directory — loaded dynamically by core/action_loader.py
 _actions = ROOT / "actions"
-for _f in _actions.glob("*.py"):
+for _f in sorted(_actions.glob("*.py")):
     datas.append((str(_f), "actions"))
 
 # Plugins directory — user-installable; bundle the built-in ones
 _plugins = ROOT / "plugins"
-for _f in _plugins.glob("*.py"):
+for _f in (() if LIGHTWEIGHT else sorted(_plugins.glob("*.py"))):
     datas.append((str(_f), "plugins"))
 
 # openwakeword models (if already downloaded)
 try:
-    import openwakeword as _oww
-    _oww_models = Path(_oww.__file__).resolve().parent / "resources" / "models"
+    import importlib.util
+    _oww_spec = None if LIGHTWEIGHT else importlib.util.find_spec("openwakeword")
+    if _oww_spec is None:
+        raise ImportError("Wake word excluded or absent")
+    _oww_models = Path(_oww_spec.origin).resolve().parent / "resources" / "models"
     if _oww_models.is_dir():
-        for _mf in _oww_models.iterdir():
+        for _mf in sorted(_oww_models.iterdir()):
             if _mf.is_file():
                 datas.append((str(_mf), "openwakeword/resources/models"))
 except Exception:
@@ -71,7 +76,8 @@ except Exception:
 
 # Collect package data for packages that ship their own resources
 try:
-    datas += collect_data_files("openwakeword", include_py_files=False)
+    if not LIGHTWEIGHT:
+        datas += collect_data_files("openwakeword", include_py_files=False)
 except Exception:
     pass
 
@@ -211,23 +217,42 @@ hiddenimports = [
 ]
 
 # Collect all submodules for packages with many internal imports
-for _pkg in ("uvicorn", "starlette", "fastapi", "anyio", "google.genai"):
+if LIGHTWEIGHT:
+    _roots = {"theme", "core", "widgets", "win32com", "win32api", "win32con", "win32gui",
+              "win32process", "pywintypes", "winerror", "comtypes", "pycaw", "sounddevice",
+              "psutil", "google", "vosk", "pyttsx3", "pywinauto", "pythoncom", "PIL"}
+    hiddenimports = [name for name in hiddenimports if name.split(".")[0] in _roots]
+
+for _pkg in (("google.genai",) if LIGHTWEIGHT else ("uvicorn", "starlette", "fastapi", "anyio", "google.genai")):
     try:
-        hiddenimports += collect_submodules(_pkg)
+        hiddenimports += collect_submodules(_pkg, filter=lambda name: ".tests" not in name and ".testing" not in name)
     except Exception:
         pass
 
 # ── Analysis ──────────────────────────────────────────────────────────────
+voice_binaries = []
+try:
+    voice_binaries += collect_dynamic_libs("vosk")
+except Exception:
+    pass
+
+_lightweight_excludes = ["cv2", "playwright", "torch", "tensorflow", "onnxruntime", "openwakeword",
+    "faster_whisper", "kokoro", "edge_tts", "dashboard", "fastapi", "uvicorn", "qrcode",
+    "pptx", "docx", "openpyxl", "pdfplumber", "PyPDF2", "yt_dlp", "ddgs", "tinytuya",
+    "paho", "googleapiclient", "google_auth_oauthlib", "pynvml", "wmi",
+    "PyQt6.QtMultimedia", "PyQt6.QtMultimediaWidgets", "PyQt6.QtWebEngineWidgets",
+    "PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.QtSql"] if LIGHTWEIGHT else []
+
 a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
-    binaries=[],
-    datas=datas,
-    hiddenimports=hiddenimports,
+    binaries=sorted(set(voice_binaries)),
+    datas=sorted(set(datas)),
+    hiddenimports=sorted(set(hiddenimports)),
     hookspath=[str(ROOT / "hooks")],   # custom hooks dir (created below if needed)
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[
+    excludes=_lightweight_excludes + [
         # Keep the bundle lean — these are large and not needed
         "tkinter",
         "matplotlib",
@@ -245,6 +270,14 @@ a = Analysis(
     noarchive=False,
 )
 
+if LIGHTWEIGHT and sys.platform == "win32":
+    def _native_voice_file(entry):
+        name = Path(entry[0]).name.lower()
+        return not (name.startswith("libportaudio") and
+                    ("32bit" in name or "arm64" in name or name.endswith(".dylib")))
+    a.binaries = [entry for entry in a.binaries if _native_voice_file(entry)]
+    a.datas = [entry for entry in a.datas if _native_voice_file(entry)]
+
 # ── PYZ ───────────────────────────────────────────────────────────────────
 pyz = PYZ(a.pure, a.zipped_data, cipher=None)
 
@@ -254,7 +287,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,   # onedir: binaries go in COLLECT
-    name="AssistantWorker",
+    name=BUILD_NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -278,5 +311,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="AssistantWorker",   # → dist\AssistantWorker\
+    name=BUILD_NAME,
 )

@@ -1,0 +1,32 @@
+{
+  "timestamp_utc": "2026-10-15T07:31:17.636246+00:00",
+  "python": "3.11.15",
+  "physical_ram_mib": 15952.55,
+  "physical_4gb_test": false,
+  "microphone_samples_saved_or_uploaded": false,
+  "audio_devices": {
+    "status": "passed",
+    "input_callbacks": 15,
+    "silent_output_frames": 2400
+  },
+  "sapi_synthesis": {
+    "status": "passed",
+    "wav_bytes": 111800,
+    "phrase": "open notepad what time is it"
+  },
+  "vosk_fixed_phrase": {
+    "status": "passed",
+    "transcript": "open notepad what time is it",
+    "expected": "open notepad what time is it",
+    "load_seconds": 0.802,
+    "recognition_seconds": 0.699,
+    "rss_before_mib": 77.367,
+    "rss_loaded_mib": 201.527,
+    "rss_after_release_mib": 88.418
+  },
+  "gemini_live": {
+    "status": "passed",
+    "audio_bytes_received": 31682,
+    "duration_seconds": 2.695
+  }
+}

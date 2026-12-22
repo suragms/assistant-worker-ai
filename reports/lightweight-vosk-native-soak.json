@@ -1,0 +1,215 @@
+{
+  "scope": "Thirty actual Vosk load/release cycles, standalone without Qt, microphone or cloud; 16 GB host, Python 3.11",
+  "cycles": [
+    {
+      "cycle": 1,
+      "loaded_rss_mib": 163.711,
+      "released_rss_mib": 48.551,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 2,
+      "loaded_rss_mib": 163.824,
+      "released_rss_mib": 49.324,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 3,
+      "loaded_rss_mib": 164.215,
+      "released_rss_mib": 49.523,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 4,
+      "loaded_rss_mib": 164.496,
+      "released_rss_mib": 49.793,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 5,
+      "loaded_rss_mib": 164.387,
+      "released_rss_mib": 49.438,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 6,
+      "loaded_rss_mib": 164.359,
+      "released_rss_mib": 49.84,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 7,
+      "loaded_rss_mib": 164.691,
+      "released_rss_mib": 50.0,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 8,
+      "loaded_rss_mib": 164.574,
+      "released_rss_mib": 50.117,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 9,
+      "loaded_rss_mib": 164.641,
+      "released_rss_mib": 50.055,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 10,
+      "loaded_rss_mib": 164.613,
+      "released_rss_mib": 50.02,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 11,
+      "loaded_rss_mib": 164.457,
+      "released_rss_mib": 50.336,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 12,
+      "loaded_rss_mib": 164.949,
+      "released_rss_mib": 50.047,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 13,
+      "loaded_rss_mib": 165.043,
+      "released_rss_mib": 50.535,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 14,
+      "loaded_rss_mib": 165.078,
+      "released_rss_mib": 50.438,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 15,
+      "loaded_rss_mib": 165.012,
+      "released_rss_mib": 50.52,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 16,
+      "loaded_rss_mib": 165.109,
+      "released_rss_mib": 50.406,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 17,
+      "loaded_rss_mib": 164.863,
+      "released_rss_mib": 50.387,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 18,
+      "loaded_rss_mib": 165.207,
+      "released_rss_mib": 50.414,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 19,
+      "loaded_rss_mib": 165.137,
+      "released_rss_mib": 75.34,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 20,
+      "loaded_rss_mib": 165.668,
+      "released_rss_mib": 50.66,
+      "handles": 228,
+      "threads": 11
+    },
+    {
+      "cycle": 21,
+      "loaded_rss_mib": 165.473,
+      "released_rss_mib": 75.918,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 22,
+      "loaded_rss_mib": 165.691,
+      "released_rss_mib": 74.883,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 23,
+      "loaded_rss_mib": 165.926,
+      "released_rss_mib": 78.34,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 24,
+      "loaded_rss_mib": 165.582,
+      "released_rss_mib": 76.688,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 25,
+      "loaded_rss_mib": 165.496,
+      "released_rss_mib": 74.785,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 26,
+      "loaded_rss_mib": 165.789,
+      "released_rss_mib": 76.617,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 27,
+      "loaded_rss_mib": 165.133,
+      "released_rss_mib": 50.957,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 28,
+      "loaded_rss_mib": 165.883,
+      "released_rss_mib": 78.926,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 29,
+      "loaded_rss_mib": 165.832,
+      "released_rss_mib": 82.457,
+      "handles": 229,
+      "threads": 13
+    },
+    {
+      "cycle": 30,
+      "loaded_rss_mib": 165.875,
+      "released_rss_mib": 82.617,
+      "handles": 229,
+      "threads": 13
+    }
+  ]
+}
