@@ -89,27 +89,20 @@ jobs:
           retention-days: 30
 
   diagnose: # temporary
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [diag.py, diag_click.py]
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          ref: main
-          path: base
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements-lock-full-windows-py311.txt
       - run: python -m pip install -q --require-hashes -r requirements-lock-full-windows-py311.txt
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          ref: b91356f74da9639e8763c19c8d79632e8c940ba7
-          path: planner
-        continue-on-error: true
-      - run: python diag.py
+      - run: python ${{ matrix.script }}
