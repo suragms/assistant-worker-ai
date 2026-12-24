@@ -106,31 +106,10 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-lock-full-windows-py311.txt
       - run: python -m pip install -q --require-hashes -r requirements-lock-full-windows-py311.txt
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: b91356f74da9639e8763c19c8d79632e8c940ba7
+          path: planner
+        continue-on-error: true
       - run: python diag.py
-        continue-on-error: true
-      - name: startup crash, head then main
-        continue-on-error: true
-        run: |
-          $code = @'
-          import sys, faulthandler
-          faulthandler.enable()
-          import main
-          from core.paths import FACE_MODEL_PATH
-          say = lambda t: print(t, end=" ", file=sys.stderr, flush=True)
-          ui = main.AssistantWorkerUI(str(FACE_MODEL_PATH)); say("ui")
-          runtime = main.AssistantWorkerLive(ui); say("runtime")
-          runtime.stop(); say("stop")
-          ui._win._agent_controls.shutdown(); say("shutdown")
-          ui._win._tray.hide(); say("tray")
-          '@
-          foreach ($where in ".", "base") {
-            Push-Location $where
-            foreach ($i in 1..6) { "== $where $i"; python -c $code 2>&1 | Select-Object -Last 45; "exit $LASTEXITCODE" }
-            Pop-Location
-          }
-      - name: main's own real-desktop tests
-        continue-on-error: true
-        working-directory: base
-        env:
-          AW_WINDOWS_TESTS: "1"
-        run: python -m pytest -q -rs --tb=short tests/test_windows_agent.py

@@ -65,7 +65,7 @@ class WindowsContextProvider:
                 except Exception:
                     selected = False
                 item = Element(eid, "[protected]" if password else info.name[:500], info.control_type,
-                               (rect.left, rect.top, rect.right, rect.bottom), info.auto_id, parent,
+                               (rect.left, rect.top, rect.right, rect.bottom), info.automation_id, parent,
                                bool(raw.CurrentHasKeyboardFocus), selected, control.is_enabled(), password)
                 count += 1
                 yield item, control
