@@ -1,7 +1,6 @@
 """The main window: its opening, the home screen, the message box, the voice states and the settings."""
 import sys
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,16 +14,6 @@ from widgets import motion, stage
 from widgets.conversation_log import ASSISTANT, NOTE, YOU
 from widgets.sheet import Sheet, open_sheets
 from widgets.stage import Stage, greeting
-
-
-def wait_for(condition, seconds=3.0):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        QApplication.processEvents()
-        if condition():
-            return True
-        time.sleep(.005)
-    return False
 
 
 def press(widget, key, modifiers=Qt.KeyboardModifier.NoModifier, text=""):
@@ -54,7 +43,7 @@ def home(app, monkeypatch):
     widget.deleteLater()
 
 
-def test_opening_starts_when_it_can_be_seen_and_ends_with_everything_in_place(home):
+def test_opening_starts_when_it_can_be_seen_and_ends_with_everything_in_place(home, wait_for):
     assert home._opened == 0
     home.show()
     seen = []
@@ -64,7 +53,7 @@ def test_opening_starts_when_it_can_be_seen_and_ends_with_everything_in_place(ho
     assert all(part.isVisible() for part in (home.greeting, home.outlook, home.state, *home.ideas))
 
 
-def test_first_words_end_the_opening_and_take_the_stage(home):
+def test_first_words_end_the_opening_and_take_the_stage(home, wait_for):
     home.show()
     assert wait_for(lambda: 0 < home._opened < 1)
     home.dock()
@@ -75,7 +64,7 @@ def test_first_words_end_the_opening_and_take_the_stage(home):
     assert home.body.height() <= home.line.geometry().center().y()
 
 
-def test_without_motion_everything_is_there_at_once(home):
+def test_without_motion_everything_is_there_at_once(home, wait_for):
     motion.set_reduced(True)
     home.show()
     assert wait_for(lambda: home._opened == 1, .5) and home._animation is None
@@ -91,7 +80,7 @@ def test_greeting_follows_the_clock_and_the_name():
     assert greeting("Sam", datetime(2026, 1, 5, 2)) == "Good evening, Sam."
 
 
-def test_home_shows_what_is_ahead_as_soon_as_it_changes(home, monkeypatch):
+def test_home_shows_what_is_ahead_as_soon_as_it_changes(home, monkeypatch, wait_for):
     home.show()
     monkeypatch.setattr(planner, "open_tasks", lambda *_: [{"title": "Send the report"}])
     monkeypatch.setattr(planner, "upcoming", lambda *_: [])
@@ -125,7 +114,7 @@ def test_window_starts_at_home_and_the_first_word_brings_the_conversation(window
     assert window._stage.docked() and window._log.isVisible()
 
 
-def test_ideas_are_sent_or_started_for_the_user(window, app):
+def test_ideas_are_sent_or_started_for_the_user(window, app, wait_for):
     sent = []
     window.on_text_command = sent.append
     day, remind, *_ = window._stage.ideas
@@ -171,7 +160,7 @@ def test_bubbles_keep_their_width_when_the_conversation_starts_to_scroll(window,
 
 # ── Message box ──────────────────────────────────────────────────────────────
 
-def test_enter_sends_and_shift_enter_starts_a_line(window):
+def test_enter_sends_and_shift_enter_starts_a_line(window, wait_for):
     sent, edit = [], window._input
     window.on_text_command = sent.append
     assert not window._send_btn.isEnabled()
@@ -194,7 +183,7 @@ def drop(window, data):
     window.dropEvent(event)
 
 
-def test_a_dropped_file_is_opened_and_dropped_text_is_not_sent(window, ui, tmp_path):
+def test_a_dropped_file_is_opened_and_dropped_text_is_not_sent(window, ui, tmp_path, wait_for):
     sent = []
     window.on_text_command = sent.append
     file = tmp_path / "numbers.csv"
@@ -269,7 +258,7 @@ def test_running_task_can_be_paused_and_stopped_from_the_line(window, monkeypatc
     assert not window._stage.pause.isVisible()
 
 
-def test_voice_sample_ends_even_though_it_plays_on_another_thread(window, monkeypatch):
+def test_voice_sample_ends_even_though_it_plays_on_another_thread(window, monkeypatch, wait_for):
     monkeypatch.setitem(sys.modules, "core.tts", SimpleNamespace(
         EdgeTTSEngine=lambda **_: SimpleNamespace(speak=lambda words: None)))
     window._apply_state("LISTENING")

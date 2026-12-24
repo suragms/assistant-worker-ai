@@ -173,7 +173,7 @@ def test_stop_sharing_is_not_undone_by_apply(app, tmp_path):
         stream=SimpleNamespace(enabled=False), set_scope=Mock(),
         executor=SimpleNamespace(adapter=SimpleNamespace(point_clicks=False, speed="Calm")))
     controls = SimpleNamespace(window=window, runtime=runtime, show_highlights=False,
-                               governor=Mock(), set_reduce_motion=Mock())
+                               governor=Mock(), set_reduce_motion=Mock(), frame=Mock())
     dialog = hidden(privacy_dialog.PrivacyDialog(
         controls, lambda: QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)))
     assert dialog.scope.currentData() == ScreenScope.WINDOW.value

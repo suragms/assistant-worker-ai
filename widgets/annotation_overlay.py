@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QWidget
 
 from theme import C, qcol
 from widgets import motion
-from widgets.screens import Placement, hide_from_capture
+from widgets.screens import OVERLAY, Placement, hide_from_capture, in_front
 
 SHAPES = ("box", "circle", "arrow", "underline", "text", "draw")
 _DRAW_IN = .24     # share of the entrance spent drawing the outline
@@ -22,9 +22,7 @@ _PULSE = 12        # how far a pulse spreads, in pixels
 
 class AnnotationOverlay(QWidget):
     def __init__(self):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
-                         Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowTransparentForInput |
-                         Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(None, OVERLAY)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._shape = "box"
@@ -249,15 +247,13 @@ class MarkBoard(QObject):
             if overlay.isVisible() and overlay.caption_area is not None:
                 taken.append(overlay.caption_area)
         if marks and window:
-            self._shared = (window, self._place(window))
+            self._shared = (window, in_front(window))
             self._watch.start()
 
     @staticmethod
     def _target(bounds):
         place = Placement.of(bounds)
-        if place is None:
-            return None
-        return QRectF(place.local(*bounds[:2]), place.local(*bounds[2:])).translated(place.origin)
+        return place.rect(bounds) if place is not None else None
 
     def visible(self):
         return [overlay for overlay in self._overlays if overlay.isVisible()]
@@ -268,22 +264,9 @@ class MarkBoard(QObject):
         for overlay in self._overlays:
             overlay.clear()
 
-    @staticmethod
-    def _place(window):
-        """Where the window is, or None once it is closed, minimized or behind another app."""
-        import os
-        import win32gui
-        import win32process
-        if not win32gui.IsWindow(window) or win32gui.IsIconic(window):
-            return None
-        front = win32gui.GetForegroundWindow()
-        if front and front != window and win32process.GetWindowThreadProcessId(front)[1] != os.getpid():
-            return None
-        return win32gui.GetWindowRect(window)
-
     def _check(self):
         """Marks must never keep pointing at something that has moved away."""
         if not self.visible():
             self._watch.stop()
-        elif self._shared and self._place(self._shared[0]) != self._shared[1]:
+        elif self._shared and in_front(self._shared[0]) != self._shared[1]:
             self.clear()

@@ -40,6 +40,22 @@ def app():
 
 
 @pytest.fixture
+def wait_for(app):
+    """wait_for(condition, seconds): the windows work on until the condition holds."""
+    import time
+
+    def wait(condition, seconds=3.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            app.processEvents()
+            if condition():
+                return True
+            time.sleep(.005)
+        return False
+    return wait
+
+
+@pytest.fixture
 def stored(tmp_path):
     """Preferences in a file of their own, never the user's."""
     from PyQt6.QtCore import QSettings
@@ -62,3 +78,24 @@ def ui(app, stored, monkeypatch):
     shown._win._is_quitting = True
     shown._win.close()
     shown._win.deleteLater()
+
+
+@pytest.fixture
+def desktop(app, monkeypatch):
+    """One unscaled monitor and one window, as Windows would describe them."""
+    from types import SimpleNamespace
+    from PyQt6.QtWidgets import QWidget
+    area = app.primaryScreen().geometry()
+    ratio = app.primaryScreen().devicePixelRatio()
+    state = SimpleNamespace(app=app, rect=(0, 0, 500, 500), front=7, owner=1)
+    monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(
+        MonitorFromRect=lambda rect: 1, GetMonitorInfo=lambda handle: {
+            "Monitor": (area.left(), area.top(), area.left() + int(area.width() * ratio),
+                        area.top() + int(area.height() * ratio)), "Device": "d"}))
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(
+        IsWindow=lambda h: True, IsIconic=lambda h: False, GetForegroundWindow=lambda: state.front,
+        GetWindowRect=lambda h: state.rect))
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(GetWindowThreadProcessId=lambda h: (0, state.owner)))
+    state.window = QWidget()
+    yield state
+    state.window.deleteLater()

@@ -1,7 +1,6 @@
 """The first start and the panels over the main window, used the way a person uses them."""
 import json
 import threading
-import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -12,18 +11,8 @@ from PyQt6.QtWidgets import QApplication, QPushButton
 
 import theme
 from core import confirm
-from widgets.conversation_log import NOTE, PROBLEM, YOU
+from widgets.conversation_log import YOU
 from widgets.sheet import open_sheets
-
-
-def wait_for(condition, seconds=3.0):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        QApplication.processEvents()
-        if condition():
-            return True
-        time.sleep(.005)
-    return False
 
 
 def press(widget, key, text=""):
@@ -302,7 +291,7 @@ def test_a_model_that_cannot_run_here_is_not_offered(window, settings, monkeypat
     assert "faster-whisper" in cards["whisper-tiny"]["p_lbl"].text()
 
 
-def test_a_download_goes_on_without_the_panel_and_is_found_again(window, settings, monkeypatch):
+def test_a_download_goes_on_without_the_panel_and_is_found_again(window, settings, monkeypatch, wait_for):
     import core.offline_fallback as fallback
     import widgets.models_sheet as models
     from memory.config_manager import get_offline_stt_model, save_offline_stt_backend
@@ -358,7 +347,7 @@ def test_a_fact_can_be_forgotten_and_brought_back(window, settings):
 
 # ── Plugins ──────────────────────────────────────────────────────────────────
 
-def test_plugins_are_switched_filled_in_and_tested(window, settings):
+def test_plugins_are_switched_filled_in_and_tested(window, settings, wait_for):
     from memory.config_manager import get_plugin_config
     tested = threading.Event()
 
@@ -399,7 +388,7 @@ def test_plugins_are_switched_filled_in_and_tested(window, settings):
 
 # ── Control from the phone ───────────────────────────────────────────────────
 
-def test_phone_panel_opens_when_ready_and_sees_the_phone_arrive(window, ui, monkeypatch):
+def test_phone_panel_opens_when_ready_and_sees_the_phone_arrive(window, ui, monkeypatch, wait_for):
     import widgets.phone_sheet as phone
     keys = iter([None, *[("https://10.0.0.5:8000", key, f"https://10.0.0.5:8000/auto-login?key={key}",
                           "10.0.0.5:8001") for key in ("ABC234", "DEF567")]])
@@ -433,7 +422,7 @@ def copied(monkeypatch, text, **marks):
     monkeypatch.setattr(QApplication, "clipboard", lambda: SimpleNamespace(mimeData=lambda: data))
 
 
-def test_a_copied_text_is_offered_and_the_request_can_be_seen(window, monkeypatch):
+def test_a_copied_text_is_offered_and_the_request_can_be_seen(window, monkeypatch, wait_for):
     card, asked = window._clipboard_card, []
     window.on_text_command = asked.append
     copied(monkeypatch, "short")
@@ -459,7 +448,7 @@ def test_a_copied_password_is_never_shown(window, monkeypatch):
     assert not window._clipboard_card.isVisible()
 
 
-def test_the_offer_leaves_by_itself_but_not_under_the_mouse(window, monkeypatch):
+def test_the_offer_leaves_by_itself_but_not_under_the_mouse(window, monkeypatch, wait_for):
     card = window._clipboard_card
     card._over.setInterval(30)
     copied(monkeypatch, "A sentence that was copied somewhere else.")

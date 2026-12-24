@@ -21,6 +21,7 @@ from widgets.icons import PillButton
 from widgets.lifetime import when_gone
 from widgets.live_bar import LiveBar
 from widgets.privacy_dialog import PrivacyDialog
+from widgets.share_frame import SCREENS, ShareFrame
 from theme import set_theme
 from widgets.action_overlay import ActionOverlay
 from widgets.agent_pointer import AgentPointer
@@ -36,6 +37,10 @@ _APPS = {"msedge": "Edge", "winword": "Word", "excel": "Excel", "powerpnt": "Pow
 def app_name(process: str) -> str:
     stem = process[:-4] if process.lower().endswith(".exe") else process
     return _APPS.get(stem.lower()) or (stem.capitalize() if stem.islower() or stem.isupper() else stem)
+
+
+# The assistant's own window is in front, and it has not seen another one yet.
+_NOTHING_YET = {"assistant_foreground", "previous_window_closed", "previous_window_changed"}
 
 
 def sees(scope, process="") -> str:
@@ -106,7 +111,7 @@ class AgentControls(QObject):
         self._unmuted_for_live = False
         self.update_received.connect(self.receive)
         self.observed.connect(self.receive_context)
-        self._busy = False
+        self._busy = self._acting = False
         self._task = None
         self._away = self._orb_out = False  # main window out of sight; the orb stands in for it
         self.orb_when_away = QSettings("AssistantWorker", "DesktopAgent").value("orb_when_away", True, type=bool)
@@ -120,6 +125,8 @@ class AgentControls(QObject):
         self._error_over.setSingleShot(True)
         self._error_over.setInterval(6000)
         self._error_over.timeout.connect(self._rest)
+        self.frame = ShareFrame(window, self.floating)
+        self.frame.moved_on.connect(self.observe)
         self.highlight = ActionOverlay()
         self.marks = MarkBoard(window)
         self.pointer = AgentPointer()
@@ -156,6 +163,7 @@ class AgentControls(QObject):
         self.apply_policy(self.governor.get_effective_policy())
         self.governor.start_monitoring()
         preferences = QSettings("AssistantWorker", "DesktopAgent")
+        self.frame.set_wanted(preferences.value("share_frame", True, type=bool))
         self.runtime.stream.enabled = preferences.value("live_screen", False, type=bool)
         self.runtime.executor.adapter.point_clicks = preferences.value("point_clicks", False, type=bool)
         speed = preferences.value("pointer_speed", pointer.DEFAULT)
@@ -191,6 +199,7 @@ class AgentControls(QObject):
             self.runtime._events.stop()
         _forget(self.runtime.listeners, self._runtime_listener)
         self.floating.hide()
+        self.frame.follow(None)
         self.highlight.hide()
         self.marks.clear()
         self.pointer.hide()
@@ -325,17 +334,26 @@ class AgentControls(QObject):
 
     def receive_context(self, context):
         self._busy = False
-        if self.runtime.screen.scope == ScreenScope.OFF:
+        scope = self.runtime.screen.scope
+        if scope == ScreenScope.OFF:
             return
+        flags = set() if isinstance(context, str) else set(context.privacy_flags)
+        if "window_changed" in flags:  # the user went on while it looked: look again
+            QTimer.singleShot(200, self.observe)
+            return
+        window = None
         if isinstance(context, str):
             words, hint = "Cannot see this window", context
-        elif context.privacy_flags:
-            excluded = "excluded_window" in context.privacy_flags
-            words = "Hidden: excluded app" if excluded else "Cannot see this window"
+        elif flags & _NOTHING_YET:
+            words, hint = "Sees the next window you use", "Switch to the app you want help with."
+        elif flags:
+            words = "Hidden: excluded app" if "excluded_window" in flags else "Cannot see this window"
             hint = "Nothing from this window is read or sent."
         else:
-            words = sees(self.runtime.screen.scope.value, context.active_process)
+            window = context.window_handle
+            words = sees(scope.value, context.active_process)
             hint = f"{context.active_window_title}\nPress to change what the assistant can see."
+        self.frame.follow(SCREENS if scope == ScreenScope.DESKTOP else window)
         self._say_sharing(words, hint)
 
     def _say_sharing(self, words, hint="Press to choose what the assistant can see."):
@@ -351,6 +369,7 @@ class AgentControls(QObject):
         shared = scope != ScreenScope.OFF.value
         self.chip.show_as("screen_on" if shared else "screen", "on" if shared else "quiet")
         self.live.show_as(kind="on" if self.runtime.stream.live else "plain")
+        self.frame.follow(SCREENS if scope == ScreenScope.DESKTOP.value else None)
         if scope == ScreenScope.OFF.value:
             self.timer.stop()
             self.floating.leave("sharing")
@@ -411,9 +430,13 @@ class AgentControls(QObject):
 
     def _set_task(self, words=None, step=0, total=0, paused=False):
         self._task = dict(words=words, step=step, total=total, paused=paused) if words else None
+        self._warm_frame()
         self.floating.show_task(words or "", step, total, paused)
         self.task_changed.emit(self._task)
         self.show_presence()
+
+    def _warm_frame(self):
+        self.frame.act(self._acting and not (self._task and self._task["paused"]))
 
     def _rest(self):
         """Back to what the voice was doing before."""
@@ -424,6 +447,8 @@ class AgentControls(QObject):
     def voice_state(self, state, words=""):
         if state != "ERROR":
             self._error_over.stop()
+        self._acting = state == "ACTING"
+        self._warm_frame()
         self.floating.show_state(state, words)
         self.show_presence()
 

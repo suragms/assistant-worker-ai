@@ -57,6 +57,9 @@ class PrivacyDialog(QDialog):
         self.live = Switch("Send live screen pictures", "During voice sessions, current window only.")
         self.live.setChecked(runtime.stream.enabled)
         box.addWidget(self.live)
+        self.frame = Switch("Frame what is shared", "A thin line around the window or screen. Only you see it.")
+        self.frame.setChecked(stored.value("share_frame", True, type=bool))
+        box.addWidget(self.frame)
         actions = row(push("Stop sharing now", self.stop_sharing, "danger"),
                       push("Clear current context", runtime.screen.clear))
         actions.addStretch()
@@ -132,6 +135,7 @@ class PrivacyDialog(QDialog):
         policy.excluded_windows = tuple(v.strip() for v in self.titles.text().split(",") if v.strip())
         policy.exclude_private = self.private.isChecked()
         controls.show_highlights = self.highlights.isChecked()
+        controls.frame.set_wanted(self.frame.isChecked())
         runtime.stream.enabled = self.live.isChecked()
         runtime.executor.adapter.point_clicks = self.points.isChecked()
         runtime.executor.adapter.speed = self.speed.currentText()
@@ -144,6 +148,7 @@ class PrivacyDialog(QDialog):
                             ("performance_mode", self.performance.currentText()),
                             ("pointer_speed", self.speed.currentText()),
                             ("live_screen", self.live.isChecked()),
+                            ("share_frame", self.frame.isChecked()),
                             ("point_clicks", self.points.isChecked())):
             stored.setValue(name, value)
         controls.governor.set_mode(self.performance.currentText())

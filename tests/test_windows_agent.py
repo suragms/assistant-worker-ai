@@ -87,3 +87,73 @@ def test_real_foreground_metadata_and_uia_root():
         assert metadata.process_id > 0 and metadata.dpi > 0
         root = Desktop(backend="uia").window(handle=metadata.window_handle).wrapper_object()
         assert root.element_info.process_id == metadata.process_id
+
+
+def test_line_surrounds_a_real_window_without_getting_in_the_way(app, tmp_path):
+    import ctypes
+    import win32gui
+    from PIL import ImageGrab
+    from PyQt6.QtGui import QColor
+    from PyQt6.QtWidgets import QWidget
+    from theme import C
+    from widgets import motion
+    from widgets.screens import visible_edges
+    from widgets.share_frame import ShareFrame
+    title = "Assistant Worker frame fixture"
+    script = tmp_path / "frame_fixture.py"
+    script.write_text(f'''
+from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtCore import QTimer
+app = QApplication([])
+window = QWidget()
+window.setWindowTitle("{title}")
+window.setGeometry(200, 160, 420, 300)
+window.show()
+window.raise_()
+window.activateWindow()
+QTimer.singleShot(30000, app.quit)
+app.exec()
+''', encoding="utf-8")
+    process = subprocess.Popen([sys.executable, str(script)], creationflags=subprocess.CREATE_NO_WINDOW)
+    motion.set_reduced(True)
+    frame = ShareFrame(QWidget(), QWidget())
+
+    def around():
+        app.processEvents()
+        return [win32gui.GetWindowRect(int(side.winId())) for side in frame.edges() if side.isVisible()]
+    try:
+        for _ in range(100):
+            shared = win32gui.FindWindow(None, title)
+            if shared and win32gui.GetForegroundWindow() == shared:
+                break
+            time.sleep(.1)
+        else:
+            pytest.skip("Windows foreground activation denied on this desktop")
+        time.sleep(.4)  # Windows lets a new window grow into its place
+        frame.follow(shared)
+        sides = around()
+        assert len(sides) == 4
+        left, top, right, bottom = visible_edges(shared)
+        outer = (min(side[0] for side in sides), min(side[1] for side in sides),
+                 max(side[2] for side in sides), max(side[3] for side in sides))
+        for seen, line in ((left, outer[0]), (top, outer[1]), (-right, -outer[2]), (-bottom, -outer[3])):
+            assert 0 < seen - line < 12, (outer, (left, top, right, bottom))
+        own = {int(side.winId()) for side in frame.edges()}
+        for box in sides:
+            assert win32gui.WindowFromPoint(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)) not in own
+        for handle in own:
+            hidden_from = ctypes.c_ulong()
+            assert ctypes.windll.user32.GetWindowDisplayAffinity(ctypes.c_void_p(handle), ctypes.byref(hidden_from))
+            assert hidden_from.value == 0x11
+        colours = {colour for _, colour in ImageGrab.grab(bbox=outer).convert("RGB").getcolors(1 << 24)}
+        assert QColor(C.PRI).getRgb()[:3] not in colours, "it must not show up in the assistant's own pictures"
+        win32gui.MoveWindow(shared, 260, 200, 460, 320, True)
+        time.sleep(.3)
+        frame._look()
+        assert not around()
+        frame._look()
+        assert len(around()) == 4 and around() != sides
+    finally:
+        frame.follow(None)
+        process.terminate()
+        process.wait(timeout=5)
