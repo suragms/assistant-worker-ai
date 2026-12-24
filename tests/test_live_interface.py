@@ -3,11 +3,13 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, QRect, QRectF, Qt
+from PyQt6.QtGui import QColor, QImage, QKeyEvent, QPainter
 from PyQt6.QtWidgets import QApplication
 
-from widgets import motion
+from widgets import icons, motion
 from widgets.conversation_log import ASSISTANT, NOTE, YOU, LogWidget
+from widgets.horizon import Horizon
 
 
 @pytest.fixture
@@ -154,3 +156,129 @@ def test_voice_loop_shows_words_as_they_are_spoken(monkeypatch):
                      ("assistant", "First half"), ("assistant", "")]
     assert logged == ["You: what time is it", "Assistant Worker: It is nine.", "Assistant Worker: Shall I",
                       "Assistant Worker: First half…"]
+
+
+# ── The lit line ─────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def line(app):
+    widget = hidden(Horizon())
+    widget.resize(640, 80)
+    widget.set_layout(60, 0)
+    widget.show()
+    yield widget
+    widget.deleteLater()
+
+
+def loudest(line):
+    """Distance from the orb at which the line is tallest."""
+    heights = [(abs(line.sound_at(distance)), distance) for distance in range(0, 540, 10)]
+    return max(heights)[1]
+
+
+@pytest.mark.parametrize("state, inward", [("LISTENING", True), ("SPEAKING", False)])
+def test_sound_travels_towards_whoever_takes_it_in(line, state, inward):
+    line.set_state(state)
+    line.set_audio_level(.9)
+    for _ in range(4):
+        line.advance(.02)
+    line.set_audio_level(0)
+    for _ in range(4):
+        line.advance(.02)
+    early = loudest(line)
+    for _ in range(20):
+        line.advance(.02)
+    late = loudest(line)
+    assert late < early - 100 if inward else late > early + 100
+
+
+def test_a_short_line_shows_the_voice_at_once(line):
+    line.resize(260, 56)
+    line.set_layout(50, 0)
+    line.set_state("LISTENING")
+    line.set_audio_level(.9)
+    for _ in range(5):
+        line.advance(.02)
+    assert max(line.sound_at(distance) for distance in range(0, 210, 10)) > .2
+
+
+def test_a_new_speaker_starts_with_an_empty_line(line):
+    line.set_state("LISTENING")
+    line.set_audio_level(1)
+    for _ in range(50):
+        line.advance(.02)
+    assert line.sound_at(100) > .3
+    line.set_state("SPEAKING")
+    assert line.sound_at(100) == 0
+
+
+def test_line_says_the_state_without_moving(line):
+    line.set_reduce_motion(True)
+    pictures = []
+    for state in ("IDLE", "LISTENING", "THINKING", "ACTING", "SPEAKING", "MUTED", "OFFLINE", "ERROR"):
+        line.set_state(state)
+        pictures.append(line.grab(QRect(70, 0, 570, 80)).toImage())  # without the orb
+    line.set_state("ACTING")
+    for step in (1, 2):
+        line.set_progress(step, 4)
+        pictures.append(line.grab(QRect(70, 0, 570, 80)).toImage())
+    assert line.accessibleDescription() == "Working, step 2 of 4"
+    assert all(a != b for i, a in enumerate(pictures) for b in pictures[i + 1:])
+
+
+def test_progress_ends_with_the_task(line):
+    line.set_state("ACTING")
+    line.set_progress(3, 4)
+    line.set_state("THINKING")  # between two steps
+    assert line.progress() == (3, 4)
+    line.set_state("SPEAKING")
+    assert line.progress() == (0, 0)
+
+
+def test_listening_to_silence_uses_the_low_frame_rate(line):
+    line.set_state("LISTENING")
+    for _ in range(80):
+        line.advance(.02)
+    slow = line._timer.interval()
+    line.set_audio_level(.8)
+    line.advance(.02)
+    assert line._timer.interval() < slow
+
+
+def test_line_rests_when_it_cannot_be_seen(line):
+    line.set_state("SPEAKING")
+    assert line._timer.isActive()
+    line.hide()
+    assert not line._timer.isActive()
+
+
+# ── Icon buttons ─────────────────────────────────────────────────────────────
+
+def test_every_icon_draws_something(app):
+    pictures = {}
+    for name in icons.NAMES:
+        picture = QImage(48, 48, QImage.Format.Format_ARGB32_Premultiplied)
+        picture.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(picture)
+        icons.draw(painter, name, QRectF(0, 0, 48, 48), QColor("white"))
+        painter.end()
+        assert any(picture.pixelColor(x, y).alpha() for x in range(0, 48, 2) for y in range(0, 48, 2)), name
+        pictures[name] = picture
+    names = list(pictures)
+    assert all(pictures[a] != pictures[b] for i, a in enumerate(names) for b in names[i + 1:])
+
+
+def test_icon_button_has_a_name_and_works_from_the_keyboard(app):
+    pressed = []
+    button = hidden(icons.IconButton("mic", "Turn microphone off", lambda: pressed.append(1)))
+    button.show()
+    assert button.accessibleName() == button.toolTip() == "Turn microphone off"
+    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        QApplication.sendEvent(button, QKeyEvent(kind, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier))
+    assert pressed == [1]
+    button.show_as("mic_off", "Turn microphone on")
+    assert button.accessibleName() == "Turn microphone on"
+    button.set_presence(0)  # not there yet during an opening: it must not take a click
+    button.click()
+    assert pressed == [1]
+    button.deleteLater()

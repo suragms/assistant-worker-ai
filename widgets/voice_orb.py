@@ -41,7 +41,7 @@ _LOOKS = {
     "LISTENING":     dict(height=.07, react=.55, waves=2.1, speed=6,   spin=0,   warm=0,  glow=.7,  still=.24),
     "UNDERSTANDING": dict(height=.12, react=0,   waves=1.0, speed=2.4, spin=55,  warm=0,  glow=.5,  still=.12),
     "THINKING":      dict(height=.12, react=0,   waves=1.0, speed=2.4, spin=75,  warm=0,  glow=.5,  still=.12),
-    "ACTING":        dict(height=.12, react=0,   waves=1.0, speed=2.4, spin=120, warm=.5, glow=.6,  still=.12),
+    "ACTING":        dict(height=.12, react=0,   waves=1.0, speed=2.4, spin=120, warm=1,  glow=.6,  still=.12),
     "SPEAKING":      dict(height=.16, react=.5,  waves=1.1, speed=4.4, spin=0,   warm=1,  glow=.9,  still=.34),
     "INTERRUPTED":   dict(height=0,   react=0,   waves=1.0, speed=0,   spin=0,   warm=0,  glow=.3,  still=0),
     "ERROR":         dict(height=0,   react=0,   waves=1.0, speed=0,   spin=0,   warm=0,  glow=.3,  still=0),
@@ -69,6 +69,7 @@ class VoiceOrbWidget(QWidget):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumSize(200, 200)
+        self._rim_light = 0.0  # how bright the horizon still is where it meets the rim
 
         # ── Audio ────────────────────────────────────────────────────────
         self._target_level:   float = 0.0   # raw from audio thread
@@ -155,6 +156,10 @@ class VoiceOrbWidget(QWidget):
         self._sync_timer()
         self.update()
 
+    def _calm(self):
+        """Whether the low frame rate is enough for what is shown now."""
+        return self._state == "IDLE"
+
     def _sync_timer(self):
         win = self.window()
         if not self.isVisible() or (win and win.isMinimized()) or self._reduce_motion or self._muted or self._state in _STILL:
@@ -164,10 +169,10 @@ class VoiceOrbWidget(QWidget):
             try:
                 from core.resource_governor import get_resource_governor
                 policy = get_resource_governor().get_effective_policy()
-                fps = policy.animation_fps_idle if self._state == "IDLE" else policy.animation_fps_active
+                fps = policy.animation_fps_idle if self._calm() else policy.animation_fps_active
                 interval = max(16, int(1000 / max(1, fps)))
             except Exception:
-                interval = 50 if self._state == "IDLE" else 16
+                interval = 50 if self._calm() else 16
             if not self._timer.isActive() or self._timer.interval() != interval:
                 self._timer.start(interval)
 
@@ -195,23 +200,31 @@ class VoiceOrbWidget(QWidget):
         now = time.monotonic()
         dt = min(.1, now - self._last_tick)
         self._last_tick = now
+        self.advance(dt)
+        self.update()
+
+    def _turns(self):
+        """Whether the horizon turns in the current state."""
+        return self._state in _TURNING
+
+    def advance(self, dt):
+        """Move everything on by `dt` seconds."""
         target, ease = _LOOKS[self._state], 1 - math.exp(-dt / .14)
         for name, value in target.items():
             self._look[name] += (value - self._look[name]) * ease
         self._travel = (self._travel + dt * self._look["speed"]) % (2 * math.pi)
-        if target["spin"]:
+        if target["spin"] and self._turns():
             self._angle = (self._angle + dt * self._look["spin"]) % 360
         else:  # come to rest level, the short way round
             self._angle += ((self._angle + 180) % 360 - 180) * -ease
         tau = .035 if self._target_level > self._audio_level else .22
         self._audio_level += (self._target_level-self._audio_level) * (1-math.exp(-dt/tau))
-        self.update()
 
     def _settle(self):
         """Without a running timer the state is shown at once, in a still pose."""
         self._look = dict(_LOOKS[self._state])
         self._travel = 1.5 * math.pi  # crest in the middle
-        self._angle = -32.0 if self._state in _TURNING else 0.0
+        self._angle = -32.0 if self._turns() else 0.0
         self._audio_level = 0.0
 
     # ── Paint dispatch ───────────────────────────────────────────────────────
@@ -222,35 +235,48 @@ class VoiceOrbWidget(QWidget):
             if not painter.isActive():
                 return
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            size = min(self.width(), self.height())
-            radius = size * .37
             painter.translate(self.width() / 2, self.height() / 2)
-            state = "MUTED" if self._muted else self._state
-            if state == "OFFLINE":
-                self._draw_offline(painter, radius)
-                return
-            cool = QColor(self._colors[0] if self._colors else C.PRI)
-            tint = QColor(C.RED) if state == "ERROR" else _mix(cool, QColor(C.ACC), self._look["warm"])
-            halo, sphere = self._pixmaps(size, radius, cool, tint)
-            corner = QPointF(-size / 2, -size / 2)
-            level = self._audio_level
-            glow = 0 if state == "MUTED" else self._look["glow"]
-            if glow:
-                breath = .06 * math.sin(self._travel) if self._timer.isActive() else 0
-                painter.setOpacity(max(0.0, min(1.0, glow * .75 + level * .4 + breath)))
-                painter.drawPixmap(corner, halo)
-                painter.setOpacity(1.0)
-            painter.drawPixmap(corner, sphere)
-            if state == "MUTED":
-                self._draw_muted(painter, radius)
-            elif state == "ERROR":
-                self._draw_error(painter, radius, tint)
-            else:
-                self._draw_horizon(painter, radius, tint, level)
-                if state in _TURNING:
-                    self._draw_glint(painter, radius, tint)
+            self._paint_orb(painter, min(self.width(), self.height()))
         finally:
             painter.end()
+
+    def _shown_state(self):
+        return "MUTED" if self._muted else self._state
+
+    def _accent(self):
+        """The accent, and the colour the current state gives the light."""
+        cool = QColor(self._colors[0] if self._colors else C.PRI)
+        if self._shown_state() == "ERROR":
+            return cool, QColor(C.RED)
+        return cool, _mix(cool, QColor(C.ACC), self._look["warm"])
+
+    def _paint_orb(self, painter, size):
+        """The orb in a square of `size`, centred on the painter's origin."""
+        radius = size * .37
+        state = self._shown_state()
+        if state == "OFFLINE":
+            self._draw_offline(painter, radius)
+            return
+        cool, tint = self._accent()
+        halo, sphere = self._pixmaps(size, radius, cool, tint)
+        corner = QPointF(-size / 2, -size / 2)
+        level = self._audio_level
+        glow = 0 if state == "MUTED" else self._look["glow"]
+        whole = painter.opacity()
+        if glow:
+            breath = .06 * math.sin(self._travel) if self._timer.isActive() else 0
+            painter.setOpacity(whole * max(0.0, min(1.0, glow * .75 + level * .4 + breath)))
+            painter.drawPixmap(corner, halo)
+            painter.setOpacity(whole)
+        painter.drawPixmap(corner, sphere)
+        if state == "MUTED":
+            self._draw_muted(painter, radius)
+        elif state == "ERROR":
+            self._draw_error(painter, radius, tint)
+        else:
+            self._draw_horizon(painter, radius, tint, level)
+            if self._turns():
+                self._draw_glint(painter, radius, tint)
 
     def _pixmaps(self, size, radius, cool, tint):
         """Halo and sphere, repainted only when size, scale or colour changes."""
@@ -346,9 +372,9 @@ class VoiceOrbWidget(QWidget):
                                                        look["waves"])))
         white = _mix(tint, QColor("white"), .75)
         crest = QLinearGradient(-inner, 0, inner, 0)
-        crest.setColorAt(0.0, _alpha(tint, 0))
+        crest.setColorAt(0.0, _alpha(white, self._rim_light))
         crest.setColorAt(0.5, white)
-        crest.setColorAt(1.0, _alpha(tint, 0))
+        crest.setColorAt(1.0, _alpha(white, self._rim_light))
         painter.setPen(QPen(crest, max(1.4, radius * .07), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawPath(self._line(points))
         painter.restore()
