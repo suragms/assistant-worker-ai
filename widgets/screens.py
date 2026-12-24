@@ -3,6 +3,15 @@ from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtWidgets import QApplication
 
 
+def hide_from_capture(widget):
+    """Leave a window out of screen pictures, so the assistant never looks at itself."""
+    try:
+        import ctypes
+        ctypes.windll.user32.SetWindowDisplayAffinity(int(widget.winId()), 0x11)
+    except Exception:
+        pass  # Windows older than 10 version 2004
+
+
 def screen_for(info):
     """The Qt screen for a win32 GetMonitorInfo result, or None if unsure.
 

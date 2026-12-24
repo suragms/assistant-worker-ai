@@ -74,6 +74,20 @@ class WindowsContextProvider:
             except Exception:
                 continue  # Individual controls can disappear while traversing.
 
+    def _shared(self, desktop, context, scope, policy):
+        """Windows to read for a whole app or the desktop, never the assistant's own."""
+        found = []
+        for window in desktop.windows():
+            try:
+                meta = self.metadata(window.handle)
+                other_app = scope == ScreenScope.APP and meta.process_id != context.process_id
+                if not (other_app or meta.process_id == os.getpid()
+                        or policy.blocked(meta.active_process, meta.active_window_title)):
+                    found.append(window)
+            except Exception:
+                continue  # It closed while we looked.
+        return found
+
     def observe(self, scope, policy, screenshot=False):
         if os.name != "nt":
             raise RuntimeError("Windows UI Automation is available only on Windows.")
@@ -98,18 +112,7 @@ class WindowsContextProvider:
             self._last_external = (context.window_handle, context.process_id)
             desktop = Desktop(backend="uia")
             root = desktop.window(handle=context.window_handle).wrapper_object()
-            roots = [root]
-            if scope != ScreenScope.WINDOW:
-                roots = []
-                for window in desktop.windows():
-                    try:
-                        meta = self.metadata(window.handle)
-                        if scope == ScreenScope.APP and meta.process_id != context.process_id:
-                            continue
-                        if not policy.blocked(meta.active_process, meta.active_window_title):
-                            roots.append(window)
-                    except Exception:
-                        continue
+            roots = [root] if scope == ScreenScope.WINDOW else self._shared(desktop, context, scope, policy)
             deadline = time.monotonic() + 1.5
             for window in roots:
                 for element, _ in self.walk(window, deadline):

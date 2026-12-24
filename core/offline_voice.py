@@ -12,9 +12,10 @@ import time
 
 class OfflineVoiceService:
     def __init__(self, manager, on_text, on_status, can_listen, on_level=lambda level: None,
-                 on_audio=lambda pcm: None):
+                 on_audio=lambda pcm: None, on_speaking=lambda speaking: None):
         self.manager, self.on_text, self.on_status = manager, on_text, on_status
         self.can_listen, self.on_level, self.on_audio = can_listen, on_level, on_audio
+        self.on_speaking = on_speaking
         self.audio = queue.Queue(maxsize=32)
         self.speech = queue.Queue(maxsize=8)
         self._stop = threading.Event()
@@ -179,9 +180,11 @@ class OfflineVoiceService:
 
     def _speak(self, text, volume):
         self._speaking = True
+        self.on_speaking(True)
         try:
             self.manager.speak(text, volume)
         finally:
             self._speaking = False
+            self.on_speaking(False)
             self._quiet_until = time.monotonic() + .3
             self._clear_audio()

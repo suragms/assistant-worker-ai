@@ -9,6 +9,8 @@ when the microphone is off, the assistant is offline or something failed.
 from __future__ import annotations
 
 import math
+import time
+from collections import deque
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
@@ -60,8 +62,12 @@ class Horizon(VoiceOrbWidget):
         self._wave_at = 0.0
         self._bead_at = 0.0
         self._quiet = False
+        self._voice = deque(maxlen=1500)  # (time, loudness) of the assistant's own speech, 20 ms apart
+        self._voice_end = 0.0
+        self._heard = False  # whether loudness is known at all since this state began
         self._progress = (0, 0)
         self._filled = 0.0
+        self._held = False  # the task is paused
 
     # ── Public API ───────────────────────────────────────────────────────────
 
@@ -96,17 +102,28 @@ class Horizon(VoiceOrbWidget):
         self._orb_presence = max(0.0, min(1.0, float(presence)))
         self.update()
 
+    def push_visemes(self, frames, hop, at):
+        """Thread-safe: loudness of the assistant's own speech, `hop` seconds apart, sounding from `at`."""
+        self._voice.extend((at + index * hop, frame[0]) for index, frame in enumerate(frames))
+
+    def set_audio_level(self, raw: float) -> None:
+        super().set_audio_level(raw)
+        self._heard = True
+
     def set_state(self, state: str) -> None:
-        way = self._flow()["way"]
+        way, before = self._flow()["way"], self._state
         super().set_state(state)
+        if self._state != before:
+            self._heard = False
+            self._target_level = 0.0
+            if before == "SPEAKING":
+                self._voice.clear()
         if self._flow()["way"] != way or self._state not in _LINES:
             self._past = [0.0] * _PAST  # another speaker starts with an empty line
-        if self._state not in _TURNING and self._progress[1]:
-            self._progress, self._filled = (0, 0), 0.0
         self._describe()
 
     def set_progress(self, step, total):
-        """Step `step` of `total` is running; `total` 0 means there is no plan."""
+        """Step `step` of `total` is running, also while it speaks in between; `total` 0 ends it."""
         self._progress = (max(0, int(step)), max(0, int(total)))
         if not self._progress[1]:
             self._filled = 0.0
@@ -117,6 +134,20 @@ class Horizon(VoiceOrbWidget):
 
     def progress(self):
         return self._progress
+
+    def set_held(self, held):
+        """A paused task: the bead stands still and turns into a pause sign."""
+        if bool(held) != self._held:
+            self._held = bool(held)
+            self._sync_timer()
+            self.update()
+
+    def _stands_still(self):
+        return super()._stands_still() or self._held and self._state in _TURNING
+
+    def state(self):
+        """The state in its plain form, for example IDLE for READY."""
+        return self._shown_state()
 
     def _describe(self):
         step, total = self._progress
@@ -144,11 +175,25 @@ class Horizon(VoiceOrbWidget):
         step, total = self._progress
         return max(0, step - 1) / total if total else 0.0
 
+    def _follow_voice(self):
+        """Take the loudness that is leaving the speakers right now."""
+        now, level = time.time(), None
+        while self._voice and self._voice[0][0] <= now:
+            self._voice_end, level = self._voice.popleft()
+        if self._voice_end and now > self._voice_end + .12:  # nothing sounds any more
+            self._target_level, self._voice_end = 0.0, 0.0
+        elif level is not None:
+            self.set_audio_level(level)
+
     def advance(self, dt):
+        if self._state == "SPEAKING":
+            self._follow_voice()
         super().advance(dt)
-        ease = 1 - math.exp(-dt / .12)
+        ease, goal = 1 - math.exp(-dt / .12), self._flow()
+        if self._state == "SPEAKING" and not self._heard:
+            goal = dict(goal, rest=5.0)  # a voice without a known loudness still shows that it speaks
         for name in ("rest", "loud", "swell"):
-            self._shape[name] += (self._flow()[name] - self._shape[name]) * ease
+            self._shape[name] += (goal[name] - self._shape[name]) * ease
         self._moment += dt
         while self._moment >= _MOMENT:
             self._moment -= _MOMENT
@@ -166,6 +211,8 @@ class Horizon(VoiceOrbWidget):
 
     def _settle(self):
         super()._settle()
+        if not self._turns():
+            self._angle = 0.0  # level with its line
         self._shape = dict(self._flow())
         self._past = [0.0] * _PAST
         self._bead_at = 1 / 3 if self._state == "ACTING" else 1 / 6
@@ -311,6 +358,11 @@ class Horizon(VoiceOrbWidget):
         else:
             along, light = .5 - .5 * math.cos(2 * math.pi * self._bead_at), 1.0
         x = begin + (end - begin) * along
+        if self._held:
+            painter.setPen(QPen(core, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            for side in (-3.5, 3.5):
+                painter.drawLine(QPointF(x + side, -5), QPointF(x + side, 5))
+            return
         tail = min(70.0, (end - begin) * .45)
         streak = QLinearGradient(x - tail, 0, x + tail, 0)
         streak.setColorAt(0, _alpha(core, 0))

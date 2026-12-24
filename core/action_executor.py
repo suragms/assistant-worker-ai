@@ -11,7 +11,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
-from core.agent_actions import AgentAction, ActionType, ActionTarget, ActionResult, RiskLevel, TaskControl, classify_risk
+from core.agent_actions import (
+    AgentAction, ActionType, ActionTarget, ActionResult, RiskLevel, TaskControl, classify_risk, in_words)
 from core.screen_context import ScreenContext, ScreenContextEngine, Element, resolve_reference
 
 logger = logging.getLogger("assistant.agent")
@@ -65,7 +66,7 @@ class ActionExecutor:
         try:
             deadline = started + action.timeout
             self.control.checkpoint(deadline)
-            self._notify({"state": "Observing", "action": kind})
+            self._notify({"state": "Observing", "action": kind, "reason": action.reason})
             needs_screen = True
             if self.adapter and hasattr(self.adapter, "needs_screen"):
                 needs_screen = self.adapter.needs_screen(action)
@@ -98,7 +99,7 @@ class ActionExecutor:
 
             strategy = self._select_strategy(action, element)
             self.control.checkpoint(deadline)
-            self._notify({"state": "Acting", "action": kind,
+            self._notify({"state": "Acting", "action": kind, "reason": action.reason,
                           "bounds": element.bounds if element else None})
             if self.adapter and hasattr(self.adapter, "perform"):
                 receipt = self.adapter.perform(action, context, element)
@@ -106,7 +107,7 @@ class ActionExecutor:
                 receipt = self._perform_fallback(action, context, element, strategy)
             if hasattr(self.screen, "invalidate"):
                 self.screen.invalidate()
-            self._notify({"state": "Verifying", "action": kind})
+            self._notify({"state": "Verifying", "action": kind, "reason": action.reason})
 
             # Look again as often as needed; never repeat the action itself.
             if self.adapter and hasattr(self.adapter, "verify"):
@@ -156,7 +157,7 @@ class ActionExecutor:
         extra = self.adapter.describe(action) if hasattr(self.adapter, "describe") else ""
         if extra:
             detail += f"\n{extra}"
-        reply = confirm.request(action.action_id, action.type.value, detail, run_approved)
+        reply = confirm.request(action.action_id, in_words(action.type.value), detail, run_approved)
         return ActionResult(action.action_id, "confirmation",
                             f"This action requires human confirmation. {reply}")
 

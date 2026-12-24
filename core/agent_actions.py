@@ -23,6 +23,12 @@ class RiskLevel(IntEnum):
     CRITICAL = 4
 
 
+def in_words(kind: str) -> str:
+    """An action's name as people write it: "DeleteFile" is "Delete file"."""
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(kind)).split(" ")
+    return " ".join(word if index == 0 or word.isupper() else word.lower() for index, word in enumerate(words))
+
+
 class ActionType(str, Enum):
     # Standard snake/upper names
     OPEN_APPLICATION = "OpenApplication"

@@ -56,13 +56,17 @@ def animate(owner, milliseconds, step, done=None, linear=False):
     animation.valueChanged.connect(changed)
     if done:
         animation.finished.connect(done)
+    animation.finished.connect(animation.deleteLater)
     animation.start()
     return animation
 
 
 def stop(animation) -> None:
     """Stop without running `done`, and release the animation."""
-    if animation is not None:
-        animation.blockSignals(True)
-        animation.stop()
-        animation.deleteLater()
+    try:
+        if animation is not None:
+            animation.blockSignals(True)
+            animation.stop()
+            animation.deleteLater()
+    except RuntimeError:
+        pass  # it ended by itself and is gone already

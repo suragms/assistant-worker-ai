@@ -160,9 +160,12 @@ class VoiceOrbWidget(QWidget):
         """Whether the low frame rate is enough for what is shown now."""
         return self._state == "IDLE"
 
+    def _stands_still(self):
+        return self._reduce_motion or self._muted or self._state in _STILL
+
     def _sync_timer(self):
         win = self.window()
-        if not self.isVisible() or (win and win.isMinimized()) or self._reduce_motion or self._muted or self._state in _STILL:
+        if not self.isVisible() or (win and win.isMinimized()) or self._stands_still():
             self._timer.stop()
             self._settle()
         else:

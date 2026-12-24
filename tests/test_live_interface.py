@@ -1,15 +1,19 @@
 """The live interface: words as they are spoken, the lit line, the floating bar, the home screen."""
 import asyncio
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QEvent, QRect, QRectF, Qt
-from PyQt6.QtGui import QColor, QImage, QKeyEvent, QPainter
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSettings, Qt
+from PyQt6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter
 from PyQt6.QtWidgets import QApplication
 
-from widgets import icons, motion
+from core.screen_context import ScreenScope
+from widgets import horizon, icons, motion
 from widgets.conversation_log import ASSISTANT, NOTE, YOU, LogWidget
 from widgets.horizon import Horizon
+from widgets.live_bar import LiveBar
 
 
 @pytest.fixture
@@ -223,16 +227,28 @@ def test_line_says_the_state_without_moving(line):
         line.set_progress(step, 4)
         pictures.append(line.grab(QRect(70, 0, 570, 80)).toImage())
     assert line.accessibleDescription() == "Working, step 2 of 4"
+    line.set_held(True)
+    pictures.append(line.grab(QRect(70, 0, 570, 80)).toImage())
     assert all(a != b for i, a in enumerate(pictures) for b in pictures[i + 1:])
 
 
-def test_progress_ends_with_the_task(line):
+def test_progress_survives_a_remark_and_ends_with_the_task(line):
     line.set_state("ACTING")
     line.set_progress(3, 4)
-    line.set_state("THINKING")  # between two steps
-    assert line.progress() == (3, 4)
     line.set_state("SPEAKING")
-    assert line.progress() == (0, 0)
+    line.set_state("ACTING")
+    assert line.progress() == (3, 4)
+    line.set_progress(0, 0)
+    assert line.progress() == (0, 0) and "step" not in line.accessibleDescription()
+
+
+def test_a_paused_task_stands_still(line):
+    line.set_state("ACTING")
+    assert line._timer.isActive()
+    line.set_held(True)
+    assert not line._timer.isActive()
+    line.set_held(False)
+    assert line._timer.isActive()
 
 
 def test_listening_to_silence_uses_the_low_frame_rate(line):
@@ -250,6 +266,21 @@ def test_line_rests_when_it_cannot_be_seen(line):
     assert line._timer.isActive()
     line.hide()
     assert not line._timer.isActive()
+
+
+def test_line_follows_the_assistants_own_voice(line, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(horizon.time, "time", lambda: now[0])
+    line.set_state("SPEAKING")
+    line.push_visemes([(.8, .5, .5)] * 5, .02, 100.5)  # sounds half a second from now
+    line.advance(.02)
+    assert line._target_level == 0
+    now[0] = 100.55
+    line.advance(.02)
+    assert line._target_level > .5
+    now[0] = 101.5  # the sentence is over
+    line.advance(.02)
+    assert line._target_level == 0
 
 
 # ── Icon buttons ─────────────────────────────────────────────────────────────
@@ -282,3 +313,313 @@ def test_icon_button_has_a_name_and_works_from_the_keyboard(app):
     button.click()
     assert pressed == [1]
     button.deleteLater()
+
+
+# ── The live bar ─────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def stored(tmp_path):
+    """Preferences in a file of their own, never the user's."""
+    return lambda *_: QSettings(str(tmp_path / "preferences.ini"), QSettings.Format.IniFormat)
+
+
+@pytest.fixture
+def bar(app, stored):
+    calls = []
+
+    def note(name):
+        return lambda *args: calls.append((name, *args))
+    motion.set_reduced(True)  # end states at once; the opening has its own test
+    controller = SimpleNamespace(
+        window=SimpleNamespace(_toggle_mute=note("microphone")), toggle_live=note("live"), type_here=note("type"),
+        stop=note("stop"), open_window=note("open"),
+        runtime=SimpleNamespace(set_scope=note("scope"), control=note("control")))
+    widget = hidden(LiveBar(controller, stored))
+    widget.calls = calls
+    yield widget
+    widget.hide()
+    widget.deleteLater()
+
+
+def words(bar):
+    return bar.words.text()
+
+
+def lower_edge(bar):
+    return bar.geometry().bottom()
+
+
+def test_bar_says_what_matters_most(bar):
+    bar.show_state("LISTENING")
+    assert words(bar) == "Listening"
+    bar.caption("you", "open the report")
+    assert words(bar) == "“open the report”"
+    bar.show_state("THINKING")  # the user's turn has been taken
+    assert words(bar) == "Thinking"
+    bar.caption("assistant", "Opening it.")
+    assert words(bar) == "Opening it."
+    bar.show_task("Open the report", 2, 4)
+    assert words(bar) == "Step 2 of 4: Open the report"
+    assert bar.orb.progress() == (2, 4)
+    bar.show_state("SPEAKING")  # what it says now matters more than the step it is on
+    assert words(bar) == "Opening it."
+    bar.ask("Delete file", "Target: report.docx")
+    assert words(bar) == "Allow this?\nDelete file\nTarget: report.docx"
+    bar.end_question()
+    bar.show_state("ACTING")
+    bar.show_task("Open the report", 2, 4, paused=True)
+    assert words(bar) == "Paused. Step 2 of 4: Open the report" and bar.pause.accessibleName() == "Continue"
+    bar.show_task("")
+    bar.show_state("ERROR", "The window was closed.")
+    assert words(bar) == "The window was closed."
+
+
+def test_long_captions_keep_three_lines_and_the_newest_words(bar):
+    bar.reveal()
+    bar.caption("assistant", "Short.")
+    low, bottom = bar.height(), lower_edge(bar)
+    speech = " ".join(f"word{number}" for number in range(120))
+    bar.caption("assistant", speech)
+    lines = bar.words._lines(bar.words.width())
+    assert len(lines) == 3 and lines[-1][1] > 3
+    assert speech[-1] == "9" and bar.height() > low
+    assert lower_edge(bar) == bottom  # it grows upwards
+    bar._forget_words()
+    assert words(bar) == "Ready" and bar.height() == low
+
+
+def test_question_on_the_bar_shows_its_beginning_and_takes_the_answer(bar):
+    answers = []
+    bar.answered.connect(answers.append)
+    bar.ask("Send message", "To: Anna\n" + "very long text " * 60)
+    assert bar.isVisible() and bar.reasons() == {"question"}
+    assert words(bar).startswith("Allow this?\nSend message\nTo: Anna\nvery long text")
+    assert words(bar).endswith("Open the main window to read all of it.")
+    assert bar.allow.isVisible() and bar.cancel.isVisible()
+    screen = bar.screen().availableGeometry()
+    assert screen.contains(bar.geometry().adjusted(10, 10, -10, -10))
+    bar.cancel.click()
+    bar.allow.click()
+    assert answers == [False, True]
+    bar.end_question()
+    assert not bar.isVisible() and not bar.allow.isVisibleTo(bar)
+
+
+def test_bar_shrinks_to_the_orb_and_opens_again(bar):
+    bar.reveal()
+    bottom, orb = lower_edge(bar), None
+    bar.collapse()
+    assert bar.small and bar.width() < 100 and lower_edge(bar) == bottom
+    assert not bar.mic.isVisible() and not bar.words.isVisible()
+    centre = bar.geometry().center().x()
+    bar.show_state("SPEAKING")  # a stop button joins the orb, which stays where it is
+    assert bar.stop.isVisible() and bar.width() > 100
+    orb = bar.orb.mapToGlobal(bar.orb.orb_rect().center().toPoint()).x()
+    assert abs(orb - centre) <= 1
+    bar.stop.click()
+    assert bar.calls == [("stop",)]
+    bar.collapse()
+    assert bar.mic.isVisible() and bar.words.isVisible() and lower_edge(bar) == bottom
+
+
+def test_a_question_opens_the_orb_and_gives_the_place_back(bar):
+    bar.reveal("away", small=True)
+    assert bar.small
+    bar.ask("Delete file", "")
+    assert not bar.small and bar.allow.isVisible()
+    bar.end_question()
+    assert bar.isVisible() and bar.small
+    bar.collapse()  # opened by the user, so it stays open
+    bar.ask("Delete file", "")
+    bar.end_question()
+    assert bar.isVisible() and not bar.small
+    bar.leave("away")
+    assert not bar.isVisible()
+
+
+def test_visit_leaves_by_itself_but_not_in_the_middle_of_something(bar):
+    bar.reveal("visit")
+    bar.show_state("SPEAKING")
+    bar._visit_over()
+    assert bar.isVisible()
+    bar.show_state("LISTENING")
+    bar._visit_over()
+    assert not bar.isVisible()
+    bar.reveal("visit")
+    bar.reveal("sharing")
+    bar._visit_over()
+    assert bar.isVisible() and bar.reasons() == {"sharing"}
+
+
+def test_bar_remembers_its_place_and_stays_on_the_screen(bar, stored):
+    def drag(start, end):
+        for kind, at in ((QEvent.Type.MouseButtonPress, start), (QEvent.Type.MouseMove, end),
+                         (QEvent.Type.MouseButtonRelease, end)):
+            button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
+            held = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else Qt.MouseButton.LeftButton
+            place = QPointF(at)
+            QApplication.sendEvent(bar, QMouseEvent(
+                kind, QPointF(bar.mapFromGlobal(at)), place, button, held, Qt.KeyboardModifier.NoModifier))
+    bar.reveal()
+    start = bar.geometry().center()
+    drag(start, start - QPoint(60, 200))
+    moved = bar.geometry()
+    assert moved.center() == start - QPoint(60, 200)
+    bar.hide()
+    bar.reveal()
+    assert bar.geometry() == moved
+    drag(moved.center(), QPoint(-300, 5000))  # far outside
+    screen = bar.screen().availableGeometry()
+    assert screen.contains(bar.geometry().adjusted(10, 10, -10, -10))
+
+
+def test_hiding_the_bar_stops_sharing(bar):
+    bar.show_sharing("WINDOW CONTEXT", "Sees Notepad", live=True)
+    bar.reveal("sharing")
+    assert bar.sharing.isVisible() and bar.sharing.text() == "Sees Notepad"
+    assert bar.leave_button.accessibleName() == "Hide and stop sharing"
+    bar.leave_button.click()
+    assert not bar.isVisible() and bar.calls == [("scope", ScreenScope.OFF)]
+
+
+def test_bar_opens_out_of_the_orb_and_folds_back(bar, app):
+    motion.set_reduced(False)
+    bar.reveal()
+    assert bar._arrived == 0 and bar._open == 0 and not bar.mic.isVisible()
+    middle = bar.orb.mapToGlobal(bar.orb.orb_rect().center().toPoint())
+    assert abs(middle.x() - bar.geometry().center().x()) <= 1  # it starts as an orb in the middle
+    deadline = time.monotonic() + 3
+    while bar._open < 1 and time.monotonic() < deadline:
+        app.processEvents()
+    assert bar._open == 1 and bar.mic.isVisible()
+    assert bar.orb.orb_rect().left() < 30  # it rolled to the left and drew the line behind it
+    bar.leave("user")
+    assert bar.isVisible()
+    while bar.isVisible() and time.monotonic() < deadline:
+        app.processEvents()
+    assert not bar.isVisible()
+
+
+# ── The main window ──────────────────────────────────────────────────────────
+
+@pytest.fixture
+def ui(app, stored, monkeypatch):
+    from core.paths import FACE_MODEL_PATH
+    from ui import AssistantWorkerUI
+    monkeypatch.setattr("widgets.agent_controls.QSettings", stored)
+    shown = AssistantWorkerUI(str(FACE_MODEL_PATH))
+    shown._win._ready = True
+    motion.set_reduced(True)
+    yield shown
+    shown._win._agent_controls.shutdown()
+    shown._win._tray.hide()
+    shown._win._is_quitting = True
+    shown._win.close()
+    shown._win.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_orb_stays_only_while_the_assistant_can_hear_or_see(ui, app):
+    window, floating = ui._win, ui._win._agent_controls.floating
+    window._apply_state("LISTENING")
+    assert not floating.isVisible()
+    window.showMinimized()
+    app.processEvents()
+    assert floating.isVisible() and floating.small
+    window._toggle_mute()
+    assert not floating.isVisible()
+    window._toggle_mute()
+    assert floating.isVisible()
+    window._apply_state("SLEEPING")
+    assert not floating.isVisible()
+    window._apply_state("LISTENING")
+    window._restore_from_tray()
+    app.processEvents()
+    assert not floating.isVisible()
+    window._agent_controls.orb_when_away = False
+    window.showMinimized()
+    app.processEvents()
+    assert not floating.isVisible()
+
+
+def test_plan_is_told_step_by_step_until_it_is_over(ui, app):
+    window, controls = ui._win, ui._win._agent_controls
+    tasks = []
+    controls.task_changed.connect(tasks.append)
+    window._apply_state("LISTENING")
+    controls.receive({"step": 1, "total": 2, "reason": "Open Notepad"})
+    controls.receive({"state": "Observing", "action": "OpenApplication", "reason": "Open Notepad"})
+    controls.receive({"state": "Acting", "action": "OpenApplication", "reason": "Open Notepad"})
+    assert words(controls.floating) == "Step 1 of 2: Open Notepad" and window._assistant_state == "ACTING"
+    assert controls.floating.orb.progress() == (1, 2)
+    controls.receive({"state": "completed", "action": "OpenApplication", "message": ""})
+    controls.receive({"step": 2, "total": 2, "reason": "Write the date"})
+    assert words(controls.floating) == "Step 2 of 2: Write the date"
+    controls.receive({"plan": "completed"})
+    assert words(controls.floating) == "Listening" and window._assistant_state == "LISTENING"
+    assert tasks[-1] is None and controls.floating.orb.progress() == (0, 0)
+    controls.receive({"state": "Acting", "action": "MoveFile", "reason": ""})
+    assert words(controls.floating) == "Move file"
+    controls.receive({"state": "failed", "action": "MoveFile", "message": "The file is open in Word."})
+    assert words(controls.floating) == "The file is open in Word." and window._assistant_state == "ERROR"
+    controls._rest()
+    assert window._assistant_state == "LISTENING"
+
+
+def test_question_is_asked_once_and_a_no_ends_the_task(ui, monkeypatch):
+    from core import confirm
+    window, controls, done = ui._win, ui._win._agent_controls, []
+    monkeypatch.setattr(confirm, "_pending", None)
+    monkeypatch.setattr(confirm, "_show_cb", lambda title, detail: window._show_confirm_banner(title, detail))
+    monkeypatch.setattr(confirm, "_hide_cb", None)
+    window.showMinimized()
+    controls.receive({"step": 1, "total": 1, "reason": "Delete the old report"})
+    confirm.request("key", "Delete file", "Target: report.docx", lambda: done.append(True))
+    assert controls.floating.allow.isVisible() and window._confirm_overlay is not None
+    controls.floating.cancel.click()
+    assert window._confirm_overlay is None and not controls.floating.allow.isVisible()
+    assert not confirm.pending_title() and not done
+    assert "Delete" not in words(controls.floating)
+    confirm.request("key", "Delete file", "Target: report.docx", lambda: done.append(True))
+    window._confirm_expired()
+    assert not confirm.pending_title() and not done and window._confirm_overlay is None
+    assert window._log.messages()[-1][0] == NOTE
+
+
+def test_muted_microphone_stays_visible_after_an_answer(ui):
+    window = ui._win
+    window._toggle_mute()
+    window._apply_state("SPEAKING")
+    window._apply_state("LISTENING")  # what the voice engine reports after every answer
+    assert window._assistant_state == "MUTED"
+    window._toggle_mute()
+    assert window._assistant_state == "LISTENING"
+
+
+def test_captions_reach_the_conversation_and_the_bar(ui, app):
+    window = ui._win
+    ui.set_caption("you", "what time")
+    app.processEvents()
+    assert words(window._agent_controls.floating) == "“what time”"
+    window._input.setText("and the date?")
+    window._send()  # typing does not end what is being said
+    assert (YOU, "what time", True) in window._log.messages()
+    ui.write_log("Assistant Worker: It is nine.")  # a provider without live words
+    app.processEvents()
+    assert words(window._agent_controls.floating) == "It is nine."
+
+
+def test_sound_from_the_audio_thread_reaches_every_line(ui, app):
+    window = ui._win
+    orbs = window._voice_orb, window._agent_controls.floating.orb
+    speaker = threading.Thread(target=ui.set_audio_level, args=(.5,))
+    speaker.start()
+    speaker.join()
+    app.processEvents()
+    assert all(orb._target_level > .4 for orb in orbs)
+    assert window._mic_level_bar.value() == 50
+    window._apply_state("SPEAKING")
+    ui.push_visemes([(.9, .5, .5)] * 3, .02, time.time() - .01)
+    for orb in orbs:
+        orb.advance(.02)
+        assert orb._target_level > .8

@@ -1,13 +1,16 @@
-"""Compact agent activity, visible sharing controls and floating voice controller."""
+"""The controller behind live control: what is shared, what is being done, and who may say so.
+
+It connects the agent runtime, which works on other threads, with the live bar, the main
+window, the overlays and the resource governor.
+"""
 from __future__ import annotations
-from collections import deque
 import weakref
 
-from PyQt6.QtCore import Qt, QObject, QTimer, QSettings, pyqtSignal, QPoint, QRunnable, QThreadPool, QRectF
-from PyQt6.QtGui import QCursor, QKeySequence, QPainter, QShortcut
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-                             QDialog, QApplication, QMessageBox, QTextEdit)
+from PyQt6.QtCore import QObject, QTimer, QSettings, pyqtSignal, QRunnable, QThreadPool
+from PyQt6.QtGui import QKeySequence, QShortcut
+from PyQt6.QtWidgets import QVBoxLayout, QPushButton, QDialog, QApplication, QMessageBox, QTextEdit
 from core import pointer
+from core.agent_actions import in_words
 from core.agent_runtime import get_runtime
 from core.hotkey import PushToTalk, qt_sequence
 from core.takeover import InputWatcher
@@ -15,15 +18,32 @@ from core.screen_context import ScreenScope
 from widgets import motion
 from widgets.command_bar import CommandBar
 from widgets.lifetime import when_gone
-from widgets.privacy_dialog import SCOPES, PrivacyDialog
-from widgets.ui_kit import label, paint_card, push, sheet
-from widgets.voice_orb import VoiceOrbWidget as VoiceSurface
-from theme import C, set_theme
+from widgets.live_bar import LiveBar
+from widgets.privacy_dialog import PrivacyDialog
+from theme import set_theme
 from widgets.action_overlay import ActionOverlay
 from widgets.agent_pointer import AgentPointer
 from widgets.annotation_overlay import MarkBoard
 
 STOP_CHORD = ("ctrl", "alt", "f10")
+# Names people use for apps whose program file is called something else.
+_APPS = {"msedge": "Edge", "winword": "Word", "excel": "Excel", "powerpnt": "PowerPoint", "olk": "Outlook",
+         "explorer": "File Explorer", "code": "VS Code", "cmd": "Command Prompt", "ms-teams": "Teams",
+         "windowsterminal": "Terminal", "applicationframehost": "this app", "systemsettings": "Settings"}
+
+
+def app_name(process: str) -> str:
+    stem = process[:-4] if process.lower().endswith(".exe") else process
+    return _APPS.get(stem.lower()) or (stem.capitalize() if stem.islower() or stem.isupper() else stem)
+
+
+def sees(scope, process="") -> str:
+    """What is shared, in words."""
+    if scope == ScreenScope.OFF.value:
+        return "Screen off"
+    if scope == ScreenScope.DESKTOP.value:
+        return "Sees the whole desktop"
+    return f"Sees {app_name(process)}" if process else "Sees the window you use"
 
 
 def _forget(listeners, listener):
@@ -49,121 +69,12 @@ class Work(QRunnable):
         self.callback()
 
 
-class FloatingVoice(QWidget):
-    """Small always-on-top card: the orb, what it is doing, and what is shared."""
-
-    def __init__(self, controller):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
-                         Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
-        self.controller = controller
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowTitle("Assistant Worker voice controller")
-        self.setStyleSheet(sheet())
-        self._drag = None
-        self._fade = None
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 24)
-        layout.setSpacing(8)
-        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetFixedSize)
-        top = QHBoxLayout()
-        top.setSpacing(12)
-        self.orb = VoiceSurface()
-        self.orb.setFixedSize(80, 80)
-        top.addWidget(self.orb)
-        words = QVBoxLayout()
-        words.setSpacing(2)
-        words.addStretch()
-        self.label = label("Ready", "title")
-        self.label.setMinimumWidth(172)  # room for "Sharing: current window"
-        words.addWidget(self.label)
-        self.sharing = label(ScreenScope.OFF.value.capitalize(), "hint")
-        self.sharing.setWordWrap(False)
-        words.addWidget(self.sharing)
-        words.addStretch()
-        top.addLayout(words, 1)
-        # Stop stays reachable in the compact form too.
-        top.addWidget(push("Stop", controller.stop, "danger"))
-        self.compact = push("Compact", self.collapse)
-        top.addWidget(self.compact)
-        layout.addLayout(top)
-        self.extras = QWidget()
-        row = QHBoxLayout(self.extras)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
-        self.live = push("Go live", controller.toggle_live)
-        row.addWidget(self.live, 1)
-        for text, callback in (("Mic", controller.window._toggle_mute), ("Screen", controller.settings),
-                               ("Keyboard", controller.keyboard)):
-            row.addWidget(push(text, callback), 1)
-        layout.addWidget(self.extras)
-        self.adjustSize()
-
-    def collapse(self):
-        smaller = not self.extras.isHidden()
-        self.extras.setVisible(not smaller)
-        self.compact.setText("Expand" if smaller else "Compact")
-        self.compact.setAccessibleName(self.compact.text())
-        self.adjustSize()
-
-    def show_sharing(self, scope):
-        """Sharing is always named in words, and stands out while it is on."""
-        on = scope != ScreenScope.OFF.value
-        self.sharing.setText(f"Sharing: {SCOPES[ScreenScope(scope)][0].lower()}" if on else "Screen off")
-        self.sharing.setProperty("role", "live" if on else "hint")
-        self.sharing.setStyleSheet(f"color: {C.ACC}; font: 600 9pt 'Segoe UI';" if on else "")
-
-    def paintEvent(self, _event):
-        painter = QPainter(self)
-        try:
-            paint_card(painter, QRectF(self.rect()).adjusted(8, 7, -8, -9), 18)
-        finally:
-            painter.end()
-
-    def hideEvent(self, event):
-        motion.stop(self._fade)
-        self._fade = None
-        self.setWindowOpacity(1.0)
-        super().hideEvent(event)
-
-    def reveal(self):
-        settings = QSettings("AssistantWorker", "DesktopAgent")
-        point = settings.value("floating_position", None)
-        screen = QApplication.screenAt(point) if isinstance(point, QPoint) else QApplication.screenAt(QCursor.pos())
-        screen = screen or QApplication.primaryScreen()
-        area = screen.availableGeometry()
-        if not isinstance(point, QPoint):
-            point = QPoint(area.center().x()-self.width()//2, area.bottom()-self.height()-32)
-        self.move(max(area.left(), min(point.x(), area.right()-self.width())),
-                  max(area.top(), min(point.y(), area.bottom()-self.height())))
-        if self.isVisible():
-            return
-        self.setWindowOpacity(0.0)
-        self.show()
-        self._fade = motion.animate(self, 160, self.setWindowOpacity)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag = event.globalPosition().toPoint() - self.pos()
-
-    def mouseMoveEvent(self, event):
-        if self._drag is not None:
-            self.move(event.globalPosition().toPoint() - self._drag)
-
-    def mouseReleaseEvent(self, event):
-        self._drag = None
-        QSettings("AssistantWorker", "DesktopAgent").setValue("floating_position", self.pos())
-
-    def closeEvent(self, event):
-        self.controller.runtime.set_scope(ScreenScope.OFF)
-        super().closeEvent(event)
-
-
 class AgentControls(QObject):
     update_received = pyqtSignal(object)
     observed = pyqtSignal(object)
     policy_received = pyqtSignal(object)
     stop_pressed = pyqtSignal()
+    task_changed = pyqtSignal(object)  # dict(words, step, total, paused), or None when nothing is being done
 
     def __init__(self, window):
         super().__init__(window)
@@ -195,37 +106,19 @@ class AgentControls(QObject):
         self.update_received.connect(self.receive)
         self.observed.connect(self.receive_context)
         self._busy = False
-        self.history = deque(maxlen=4)
-        self.panel = QWidget()
-        self.panel.setStyleSheet(sheet())
-        layout = QVBoxLayout(self.panel)
-        layout.setContentsMargins(16, 8, 16, 8)
-        row = QHBoxLayout()
-        self.chip = button("Screen off", self.settings)
-        row.addWidget(self.chip)
-        row.addStretch()
+        self._task = None
+        self._away = self._orb_out = False  # main window out of sight; the orb stands in for it
+        self.orb_when_away = QSettings("AssistantWorker", "DesktopAgent").value("orb_when_away", True, type=bool)
+        self._scope = ScreenScope.OFF.value
+        self.chip = button(sees(self._scope), self.settings)
         self.live = button("Start live control", self.toggle_live)
-        row.addWidget(self.live)
-        row.addWidget(button("Floating voice", self.show_floating))
-        row.addWidget(button("Stop", self.stop))
-        layout.addLayout(row)
-        self.task_controls = QWidget()
-        task_row = QHBoxLayout(self.task_controls)
-        task_row.setContentsMargins(0, 0, 0, 0)
-        task_row.addWidget(button("Pause", lambda: self.runtime.control("pause")))
-        task_row.addWidget(button("Continue", lambda: self.runtime.control("continue")))
-        task_row.addWidget(button("Take over", self.stop))
-        task_row.addStretch()
-        layout.addWidget(self.task_controls)
-        self.task_controls.hide()
-        self.activity = QLabel("Ready when you are")
-        self.activity.setWordWrap(True)
-        self.activity.setAccessibleName("Current agent activity")
-        layout.addWidget(self.activity)
-        self.resource_status = QLabel()
-        self.resource_status.setAccessibleName("Performance profile")
-        layout.addWidget(self.resource_status)
-        self.floating = FloatingVoice(self)
+        self.resource_words = ""
+        self.floating = LiveBar(self, lambda: QSettings("AssistantWorker", "DesktopAgent"))
+        self.floating.answered.connect(window._on_confirm_answered)
+        self._error_over = QTimer(self)  # a failure is shown for a moment, not until something else happens
+        self._error_over.setSingleShot(True)
+        self._error_over.setInterval(6000)
+        self._error_over.timeout.connect(self._rest)
         self.highlight = ActionOverlay()
         self.marks = MarkBoard(window)
         self.pointer = AgentPointer()
@@ -304,19 +197,58 @@ class AgentControls(QObject):
     def apply_policy(self, policy):
         self.timer.setInterval(policy.observation_interval_ms)
         self.window._log.document().setMaximumBlockCount(policy.history_turns * 3)
-        text = f"{policy.effective_mode.value.capitalize()} · {policy.pressure.value.capitalize()} resources"
-        if self.governor._on_battery:
-            text += " · Battery"
-        self.resource_status.setText(text)
-        self.resource_status.setToolTip("Voice and requested actions stay available. Optional background work is reduced when resources are limited.")
+        self.resource_words = f"{policy.effective_mode.value.capitalize()}, {policy.pressure.value.lower()} load" + (
+            ", on battery" if self.governor._on_battery else "")
 
     def keyboard(self):
-        self.window.showNormal()
-        self.window.activateWindow()
+        self.open_window()
         self.window._input.setFocus()
+
+    def open_window(self):
+        self.window._restore_from_tray()
+
+    def type_here(self):
+        """A line to type in, above the app the user is in."""
+        self.command_bar.toggle()
 
     def show_floating(self):
         self.floating.reveal()
+
+    def visit(self):
+        """Push-to-talk was pressed: the bar comes up and leaves again after the answer."""
+        if not self.window.isActiveWindow():
+            self.floating.reveal("visit")
+
+    def window_away(self, away):
+        """The main window was minimised or closed to the tray, or it came back."""
+        self._away = away
+        self.show_presence()
+
+    def show_presence(self):
+        """While the assistant hears, sees or works, something on screen says so.
+
+        That is the main window, and the orb while the main window is out of sight. The
+        user may hide the orb; it comes back only when the assistant wakes up again.
+        """
+        needed = self._away and self.orb_when_away and (
+            self.window.assistant_is_present() or self._task is not None or self._scope != ScreenScope.OFF.value)
+        if needed != self._orb_out:
+            self._orb_out = needed
+            if needed:
+                self.floating.reveal("away", small=True)
+            else:
+                self.floating.leave("away")
+
+    def ask(self, title, detail):
+        """A permission question is asked where the user is looking."""
+        if self.floating.isVisible() or not self.window.isActiveWindow():
+            self.floating.ask(title, detail)
+
+    def answered(self, accepted):
+        self.floating.end_question()
+        if not accepted:  # the task that asked does not go on, and nothing else will say so
+            self._set_task(None)
+            self._rest()
 
     def toggle_live(self):
         if self.runtime.stream.live:
@@ -359,7 +291,7 @@ class AgentControls(QObject):
         live = self.runtime.stream.live
         text = "End live control" if live else "Start live control"
         for control in (self.live, self.floating.live):
-            control.setText(text if control is self.live else ("End live" if live else "Go live"))
+            control.setText(text)
             control.setAccessibleName(text)
             control.setToolTip(text)
         if not live and self._unmuted_for_live:
@@ -387,26 +319,38 @@ class AgentControls(QObject):
         if self.runtime.screen.scope == ScreenScope.OFF:
             return
         if isinstance(context, str):
-            self.chip.setText("Context unavailable")
-            self.chip.setToolTip(context)
-            return
-        if context.privacy_flags:
-            self.chip.setText("Context protected")
-            return
-        self.chip.setText(f"{context.active_process} · {context.active_window_title[:40]}")
-        self.chip.setToolTip(f"Application: {context.active_process}\nWindow: {context.active_window_title}\nSharing: {context.scope}")
+            words, hint = "Cannot see this window", context
+        elif context.privacy_flags:
+            excluded = "excluded_window" in context.privacy_flags
+            words = "Hidden: excluded app" if excluded else "Cannot see this window"
+            hint = "Nothing from this window is read or sent."
+        else:
+            words = sees(self.runtime.screen.scope.value, context.active_process)
+            hint = f"{context.active_window_title}\nPress to change what the assistant can see."
+        self._say_sharing(words, hint)
+
+    def _say_sharing(self, words, hint="Press to choose what the assistant can see."):
+        self.chip.setText(words)
+        self.chip.setAccessibleName(words)
+        self.chip.setToolTip(hint)
+        self.floating.show_sharing(self._scope, words, self.runtime.stream.live)
+
+    def _scope_changed(self, scope):
+        self._scope = scope
+        self._say_sharing(sees(scope))
+        self._show_live()
+        if scope == ScreenScope.OFF.value:
+            self.timer.stop()
+            self.floating.leave("sharing")
+        else:
+            self.floating.reveal("sharing")  # sharing stays visible when the main window is hidden
+            self.timer.start()
+            self.observe()
+        self.show_presence()
 
     def receive(self, event):
         if "scope" in event:
-            self.chip.setText(event["scope"].capitalize())
-            self.floating.show_sharing(event["scope"])
-            self._show_live()
-            if event["scope"] == ScreenScope.OFF.value:
-                self.timer.stop()
-            else:
-                self.floating.reveal()  # Screen state stays visible when the main window is hidden.
-                self.timer.start()
-                self.observe()
+            self._scope_changed(event["scope"])
         if "context" in event:
             self.receive_context(event["context"])
         if "annotate" in event:
@@ -416,37 +360,60 @@ class AgentControls(QObject):
             self.marks.show_marks(event["marks"], event.get("seconds", 20), event.get("window"))
         if "pointer" in event:
             self.pointer.travel(**event["pointer"])
-        if event.get("state") == "Acting" and event.get("action") not in (
+        state = event.get("state")
+        if state == "Acting" and event.get("action") not in (
                 "ReadScreen", "ReadWindow", "FindElement", "WaitForCondition"):
             self.marks.clear()  # the screen is about to change under them
-        if event.get("state") in ("stop", "take over") or event.get("scope") == ScreenScope.OFF.value:
+        if state in ("stop", "take over") or event.get("scope") == ScreenScope.OFF.value:
             self.marks.clear()
             self.pointer.hide()
+        if event.get("bounds") and self.show_highlights:
+            self.highlight.highlight(event["bounds"])
         if "step" in event:
-            self.task_controls.show()
-            self.activity.setText("\n".join(
-                [*self.history, f"Step {event['step']} of {event['total']}: {event['reason']}"]))
-        if "state" in event:
-            state = event["state"]
-            text = f"{state.capitalize()} · {event.get('action', '')}"
-            self.task_controls.setVisible(self.runtime.plan_active or
-                                          state in ("Observing", "Acting", "Verifying", "pause", "confirmation"))
-            if state in ("completed", "failed", "stopped", "unverified"):
-                self.history.append(text)
-                self.activity.setText("\n".join(self.history))
-            else:
-                self.activity.setText("\n".join([*self.history, text]))
-            self.activity.setToolTip(event.get("message", ""))
-            if event.get("bounds") and self.show_highlights:
-                self.highlight.highlight(event["bounds"])
-            if state in ("Acting", "Observing", "Verifying"):
-                self.window._apply_state("ACTING" if state == "Acting" else "THINKING")
-            elif state in ("completed", "failed", "stopped", "unverified"):
-                self.window._apply_state("ERROR" if state in ("failed", "unverified") else "READY")
+            self._set_task(words=event["reason"], step=event["step"], total=event["total"], paused=False)
+        if "plan" in event and event["plan"] != "confirmation":
+            self._set_task(None)
+            self._rest()
+        if state:
+            self._state_changed(state, event)
 
-    def voice_state(self, state):
-        self.floating.label.setText(state.capitalize())
-        self.floating.orb.set_state(state)
+    def _state_changed(self, state, event):
+        in_plan = bool(self._task and self._task["total"])
+        if state in ("Observing", "Acting", "Verifying"):
+            if not in_plan:
+                self._set_task(words=event.get("reason") or in_words(event["action"]), step=0, total=0, paused=False)
+            self.window._apply_state("THINKING" if state == "Observing" and not in_plan else "ACTING")
+        elif state in ("pause", "continue", "resume"):
+            if self._task:
+                self._set_task(**{**self._task, "paused": state == "pause"})
+        elif state in ("stop", "take over"):
+            self._set_task(None)
+            self._rest()
+        elif state in ("failed", "unverified"):
+            self._set_task(None)
+            self.window._apply_state("ERROR", event.get("message", ""))
+            self._error_over.start()
+        elif state in ("completed", "stopped", "confirmation") and not in_plan:
+            self._set_task(None)
+            self._rest()
+
+    def _set_task(self, words=None, step=0, total=0, paused=False):
+        self._task = dict(words=words, step=step, total=total, paused=paused) if words else None
+        self.floating.show_task(words or "", step, total, paused)
+        self.task_changed.emit(self._task)
+        self.show_presence()
+
+    def _rest(self):
+        """Back to what the voice was doing before."""
+        self._error_over.stop()
+        if self.window._assistant_state in ("ACTING", "THINKING", "ERROR"):
+            self.window._apply_state(self.window._resting_state)
+
+    def voice_state(self, state, words=""):
+        if state != "ERROR":
+            self._error_over.stop()
+        self.floating.show_state(state, words)
+        self.show_presence()
 
     def settings(self):
         dialog = PrivacyDialog(self, lambda: QSettings("AssistantWorker", "DesktopAgent"))

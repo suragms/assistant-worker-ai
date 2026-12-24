@@ -192,6 +192,7 @@ class IconButton(QAbstractButton):
         super().__init__(parent)
         self._size, self.icon_name, self.kind = size, icon, kind
         self._presence = 1.0
+        self.quiet = False  # no circle until the mouse is over it
         self.setFixedSize(size, size)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -240,6 +241,8 @@ class IconButton(QAbstractButton):
             return QColor(C.PRI_GHO), QColor(C.PRI), QColor(C.PRI)
         if self.kind == "warm":
             return QColor(C.PANEL2), QColor(C.ACC), QColor(C.ACC)
+        if self.quiet and not over:
+            return None, None, QColor(C.TEXT_DIM)
         return QColor(C.PRI_GHO if over else C.PANEL2), None, QColor(C.TEXT if self.isEnabled() else C.TEXT_DIM)
 
     def paintEvent(self, _event):
@@ -256,7 +259,7 @@ class IconButton(QAbstractButton):
             fill, edge, ink = self._colours()
             radius = middle - 2.5
             painter.setPen(QPen(edge, 1.4) if edge else Qt.PenStyle.NoPen)
-            painter.setBrush(fill)
+            painter.setBrush(fill or Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QPointF(0, 0), radius, radius)
             if self.hasFocus():
                 painter.setPen(QPen(QColor(C.WHITE if self.kind == "primary" else C.PRI), 2))

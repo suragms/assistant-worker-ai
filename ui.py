@@ -14,6 +14,7 @@ import weakref
 from pathlib import Path
 
 import psutil
+from core import confirm
 from core.runtime_environment import configure_native_threads
 configure_native_threads()
 
@@ -31,7 +32,7 @@ else:
 os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia.*=false")
 
 from PyQt6.QtCore import (
-    QEasingCurve, QLineF, QMimeData, QObject, QParallelAnimationGroup, QPointF,
+    QEasingCurve, QEvent, QLineF, QMimeData, QObject, QParallelAnimationGroup, QPointF,
     QPoint, QPropertyAnimation, QRect, QRectF, QSize, QSizeF, Qt, QTimer,
     QUrl, pyqtSignal, QThread,
 )
@@ -44,7 +45,7 @@ from PyQt6.QtGui import (
 # but the multimedia plugins are a separate piece of the Qt install and can be
 # absent on a stripped-down system, so a failure here disables one feature
 # rather than stopping Assistant Worker from starting.
-from widgets.voice_orb import VoiceOrbWidget
+from widgets.horizon import Horizon
 # The current facade has no embedded media surface; availability is determined
 # by the player instance, without loading FFmpeg/Qt multimedia at startup.
 QAudioOutput = QMediaPlayer = QGraphicsVideoItem = None
@@ -921,7 +922,7 @@ class MetricBar(QWidget):
         finally:
             p.end()
 
-from widgets.conversation_log import ASSISTANT, YOU, LogWidget
+from widgets.conversation_log import ASSISTANT, NOTE, YOU, LogWidget
 
 
 _FILE_ICONS = {
@@ -3315,9 +3316,11 @@ class AssistantWorkerWindow(QMainWindow):
             self._avatar.setStyleSheet(f"background: {C.DARK}; border-radius: 24px; color: {C.PRI}; font-weight: bold;")
 
         # Voice Orb
-        self._voice_orb = VoiceOrbWidget()
-        self._voice_orb.setFixedSize(60, 60)
+        self._voice_orb = Horizon()
+        self._voice_orb.set_layout(100, 0)
+        self._voice_orb.set_reach(0)
         self._assistant_state = "ready"
+        self._resting_state = "READY"  # what the voice goes back to after a turn or a task
 
         central = QWidget()
         central.setStyleSheet(f"background: {C.BG};")
@@ -3386,9 +3389,19 @@ class AssistantWorkerWindow(QMainWindow):
 
         from widgets.agent_controls import AgentControls
         self._agent_controls = AgentControls(self)
-        left_lay.insertWidget(1, self._agent_controls.panel)
+        sharing = QHBoxLayout()
+        sharing.setContentsMargins(16, 6, 16, 6)
+        sharing.addWidget(self._agent_controls.chip)
+        sharing.addWidget(self._agent_controls.live)
+        sharing.addStretch()
+        left_lay.insertLayout(1, sharing)
         self._audio_sig.connect(self._receive_audio)
-        self._floating_sig.connect(self._agent_controls.show_floating)
+        self._floating_sig.connect(self._agent_controls.visit)
+        self._log.said.connect(self._show_final_words)
+        self._confirm_over = QTimer(self)
+        self._confirm_over.setSingleShot(True)
+        self._confirm_over.setInterval(int(confirm.TIMEOUT_SECONDS * 1000))
+        self._confirm_over.timeout.connect(self._confirm_expired)
         self._input.setAccessibleName("Message Assistant Worker")
         self._mic_btn.setAccessibleName("Toggle microphone")
         self._talk_btn.setAccessibleName("Talk or stop voice")
@@ -3408,9 +3421,6 @@ class AssistantWorkerWindow(QMainWindow):
 
         self._current_mic_level = 0.0
         self._displayed_mic_pct = -1
-        self._mic_meter_tmr = QTimer(self)
-        self._mic_meter_tmr.timeout.connect(self._tick_mic_meter)
-        # Audio signals already refresh the meter; no idle polling is needed.
 
         # Metric update timer
         # self._metric_tmr = QTimer(self)
@@ -3506,6 +3516,23 @@ class AssistantWorkerWindow(QMainWindow):
     def _on_tray_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
             self._restore_from_tray()
+
+    def _tell_presence(self, away):
+        if hasattr(self, "_agent_controls") and not getattr(self, "_is_quitting", False):
+            self._agent_controls.window_away(away)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._tell_presence(self.isMinimized())
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._tell_presence(True)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._tell_presence(self.isMinimized() or not self.isVisible())
 
     def closeEvent(self, event):
         if getattr(self, "_is_quitting", False):
@@ -4279,9 +4306,8 @@ class AssistantWorkerWindow(QMainWindow):
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
     def _tick_mic_meter(self):
-        self._voice_orb.set_audio_level(self._current_mic_level)
-        if hasattr(self, "_agent_controls"):
-            self._agent_controls.floating.orb.set_audio_level(self._current_mic_level)
+        for orb in self._orbs():
+            orb.set_audio_level(self._current_mic_level)
         if hasattr(self, "_mic_level_bar") and self._mic_level_bar:
             pct = int(self._current_mic_level * 100)
             if pct != self._displayed_mic_pct:
@@ -4546,8 +4572,13 @@ class AssistantWorkerWindow(QMainWindow):
                 sb.setValue(sb.maximum())
 
     def _show_caption(self, speaker: str, words: str):
-        """Words appear in the conversation while they are being spoken."""
+        """Words appear in the conversation and on the live bar while they are being spoken."""
         self._log.set_live(YOU if speaker == "you" else ASSISTANT, words)
+        self._agent_controls.floating.caption(speaker, words)
+
+    def _show_final_words(self, who: int, words: str):
+        if who in (YOU, ASSISTANT):
+            self._agent_controls.floating.caption("you" if who == YOU else "assistant", words)
 
     def _apply_mode(self, mode: object):
         """Thread-safe slot: update cloud/offline mode indicator badge and tray tooltip."""
@@ -4586,19 +4617,19 @@ class AssistantWorkerWindow(QMainWindow):
     def set_audio_level(self, level: float) -> None:
         try:
             level = float(level)
-            if math.isfinite(level):
-                self._current_mic_level = max(0.0, min(1.0, level))
-                if QThread.currentThread() == self.thread():
-                    self._receive_audio(self._current_mic_level)
         except (TypeError, ValueError):
             return
+        if math.isfinite(level):
+            # Sound arrives on the audio threads; the signal hops to the Qt thread.
+            self._audio_sig.emit(max(0.0, min(1.0, level)))
 
     def _receive_audio(self, level):
         self._current_mic_level = level
         self._tick_mic_meter()
-        self._voice_orb.set_audio_level(level)
-        if hasattr(self, "_agent_controls"):
-            self._agent_controls.floating.orb.set_audio_level(level)
+
+    def _orbs(self):
+        controls = getattr(self, "_agent_controls", None)
+        return (self._voice_orb, controls.floating.orb) if controls else (self._voice_orb,)
 
     def _build_quick_drawer(self) -> QWidget:
         """Floating overlay panel shown when the ⚙ header button is toggled."""
@@ -5889,8 +5920,17 @@ class AssistantWorkerWindow(QMainWindow):
         ov.answered.connect(self._on_confirm_answered)
         self._centre_overlay(ov)
         self._confirm_overlay = ov
+        self._confirm_over.start()
+        self._agent_controls.ask(title, detail)
+
+    def _confirm_expired(self):
+        """Nobody answered. The action can no longer run, so the question must not stay."""
+        self._on_confirm_answered(False)
+        self._log.add(NOTE, "Nobody answered the question, so nothing was done.")
 
     def _hide_confirm_banner(self):
+        self._confirm_over.stop()
+        self._agent_controls.floating.end_question()
         ov = getattr(self, "_confirm_overlay", None)
         if ov is not None:
             ov.hide()
@@ -5902,9 +5942,9 @@ class AssistantWorkerWindow(QMainWindow):
         # shut the machine down, and a live widget mid-callback is not where you
         # want to be when that happens.
         self._hide_confirm_banner()
+        self._agent_controls.answered(bool(accepted))
         try:
-            from core.confirm import resolve
-            resolve(bool(accepted))
+            confirm.resolve(bool(accepted))
         except Exception as e:
             self._log.append_log(f"ERR: Confirmation failed — {e}")
 
@@ -6040,16 +6080,36 @@ class AssistantWorkerWindow(QMainWindow):
         txt = self._input.text().strip()
         if not txt: return
         self._input.clear()
-        self._log.append_log(f"You: {txt}")
+        self._log.add(YOU, txt)
         self._apply_transcript(f"You: {txt}")
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
 
-    def _apply_state(self, state: str):
+    def assistant_is_present(self) -> bool:
+        """Whether the assistant can hear the user right now."""
+        return self._ready and self._resting_state in ("READY", "LISTENING")
+
+    def _resting_words(self) -> str:
+        """While the assistant sleeps: how to wake it."""
+        from core.hotkey import chord_label
+        from memory.config_manager import get_push_to_talk_enabled
+        wake = self._wake_state()
+        if wake["enabled"] and not wake["awake"]:
+            return f"Say “Hey {self._assistant_name}”"
+        return f"Hold {chord_label()} to talk" if get_push_to_talk_enabled() else ""
+
+    def _apply_state(self, state: str, words: str = ""):
+        """Show a voice state; `words` replaces its usual name on screen."""
         st = (state or "READY").upper()
+        if self._muted and st in ("READY", "LISTENING", "SLEEPING"):
+            st = "MUTED"
+        if st in ("READY", "LISTENING", "SLEEPING", "MUTED"):
+            self._resting_state = st
+        if st == "SLEEPING" and not words:
+            words = self._resting_words()
         self._assistant_state = st
         if hasattr(self, "_agent_controls"):
-            self._agent_controls.voice_state(st)
+            self._agent_controls.voice_state(st, words)
         if hasattr(self, "hud") and self.hud:
             self.hud.state    = st
             self.hud.speaking = (st == "SPEAKING")
@@ -6301,7 +6361,7 @@ class AssistantWorkerUI:
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action
         handlers running in executor threads, so it goes through a signal."""
-        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:300])
+        self._win._confirm_sig.emit(str(title)[:120], str(detail))
 
     def hide_confirm(self) -> None:
         """Thread-safe: take the gate down."""
@@ -6408,7 +6468,8 @@ class AssistantWorkerUI:
         for Assistant Worker's own speech. `at` is the wall-clock time the batch begins to
         sound, not the time of the call. See HudCanvas.push_visemes()."""
         try:
-            self._win.hud.push_visemes(frames, hop, at)
+            for orb in self._win._orbs():
+                orb.push_visemes(frames, hop, at)
         except Exception:
             pass
 

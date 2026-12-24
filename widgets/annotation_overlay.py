@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QWidget
 
 from theme import C, qcol
 from widgets import motion
-from widgets.screens import Placement
+from widgets.screens import Placement, hide_from_capture
 
 SHAPES = ("box", "circle", "arrow", "underline", "text", "draw")
 _DRAW_IN = .24     # share of the entrance spent drawing the outline
@@ -57,7 +57,7 @@ class AnnotationOverlay(QWidget):
         self.setWindowOpacity(1.0)
         self._progress = 0.0
         self.show()
-        self._exclude_from_capture()
+        hide_from_capture(self)
         self._animation = motion.animate(self, 1500, self._step, self._arrived, linear=True)
         self.update()
         self.timer.start(int(seconds * 1000))
@@ -169,14 +169,6 @@ class AnnotationOverlay(QWidget):
     def hideEvent(self, event):
         self._stop_motion()
         super().hideEvent(event)
-
-    def _exclude_from_capture(self):
-        """Keep our own marks out of the pictures the model sees."""
-        try:
-            import ctypes
-            ctypes.windll.user32.SetWindowDisplayAffinity(int(self.winId()), 0x11)
-        except Exception:
-            pass  # Windows older than 10 version 2004
 
     # ── Painting ─────────────────────────────────────────────────────────────
 

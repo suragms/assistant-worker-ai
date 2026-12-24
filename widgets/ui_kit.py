@@ -228,14 +228,15 @@ class Switch(QCheckBox):
             painter.end()
 
 
-def paint_card(painter, rect, radius=16):
-    """Rounded floating surface with a soft edge. Cheaper than a blur effect."""
+def paint_card(painter, rect, radius=16, edge=None):
+    """Rounded floating surface with a soft shadow; `edge` colours its outline. Cheaper than a blur effect."""
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    for spread, alpha in ((6, 10), (4, 18), (2, 30)):
-        painter.setPen(QPen(QColor(0, 0, 0, alpha), 3))
-        painter.drawRoundedRect(rect.adjusted(-spread, -spread + 1, spread, spread + 1),
+    dark = 52 if QColor(C.PANEL).lightnessF() < .5 else 30
+    for spread in range(8, 0, -1):
+        painter.setPen(QPen(QColor(0, 0, 0, round(dark * (1 - spread / 9) ** 2)), 1.5))
+        painter.drawRoundedRect(rect.adjusted(-spread, -spread + 1.5, spread, spread + 1.5),
                                 radius + spread, radius + spread)
-    painter.setPen(QPen(QColor(C.BORDER_B), 1))
+    painter.setPen(QPen(QColor(edge or C.BORDER_B), 1.6 if edge else 1))
     painter.setBrush(QColor(C.PANEL))
     painter.drawRoundedRect(rect, radius, radius)

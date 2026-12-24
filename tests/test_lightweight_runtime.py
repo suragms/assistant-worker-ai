@@ -340,6 +340,16 @@ def test_device_picker_cache_miss_does_not_probe_on_gui_thread(monkeypatch):
     audio_devices.prefetch.assert_called_once()
 
 
+def test_local_speech_is_reported_while_it_sounds():
+    from core.offline_voice import OfflineVoiceService
+    heard = []
+    manager = Mock()
+    manager.speak.side_effect = lambda *args: heard.append("sound")
+    service = OfflineVoiceService(manager, Mock(), Mock(), lambda: True, on_speaking=heard.append)
+    service._speak("Hello.", 100)
+    assert heard == [True, "sound", False]
+
+
 def test_offline_worker_releases_model_and_microphone(tmp_path, monkeypatch):
     import core.stt
     import core.paths

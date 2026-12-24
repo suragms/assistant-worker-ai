@@ -673,6 +673,7 @@ class AssistantWorkerLive:
             can_listen,
             self.ui.set_audio_level,
             feed_wake,
+            lambda speaking, ui=ui: ui.set_state("SPEAKING" if speaking else "LISTENING"),
         )
         self._offline_active      = False
         self._reconnect_event: asyncio.Event | None = None
@@ -795,8 +796,7 @@ class AssistantWorkerLive:
             return
         self._awake = True
         self._last_user_speech = time.monotonic()   # start the auto-sleep clock now
-        if not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        self.ui.set_state("LISTENING")
         self.ui.write_log(f"SYS: Awake — {reason}.")
 
     def sleep(self, reason: str = "timeout") -> None:
@@ -1043,10 +1043,8 @@ class AssistantWorkerLive:
             # still needs it to recognise our own voice. It is dropped when the
             # tail expires. What the guard learned about the room always stays.
             self._out_level = 0.0
-        if value:
-            self.ui.set_state("SPEAKING")
-        elif not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        # The window shows "Microphone off" instead of "Listening" while it is muted.
+        self.ui.set_state("SPEAKING" if value else "LISTENING")
 
     def set_push_to_talk(self, enabled: bool) -> str:
         """Turn hold-to-talk on or off. Returns the scope actually achieved."""
@@ -1353,8 +1351,7 @@ class AssistantWorkerLive:
             if key and value:
                 update_memory({category: {key: {"value": value}}})
                 print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
-            if not self.ui.muted:
-                self.ui.set_state("LISTENING")
+            self.ui.set_state("LISTENING")
             return get_genai_types().FunctionResponse(
                 id=fc.id, name=name,
                 response={"result": "ok", "silent": True}
@@ -1492,8 +1489,7 @@ class AssistantWorkerLive:
             traceback.print_exc()
             self.speak_error(name, e)
 
-        if not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        self.ui.set_state("LISTENING")
 
         print(f"[ASSISTANT] 📤 {name} → {str(result)[:80]}")
 
