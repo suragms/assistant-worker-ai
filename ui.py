@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import json
 import math
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
 
 import psutil
@@ -6193,6 +6195,13 @@ class _RootShim:
         pass
 
 
+def _delete_window(window_ref) -> None:
+    from PyQt6 import sip
+    window = window_ref()
+    if window is not None and QApplication.instance() is not None and not sip.isdeleted(window):
+        sip.delete(window)
+
+
 class AssistantWorkerUI:
     def __init__(self, face_path: str, size=None):
         self._app = QApplication.instance() or QApplication(sys.argv)
@@ -6202,6 +6211,9 @@ class AssistantWorkerUI:
         if os.path.exists(icon_path):
             self._app.setWindowIcon(QIcon(icon_path))
         self._win = AssistantWorkerWindow(face_path)
+        # Runs before PyQt's own exit cleanup, which can crash Python on Windows
+        # by touching widgets that a still open window has already freed.
+        atexit.register(_delete_window, weakref.ref(self._win))
         self.root = _RootShim(self._app)
         self._win.show()
 
