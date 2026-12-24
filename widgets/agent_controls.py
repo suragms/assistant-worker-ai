@@ -4,10 +4,12 @@ from collections import deque
 import weakref
 
 from PyQt6.QtCore import Qt, QObject, QTimer, QSettings, pyqtSignal, QPoint, QRunnable, QThreadPool, QRectF
-from PyQt6.QtGui import QCursor, QPainter
+from PyQt6.QtGui import QCursor, QKeySequence, QPainter, QShortcut
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-                             QDialog, QApplication, QTextEdit)
+                             QDialog, QApplication, QMessageBox, QTextEdit)
+from core import pointer
 from core.agent_runtime import get_runtime
+from core.hotkey import PushToTalk, qt_sequence
 from core.takeover import InputWatcher
 from core.screen_context import ScreenScope
 from widgets import motion
@@ -17,7 +19,10 @@ from widgets.ui_kit import label, paint_card, push, sheet
 from widgets.voice_orb import VoiceOrbWidget as VoiceSurface
 from theme import C, set_theme
 from widgets.action_overlay import ActionOverlay
-from widgets.annotation_overlay import AnnotationOverlay
+from widgets.agent_pointer import AgentPointer
+from widgets.annotation_overlay import MarkBoard
+
+STOP_CHORD = ("ctrl", "alt", "f10")
 
 
 def button(text, callback, parent=None):
@@ -80,6 +85,8 @@ class FloatingVoice(QWidget):
         row = QHBoxLayout(self.extras)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
+        self.live = push("Go live", controller.toggle_live)
+        row.addWidget(self.live, 1)
         for text, callback in (("Mic", controller.window._toggle_mute), ("Screen", controller.settings),
                                ("Keyboard", controller.keyboard)):
             row.addWidget(push(text, callback), 1)
@@ -150,6 +157,7 @@ class AgentControls(QObject):
     update_received = pyqtSignal(object)
     observed = pyqtSignal(object)
     policy_received = pyqtSignal(object)
+    stop_pressed = pyqtSignal()
 
     def __init__(self, window):
         super().__init__(window)
@@ -158,19 +166,35 @@ class AgentControls(QObject):
         self._runtime_listener = self.update_received.emit
         self.runtime.listeners.append(self._runtime_listener)
         runtime_ref = self.runtime
-        self.runtime.watcher = InputWatcher(lambda: runtime_ref.control("pause"),
-                                            lambda: runtime_ref.control("stop"))
+        own = weakref.ref(self)
+
+        def stop_now():
+            """From any thread: end the task at once, then silence the voice on the Qt thread."""
+            runtime_ref.control("stop")
+            controller = own()
+            if controller is not None:
+                controller.stop_pressed.emit()
+        self.stop_pressed.connect(self.stop)
+        self.runtime.watcher = InputWatcher(lambda: runtime_ref.control("pause"), stop_now)
+        # Works from any app; Esc twice only counts while the assistant is acting.
+        self.stop_key = PushToTalk(lambda held: held and stop_now(), STOP_CHORD)
+        if self.stop_key.start() != "global":
+            QShortcut(QKeySequence(qt_sequence(STOP_CHORD)), window).activated.connect(self.stop)
+        self._unmuted_for_live = False
         self.update_received.connect(self.receive)
         self.observed.connect(self.receive_context)
         self._busy = False
         self.history = deque(maxlen=4)
         self.panel = QWidget()
+        self.panel.setStyleSheet(sheet())
         layout = QVBoxLayout(self.panel)
         layout.setContentsMargins(16, 8, 16, 8)
         row = QHBoxLayout()
         self.chip = button("Screen off", self.settings)
         row.addWidget(self.chip)
         row.addStretch()
+        self.live = button("Start live control", self.toggle_live)
+        row.addWidget(self.live)
         row.addWidget(button("Floating voice", self.show_floating))
         row.addWidget(button("Stop", self.stop))
         layout.addLayout(row)
@@ -192,7 +216,8 @@ class AgentControls(QObject):
         layout.addWidget(self.resource_status)
         self.floating = FloatingVoice(self)
         self.highlight = ActionOverlay()
-        self.marks = AnnotationOverlay()
+        self.marks = MarkBoard(window)
+        self.pointer = AgentPointer()
         self.command_bar = CommandBar(window)
         window.destroyed.connect(self.command_bar.deleteLater)
         # Keep the controller independent when the main window is minimized,
@@ -205,7 +230,7 @@ class AgentControls(QObject):
         self.destroyed.connect(detach_listener)
         window.destroyed.connect(floating.deleteLater)
         window.destroyed.connect(highlight.deleteLater)
-        window.destroyed.connect(self.marks.deleteLater)
+        window.destroyed.connect(self.pointer.deleteLater)
         self.show_highlights = False
         self.timer = QTimer(self)
         self.timer.setInterval(2000)
@@ -234,6 +259,8 @@ class AgentControls(QObject):
         preferences = QSettings("AssistantWorker", "DesktopAgent")
         self.runtime.stream.enabled = preferences.value("live_screen", False, type=bool)
         self.runtime.executor.adapter.point_clicks = preferences.value("point_clicks", False, type=bool)
+        speed = preferences.value("pointer_speed", pointer.DEFAULT)
+        self.runtime.executor.adapter.speed = speed if speed in pointer.SPEEDS else pointer.DEFAULT
         for key, attribute in (("excluded_processes", "excluded_processes"), ("excluded_windows", "excluded_windows")):
             value = preferences.value(key)
             if value is not None:
@@ -253,6 +280,7 @@ class AgentControls(QObject):
     def shutdown(self):
         self.timer.stop()
         self.command_bar.shutdown()
+        self.stop_key.stop()
         if self.runtime.watcher:
             self.runtime.watcher.stop()
             self.runtime.watcher = None
@@ -266,7 +294,8 @@ class AgentControls(QObject):
             self.runtime.listeners.remove(self._runtime_listener)
         self.floating.hide()
         self.highlight.hide()
-        self.marks.hide()
+        self.marks.clear()
+        self.pointer.hide()
 
     def apply_policy(self, policy):
         self.timer.setInterval(policy.observation_interval_ms)
@@ -284,6 +313,55 @@ class AgentControls(QObject):
 
     def show_floating(self):
         self.floating.reveal()
+
+    def toggle_live(self):
+        if self.runtime.stream.live:
+            self.runtime.set_scope(ScreenScope.OFF)
+        elif self._live_agreed():
+            self.start_live()
+
+    def _live_agreed(self):
+        """Explained once: this is the one button that shares the screen by itself."""
+        stored = QSettings("AssistantWorker", "DesktopAgent")
+        if stored.value("live_control_agreed", False, type=bool):
+            return True
+        box = QMessageBox(self.window)
+        box.setWindowTitle("Start live control?")
+        box.setText("The assistant will listen, and see the window you are using, until you end live control.")
+        box.setInformativeText(
+            "What it sees goes to the AI provider you chose. With Gemini that includes about one picture a second. "
+            "Password fields and the apps you excluded stay hidden, and risky actions still ask first.\n\n"
+            "Stop it at any time: the Stop button, Esc twice while it is acting, or Ctrl+Alt+F10.")
+        start = box.addButton("Start", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        agreed = box.clickedButton() is start
+        box.deleteLater()
+        if agreed:
+            stored.setValue("live_control_agreed", True)
+        return agreed
+
+    def start_live(self):
+        self.runtime.stream.live = True
+        self.runtime.set_scope(ScreenScope.WINDOW)
+        state = self.window.wake_get_state() if self.window.wake_get_state else {}
+        if state.get("enabled") and not state.get("awake"):
+            self.window._tap_wake_manual()  # asleep, it would neither hear nor see
+        if self.window._muted:
+            self._unmuted_for_live = True
+            self.window._toggle_mute()
+
+    def _show_live(self):
+        live = self.runtime.stream.live
+        text = "End live control" if live else "Start live control"
+        for control in (self.live, self.floating.live):
+            control.setText(text if control is self.live else ("End live" if live else "Go live"))
+            control.setAccessibleName(text)
+            control.setToolTip(text)
+        if not live and self._unmuted_for_live:
+            self._unmuted_for_live = False
+            if not self.window._muted:
+                self.window._toggle_mute()
 
     def stop(self):
         self.runtime.control("stop")
@@ -318,6 +396,7 @@ class AgentControls(QObject):
         if "scope" in event:
             self.chip.setText(event["scope"].capitalize())
             self.floating.show_sharing(event["scope"])
+            self._show_live()
             if event["scope"] == ScreenScope.OFF.value:
                 self.timer.stop()
             else:
@@ -327,9 +406,18 @@ class AgentControls(QObject):
         if "context" in event:
             self.receive_context(event["context"])
         if "annotate" in event:
-            self.marks.annotate(**event["annotate"])
+            mark = dict(event["annotate"])
+            self.marks.show_marks([mark], mark.pop("seconds", 6))
+        if "marks" in event:
+            self.marks.show_marks(event["marks"], event.get("seconds", 20), event.get("window"))
+        if "pointer" in event:
+            self.pointer.travel(**event["pointer"])
+        if event.get("state") == "Acting" and event.get("action") not in (
+                "ReadScreen", "ReadWindow", "FindElement", "WaitForCondition"):
+            self.marks.clear()  # the screen is about to change under them
         if event.get("state") in ("stop", "take over") or event.get("scope") == ScreenScope.OFF.value:
             self.marks.clear()
+            self.pointer.hide()
         if "step" in event:
             self.task_controls.show()
             self.activity.setText("\n".join(

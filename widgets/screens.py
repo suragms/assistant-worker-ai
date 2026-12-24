@@ -1,4 +1,5 @@
 """Match a Windows monitor to its Qt screen."""
+from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtWidgets import QApplication
 
 
@@ -16,3 +17,25 @@ def screen_for(info):
                 and abs(area.height() * ratio - (bottom - top)) <= 2:
             return screen
     return next((screen for screen in QApplication.screens() if screen.name() == info["Device"]), None)
+
+
+class Placement:
+    """Converts physical screen pixels to one monitor's Qt coordinates."""
+
+    def __init__(self, screen, monitor):
+        geometry = screen.geometry()
+        self._corner, self._ratio = monitor, screen.devicePixelRatio()
+        self.origin = QPointF(geometry.topLeft())
+        self.area = QRectF(0, 0, geometry.width(), geometry.height())
+
+    @classmethod
+    def of(cls, bounds):
+        """The monitor under `bounds`, or None if it cannot be matched with certainty."""
+        import win32api
+        info = win32api.GetMonitorInfo(win32api.MonitorFromRect(tuple(int(v) for v in bounds)))
+        screen = screen_for(info)
+        return cls(screen, info["Monitor"]) if screen is not None else None
+
+    def local(self, x, y):
+        """Relative to the monitor's own corner."""
+        return QPointF((x - self._corner[0]) / self._ratio, (y - self._corner[1]) / self._ratio)

@@ -135,6 +135,27 @@ time/date and other deterministic intents remain in the offline router. Local
 STT/TTS requires its optional engines/models. Tasks, notes and reminders also work
 offline with plain English phrases; an unclear time gets a question, not a guess.
 
+## Live control
+
+Press **Start live control** (or **Go live** on the floating panel) and talk or type while
+you work. The assistant shares the window you are using, listens, and acts in it until
+you press **End live control**. It asks for your agreement the first time.
+
+- **Steer it while it works.** Say "no, the other one" and it finishes the current step,
+  drops the rest and follows you. "Okay" or "thanks" does not interrupt it.
+- **See where it is going.** Its own pointer travels to each control; your mouse is left
+  alone except for real mouse clicks. Settings > Screen, privacy & appearance > Pointer
+  speed: Calm, Normal, Fast or Instant.
+- **Ask it to show you.** It can draw boxes, circles, arrows, underlines, text and free
+  lines, up to 8 at once. They leave when the window moves or another app comes forward,
+  or say "clear the drawings".
+- **Stop it.** The Stop button, Esc twice within a second while it acts, or Ctrl+Alt+F10
+  from any app.
+
+Live pictures (at most one a second, a limit of the Gemini Live service) are sent only to
+Gemini voice sessions; OpenAI, Claude and Ollama get one picture with each request.
+Risky actions still ask first, and nothing in live control changes that.
+
 ## Planner, reminders and memory
 
 Open **Planner** at the top of the window, or ask: "add milk to my list", "what's left

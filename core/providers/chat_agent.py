@@ -30,10 +30,18 @@ class ChatAgent:
         self._signature = None
         self._turns = 0
         self._epoch = history.epoch
+        self._notes: list = []            # what the user added while a request was running
         self._spoken: list = []           # [user, assistant] text pairs, for the next start
 
     def reset(self) -> None:
         self.messages, self._turns, self._spoken = [], 0, []
+
+    def steer(self, text: str) -> None:
+        self._notes.append(text)
+
+    def take_notes(self) -> str:
+        notes, self._notes = self._notes, []
+        return "\n".join(notes)
 
     def _resume(self, provider, max_turns: int) -> None:
         """Start again from the words of the last conversation with this provider."""
@@ -49,6 +57,7 @@ class ChatAgent:
         if self.busy:
             raise ProviderError("Still working on the last request. Say \"stop\" to cancel it.")
         self.busy = True
+        self._notes = []
         try:
             signature = (type(provider).__name__, provider.model, tuple(t["name"] for t in tools))
             # History is only ever appended to or dropped whole.
@@ -85,11 +94,18 @@ class ChatAgent:
             results = []
             for call in reply.calls:
                 self._stop_check()
+                if self._notes:  # these steps were chosen before the user spoke
+                    results.append((call, "Not run: the user gave a new instruction.", True))
+                    continue
                 if call.name not in offered or call.args is None:
                     results.append((call, "Unknown tool or unreadable arguments; nothing was run.", True))
                     continue
                 output, failed = await self.run_tool(call)
                 results.append((call, str(output)[:MAX_RESULT_CHARS], failed))
+            notes = self.take_notes()
+            if notes:
+                call, output, failed = results[-1]
+                results[-1] = (call, f"{output}\n\n[NEW INSTRUCTION FROM THE USER, follow it now] {notes}", failed)
             provider.add_results(self.messages, results)
         raise ProviderError("Stopped after too many steps. Ask for a smaller task.")
 

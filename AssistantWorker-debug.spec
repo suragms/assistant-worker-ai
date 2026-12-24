@@ -58,7 +58,7 @@ except Exception:
     pass
 
 hiddenimports = [
-    "theme", "core.screen_context", "core.planner", "core.weather", "core.windows_context", "core.agent_actions",
+    "theme", "core.screen_context", "core.planner", "core.weather", "core.pointer", "core.live_speech", "core.windows_context", "core.agent_actions",
     "core.agent_runtime", "widgets.agent_controls", "widgets.conversation_log",
     "pywinauto", "pywinauto.controls.uiawrapper", "pywinauto.controls.uia_controls",
     "pywinauto.uia_element_info", "pythoncom",

@@ -33,6 +33,9 @@ class ProviderBridge:
             self.app.ui.write_log("SYS: Still starting up — try again in a moment.")
 
     async def handle(self, text: str) -> None:
+        if self.agent.busy and not self._cancelled():
+            self.agent.steer(text)  # reaches the AI with the next step's result
+            return
         if not self.agent.busy:
             self._generation = getattr(self.app, "_tool_generation", 0)
         try:
@@ -53,13 +56,16 @@ class ProviderBridge:
         except Exception as exc:  # never lose the run loop to one bad request
             reply = f"That request failed ({type(exc).__name__})."
         self._say(reply or "Done.")
+        late = self.agent.take_notes()  # said after the last step: a request of its own
+        if late and not self._cancelled():
+            await self.handle(late)
 
     def _screen_picture(self):
         """The shared window, only when the user opted in to sending pictures."""
         from core.agent_runtime import get_runtime
         from core.screen_context import ScreenScope
         runtime = get_runtime()
-        if not runtime.stream.enabled or runtime.screen.scope != ScreenScope.WINDOW:
+        if not runtime.stream.active or runtime.screen.scope != ScreenScope.WINDOW:
             return None
         try:
             return runtime.screen.observe(force=True, screenshot=True).screenshot

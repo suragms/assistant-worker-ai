@@ -19,7 +19,7 @@ VK_ESCAPE = 0x1B
 class TakeoverDetector:
     """Pure decision logic: each event returns "pause", "stop" or None."""
 
-    DOUBLE_ESC_SECONDS = 0.6
+    DOUBLE_ESC_SECONDS = 1.0
     GRACE_SECONDS = 1.0     # the hand is still on the mouse after clicking Confirm
     MOVE_PIXELS = 40        # ignore a knocked desk
 
