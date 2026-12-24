@@ -43,6 +43,10 @@ def sheet() -> str:
         QPushButton[kind="primary"]:focus {{ border: 2px solid {C.WHITE}; }}
         QPushButton[kind="danger"] {{ color: {C.RED}; border: 1px solid {C.RED}; background: transparent; }}
         QPushButton[kind="danger"]:hover, QPushButton[kind="danger"]:focus {{ border: 2px solid {C.RED}; padding: 0 13px; }}
+        QPushButton[kind="row"] {{ text-align: left; background: transparent; border: 1px solid transparent;
+            padding: 0 10px; margin: 0 -10px; }}
+        QPushButton[kind="row"]:hover {{ background: {C.PRI_GHO}; }}
+        QPushButton[kind="row"]:focus {{ border: 2px solid {C.PRI}; padding: 0 9px; }}
         QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}
         QScrollBar:vertical {{ background: transparent; width: 10px; }}
         QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 5px; min-height: 32px; }}
@@ -68,6 +72,14 @@ def push(text, callback, kind="") -> QPushButton:
         control.setProperty("kind", kind)
     control.clicked.connect(lambda _checked=False: callback())
     return control
+
+
+def set_kind(control, kind):
+    """Another look for a button made with `push`."""
+    if control.property("kind") != kind:
+        control.setProperty("kind", kind)
+        control.style().unpolish(control)
+        control.style().polish(control)
 
 
 def card(title="", hint=""):
@@ -138,8 +150,16 @@ class Switch(QCheckBox):
         policy = self.sizePolicy()
         policy.setHeightForWidth(True)
         policy.setHorizontalPolicy(policy.Policy.Expanding)
+        policy.setVerticalPolicy(policy.Policy.Minimum)  # a fixed height would cut a hint of several lines
         self.setSizePolicy(policy)
         self.toggled.connect(self._slide)
+
+    def set_hint(self, hint):
+        if hint != self.hint:
+            self.hint = hint
+            self.setAccessibleDescription(hint)
+            self.updateGeometry()
+            self.update()
 
     def _slide(self, on):
         motion.stop(self._animation)
@@ -200,7 +220,7 @@ class Switch(QCheckBox):
             title, hint = self._fonts()
             top = (self.height() - tall - low - (2 if low else 0)) / 2
             width = self.width() - 60
-            wrap = Qt.TextFlag.TextWordWrap
+            wrap = Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextDontClip
             painter.setFont(title)
             painter.setPen(QColor(C.TEXT))
             painter.drawText(QRectF(0, top, width, tall + 1), wrap, self.text())

@@ -142,7 +142,7 @@ def save_tts_volume(vol: int) -> None:
 
 
 def get_wake_word_enabled() -> bool:
-    """Whether local wake-word gating is on (assistant sleeps until 'Hey Assistant')."""
+    """Whether local wake-word gating is on (the assistant sleeps until it hears its wake phrase)."""
     return load_api_keys().get("wake_word_enabled", False)
 
 

@@ -6,18 +6,27 @@ spoken are dimmer and grow in place until the final line replaces them.
 Diagnostics never enter the conversation; they are kept for the log window.
 """
 from collections import deque
+from math import ceil
 
-from PyQt6.QtCore import QEvent, QPoint, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextLayout, QTextOption
-from PyQt6.QtWidgets import QTextEdit
+from PyQt6.QtCore import QEvent, QMargins, QPoint, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import (
+    QColor, QFont, QLinearGradient, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextLayout, QTextOption,
+)
+from PyQt6.QtWidgets import QScrollBar, QTextEdit
 
-from theme import C, TEXT_FONT
+from theme import C, TEXT_FONT, qcol
 
 YOU, ASSISTANT, NOTE, PROBLEM = 1, 2, 3, 4
 _LIVE = 16            # added to YOU or ASSISTANT while the words are still coming
-_COLUMN = 720         # widest line of conversation
+COLUMN = 720          # widest line of conversation
 _PAD, _LIFT = 14, 9   # space between the words and the edge of their bubble
 _BREAK = "\u2028"     # a line break inside a message
+_FADE = 26            # height over which older words fade out under the header
+
+
+def column_side(width):
+    """Space on either side of the column that everything in the main window lines up with."""
+    return max(24, (width - COLUMN) // 2)
 
 
 class LogWidget(QTextEdit):
@@ -29,9 +38,15 @@ class LogWidget(QTextEdit):
         self.setReadOnly(True)
         self.setUndoRedoEnabled(False)
         self.document().setMaximumBlockCount(600)
-        self.document().setDocumentMargin(0)
+        around = self.document().rootFrame().frameFormat()  # the margins of the first and last block do not count
+        around.setMargin(0)
+        around.setTopMargin(_LIFT + 5)
+        around.setBottomMargin(_LIFT + 5)
+        self.document().rootFrame().setFrameFormat(around)
+        self._styled_for = -1  # the width that the bubbles were made for
         self.setFont(QFont(TEXT_FONT, 11))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setStyleSheet(f"""
             QTextEdit {{ background: transparent; color: {C.TEXT}; border: none;
                 selection-background-color: {C.PRI_DIM}; selection-color: {C.WHITE}; }}
@@ -43,6 +58,15 @@ class LogWidget(QTextEdit):
         self._ai_name_lc = "assistant worker"
         self.diagnostics = deque(maxlen=300)
         self._sig.connect(self._enqueue)
+        self.document().documentLayout().documentSizeChanged.connect(lambda _size: self._settle())
+        self._at_end = True  # new words are followed only while the reader is at the end
+        inner = self.verticalScrollBar()
+        # The visible bar lies over the edge: one that came and went would change the width of the words.
+        self._bar = QScrollBar(Qt.Orientation.Vertical, self)
+        self._bar.hide()
+        self._bar.valueChanged.connect(inner.setValue)
+        inner.valueChanged.connect(self._scrolled)
+        inner.rangeChanged.connect(self._ranged)
 
     # ── Adding words ─────────────────────────────────────────────────────────
 
@@ -52,7 +76,7 @@ class LogWidget(QTextEdit):
 
     def add(self, who, text):
         """A finished message that was not spoken, such as a typed one."""
-        self._keep_place(lambda: self._insert(who, text))
+        self._insert(who, text)
         self.said.emit(who, text)
 
     def set_live(self, who, text):
@@ -60,11 +84,11 @@ class LogWidget(QTextEdit):
         block = self._live(who)
         if not text:
             if block is not None:
-                self._keep_place(lambda: self._remove(block))
+                self._remove(block)
         elif block is not None:
-            self._keep_place(lambda: self._write(block, text, who | _LIVE))
+            self._write(block, text, who | _LIVE)
         else:
-            self._keep_place(lambda: self._insert(who | _LIVE, text))
+            self._insert(who | _LIVE, text)
 
     def _enqueue(self, text):
         if text.startswith(("SYS:", "[")):
@@ -75,7 +99,10 @@ class LogWidget(QTextEdit):
         words = rest.strip() if who else text.strip()
         who = who or NOTE
         block = self._live(who)
-        self._keep_place(lambda: self._insert(who, words) if block is None else self._write(block, words, who))
+        if block is None:
+            self._insert(who, words)
+        else:
+            self._write(block, words, who)
         self.said.emit(who, words)
 
     def messages(self):
@@ -151,9 +178,7 @@ class LogWidget(QTextEdit):
         who = state & ~_LIVE
         shape = QTextBlockFormat()
         shape.setLineHeight(128, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
-        first = not block.previous().isValid()
-        gap = 26 if who == YOU else 16
-        shape.setTopMargin(_LIFT + 4 if first else gap)
+        shape.setTopMargin(26 if who == YOU else 16)
         shape.setBottomMargin(_LIFT)
         shape.setRightMargin(_PAD if who == YOU else 32)
         shape.setLeftMargin(self._indent(block.text()) if who == YOU else 0)
@@ -216,29 +241,51 @@ class LogWidget(QTextEdit):
         finally:
             painter.end()
         super().paintEvent(event)
+        if self.verticalScrollBar().value() > 0:
+            painter = QPainter(self.viewport())
+            try:
+                fade = QLinearGradient(0, 0, 0, _FADE)
+                fade.setColorAt(0, qcol(C.BG))
+                fade.setColorAt(1, qcol(C.BG, 0))
+                painter.fillRect(0, 0, self.viewport().width(), _FADE, fade)
+            finally:
+                painter.end()
 
     def _restyle(self):
+        self._styled_for = self.viewport().width()
         for block in list(self._blocks()):
             self._style(block, block.userState())
 
+    def _settle(self):
+        """Long lines are hard to read, so the column stays narrow and centred.
+        A few words stand at the bottom, next to the line that they come from."""
+        side = column_side(self.width())
+        free = self.height() - ceil(self.document().size().height())
+        margins = QMargins(side, max(0, free), side, 0)
+        if self.viewportMargins() != margins:
+            self.setViewportMargins(margins)
+
     def resizeEvent(self, event):
-        """Long lines are hard to read, so the column stays narrow and centred."""
-        side = max(24, (self.width() - _COLUMN) // 2)
-        margins = self.viewportMargins()
-        if margins.left() != side:
-            self.setViewportMargins(side, 0, max(0, side - 10), 0)  # 10: the scroll bar
         super().resizeEvent(event)
-        self._keep_place(self._restyle)
+        self._bar.setGeometry(self.width() - 12, 2, 10, max(0, self.height() - 4))
+        self._settle()
+        if self.viewport().width() != self._styled_for:
+            self._restyle()
 
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.Type.StyleChange and self.document().begin().isValid():
             self._restyle()  # the theme changed: colours sit in the text itself
 
-    def _keep_place(self, change):
-        """Follow new words only while the reader is at the end."""
-        bar = self.verticalScrollBar()
-        at_end = bar.value() >= bar.maximum() - 24
-        change()
-        if at_end:
-            bar.setValue(bar.maximum())
+    def _scrolled(self, value):
+        self._at_end = value >= self.verticalScrollBar().maximum() - 24
+        self._bar.setValue(value)
+
+    def _ranged(self, low, end):
+        inner = self.verticalScrollBar()
+        self._bar.setPageStep(inner.pageStep())
+        self._bar.setSingleStep(inner.singleStep())
+        self._bar.setRange(low, end)
+        self._bar.setVisible(end > low)
+        if self._at_end:
+            inner.setValue(end)

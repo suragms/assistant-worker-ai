@@ -1,5 +1,5 @@
 """
-Local wake-word detection for Assistant Worker ("Hey Assistant").
+Local wake-word detection for Assistant Worker ("Hey Jarvis").
 
 Design goals:
   • ZERO cost when the feature is off — openwakeword is imported ONLY inside
@@ -13,7 +13,8 @@ Design goals:
     network call except the one-time model download the user triggers from the UI.
 
 openwakeword ships small ONNX models (a few MB each) and runs comfortably on a
-CPU. The pretrained wake phrase used here is "Hey Assistant".
+CPU. The wake phrase is "Hey Jarvis": the package comes with trained models for a few
+phrases only, and none of them can be replaced by a name the user chooses.
 """
 from __future__ import annotations
 
@@ -24,8 +25,9 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-# Pretrained openwakeword model that listens for "Hey Assistant".
-WAKE_MODEL = "hey_assistant"
+# One of the models openwakeword offers for download, and what it listens for.
+WAKE_MODEL = "hey_jarvis"
+WAKE_PHRASE = "Hey Jarvis"
 # Score in [0,1]; above this counts as a detection. Tunable per environment.
 DEFAULT_THRESHOLD = 0.5
 # Mic frames arrive at 16 kHz int16; this is just the detector's input rate.
@@ -39,6 +41,11 @@ def is_installed() -> bool:
         return importlib.util.find_spec("openwakeword") is not None
     except Exception:
         return False
+
+
+def can_install() -> bool:
+    """Whether it is there or can be added. The installed app has no pip to add it with."""
+    return is_installed() or not getattr(sys, "frozen", False)
 
 
 def is_ready() -> bool:
@@ -76,6 +83,8 @@ def install_and_download(logger: Callable[[str], None] = print,
     is reported through the returned message and the logger.
     """
     _tell = notify or (lambda _msg: None)
+    if not can_install():
+        return False, "The installed app does not include the wake word."
     try:
         if not is_installed():
             logger("Wake word: installing openwakeword (one-time)…")
@@ -140,14 +149,14 @@ class WakeWordDetector:
             self._model = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
         except Exception as e:
             self._logger(f"Wake word: could not load model — {e}")
-            self._notify("Wake word unavailable — use the WAKE NOW button.")
+            self._notify("The wake word is not available. Press Talk to wake the assistant.")
             self._model = None
             return False
         self._running = True
         self._ready = True
         self._thread = threading.Thread(target=self._loop, daemon=True, name="WakeWordThread")
         self._thread.start()
-        self._logger("Wake word: listening for 'Hey Assistant'.")
+        self._logger(f"Wake word: listening for '{WAKE_PHRASE}'.")
         return True
 
     def stop(self) -> None:
@@ -188,12 +197,8 @@ class WakeWordDetector:
                 scores = self._model.predict(np.asarray(frame, dtype=np.int16))
                 score = 0.0
                 if isinstance(scores, dict):
-                    # match the assistant model regardless of exact key suffix
-                    for k, v in scores.items():
-                        if "assistant" in k.lower():
-                            score = max(score, float(v))
-                    if score == 0.0 and scores:
-                        score = max(float(v) for v in scores.values())
+                    # only this model is loaded, whatever suffix its key has
+                    score = max((float(v) for v in scores.values()), default=0.0)
                 if score >= self._threshold:
                     # drain any backlog so we don't double-fire on the same utterance
                     self._drain()

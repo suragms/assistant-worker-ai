@@ -17,6 +17,7 @@ from core.takeover import InputWatcher
 from core.screen_context import ScreenScope
 from widgets import motion
 from widgets.command_bar import CommandBar
+from widgets.icons import PillButton
 from widgets.lifetime import when_gone
 from widgets.live_bar import LiveBar
 from widgets.privacy_dialog import PrivacyDialog
@@ -110,8 +111,8 @@ class AgentControls(QObject):
         self._away = self._orb_out = False  # main window out of sight; the orb stands in for it
         self.orb_when_away = QSettings("AssistantWorker", "DesktopAgent").value("orb_when_away", True, type=bool)
         self._scope = ScreenScope.OFF.value
-        self.chip = button(sees(self._scope), self.settings)
-        self.live = button("Start live control", self.toggle_live)
+        self.chip = PillButton(sees(self._scope), self.settings, "screen", "quiet")
+        self.live = PillButton("Start live control", self.toggle_live)
         self.resource_words = ""
         self.floating = LiveBar(self, lambda: QSettings("AssistantWorker", "DesktopAgent"))
         self.floating.answered.connect(window._on_confirm_answered)
@@ -213,6 +214,14 @@ class AgentControls(QObject):
 
     def show_floating(self):
         self.floating.reveal()
+
+    def set_orb_when_away(self, wanted):
+        self.orb_when_away = bool(wanted)
+        QSettings("AssistantWorker", "DesktopAgent").setValue("orb_when_away", self.orb_when_away)
+        self.show_presence()
+
+    def pause_or_continue(self):
+        self.runtime.control("continue" if self._task and self._task["paused"] else "pause")
 
     def visit(self):
         """Push-to-talk was pressed: the bar comes up and leaves again after the answer."""
@@ -339,6 +348,9 @@ class AgentControls(QObject):
         self._scope = scope
         self._say_sharing(sees(scope))
         self._show_live()
+        shared = scope != ScreenScope.OFF.value
+        self.chip.show_as("screen_on" if shared else "screen", "on" if shared else "quiet")
+        self.live.show_as(kind="on" if self.runtime.stream.live else "plain")
         if scope == ScreenScope.OFF.value:
             self.timer.stop()
             self.floating.leave("sharing")

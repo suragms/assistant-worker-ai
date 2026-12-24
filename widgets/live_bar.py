@@ -8,16 +8,18 @@ does not have to leave the app they are working in.
 from __future__ import annotations
 
 from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QPainter, QTextLayout, QTextOption
+from PyQt6.QtGui import QCursor, QPainter
 from PyQt6.QtWidgets import QApplication, QMenu, QWidget
 
 from core.screen_context import ScreenScope
-from theme import C, TEXT_FONT
+from theme import C
 from widgets import motion
 from widgets.horizon import Horizon, state_words
 from widgets.icons import IconButton
+from widgets.motion import between, part
 from widgets.screens import hide_from_capture
 from widgets.ui_kit import paint_card, push, sheet
+from widgets.words import Words
 
 WIDTH = 548          # of the open bar
 _EDGE = 10           # room around the card for its shadow
@@ -26,77 +28,6 @@ _SIDE = 16           # space between the card's edge and the words
 _BUSY = {"THINKING", "UNDERSTANDING", "ACTING", "SPEAKING"}
 _VISIT = 8000        # milliseconds the bar stays after a push-to-talk exchange
 _DETAIL, _DETAIL_LINES = 420, 9  # how much of a permission question fits on the bar
-
-
-def _between(a, b, amount):
-    return a + (b - a) * amount
-
-
-def _part(value, start, end):
-    """How far `value` has come on its way from `start` to `end`, 0 … 1."""
-    return max(0.0, min(1.0, (value - start) / (end - start)))
-
-
-class Words(QWidget):
-    """Plain text in one or more styles. Longer captions keep their newest lines in view."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._parts, self._most, self._presence = (), 3, 1.0
-        self._laid_out = (None, [])
-
-    def show_parts(self, *parts, most=3):
-        """Each part is (text, palette colour, bold). Only the last `most` lines are shown."""
-        if (parts, most) != (self._parts, self._most):
-            self._parts, self._most = parts, most
-            self._laid_out = (None, [])
-            self.setAccessibleName("\n".join(text for text, _, _ in parts))
-            self.update()
-
-    def text(self):
-        return self.accessibleName()
-
-    def set_presence(self, presence):
-        self._presence = presence
-        self.setVisible(presence > 0)
-        self.update()
-
-    def _lines(self, width):
-        """[(layout, line number, colour, height)] that fit the width."""
-        if self._laid_out[0] == width:
-            return self._laid_out[1]
-        found = []
-        option = QTextOption()
-        option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-        for text, colour, bold in self._parts:
-            font = QFont(TEXT_FONT, 11, QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
-            layout = QTextLayout(text.replace("\n", "\u2028"), font)
-            layout.setTextOption(option)
-            tall = QFontMetricsF(font).height() * 1.12
-            layout.beginLayout()
-            while (line := layout.createLine()).isValid():
-                line.setLineWidth(max(40, width))
-                line.setPosition(QPointF(0, 0))
-                found.append((layout, layout.lineCount() - 1, colour, tall))
-            layout.endLayout()
-        self._laid_out = (width, found[-self._most:])
-        return self._laid_out[1]
-
-    def tall(self, width):
-        return round(sum(height for _, _, _, height in self._lines(width)))
-
-    def paintEvent(self, _event):
-        painter = QPainter(self)
-        try:
-            painter.setOpacity(self._presence)
-            top = 0.0
-            for layout, number, colour, height in self._lines(self.width()):
-                painter.setPen(QColor(getattr(C, colour)))
-                layout.lineAt(number).draw(painter, QPointF(0, top))
-                top += height
-        finally:
-            painter.end()
 
 
 class LiveBar(QWidget):
@@ -321,11 +252,11 @@ class LiveBar(QWidget):
         def step(value):
             orb = card = value
             if arrived > start[1]:  # first the orb, then the bar grows out of it
-                orb, card = _part(value, 0, .4), _part(value, .15, 1)
+                orb, card = part(value, 0, .4), part(value, .15, 1)
             elif arrived < start[1]:
-                orb, card = _part(value, .6, 1), _part(value, 0, .85)
-            self._open = _between(start[0], opened, card)
-            self._arrived = _between(start[1], arrived, orb)
+                orb, card = part(value, .6, 1), part(value, 0, .85)
+            self._open = between(start[0], opened, card)
+            self._arrived = between(start[1], arrived, orb)
             self._arrange()
 
         def ended():
@@ -368,8 +299,7 @@ class LiveBar(QWidget):
         return QPoint(area.center().x(), area.bottom() - 24)
 
     def _sharing_width(self):
-        text = self.sharing.text()
-        return round(QFontMetricsF(QFont(TEXT_FONT, 11)).horizontalAdvance(text)) + 12 if text else 0
+        return self.sharing.wide() + 10 if self.sharing.text() else 0
 
     def _words_width(self):
         beside = 0 if self._question else self._sharing_width() + 3 * 28  # a question starts with a short line
@@ -406,12 +336,12 @@ class LiveBar(QWidget):
             middle = max(full.left() + _DOT / 2, min(full.right() - _DOT / 2, self._spot.x() - self.x()))
             circle = QRectF(middle - _DOT / 2, full.bottom() - _DOT, _DOT, _DOT)
             self._card = QRectF(
-                _between(circle.left(), full.left(), amount), _between(circle.top(), full.top(), amount),
-                _between(circle.width(), full.width(), amount), _between(circle.height(), full.height(), amount))
-        shown = _part(amount, .5, 1)
+                between(circle.left(), full.left(), amount), between(circle.top(), full.top(), amount),
+                between(circle.width(), full.width(), amount), between(circle.height(), full.height(), amount))
+        shown = part(amount, .5, 1)
 
         # The lower row: orb and line on the left, the round buttons on the right.
-        middle = full.bottom() - _between(_DOT / 2, 38, amount)
+        middle = full.bottom() - between(_DOT / 2, 38, amount)
         right = full.right() - _SIDE + 4
         for control in (self.stop, self.pause, self.type, self.live, self.mic):
             wanted = control is not self.pause or self._task is not None
@@ -425,11 +355,11 @@ class LiveBar(QWidget):
             self.stop.set_presence(1)
             self.stop.move(round(circle.right() + 1), round(circle.center().y() - self.stop.height() / 2))
             self.stop.show()
-        orb_left = _between(circle.center().x() - _ORB / 2, full.left() + 9, amount)
+        orb_left = between(circle.center().x() - _ORB / 2, full.left() + 9, amount)
         end = max(orb_left + _ORB, right - 12)
         self.orb.setGeometry(0, round(middle - 32), round(end), 64)  # no wider, so its frames leave the buttons alone
         self.orb.set_layout(_ORB, orb_left, orb_left + _ORB, end)
-        self.orb.set_reach(_part(amount, .25, 1))
+        self.orb.set_reach(part(amount, .25, 1))
         self.orb.set_orb_presence(self._arrived)
         self.orb.lower()
 
@@ -464,7 +394,7 @@ class LiveBar(QWidget):
             edge = C.ACC if self._question else C.PRI if self._tight and self._scope != ScreenScope.OFF.value else None
             round_corner = self._card.height() / 2
             paint_card(painter, self._card, round_corner if self._tight else min(
-                round_corner, _between(round_corner, 26, min(1, self._open * 2))), edge)
+                round_corner, between(round_corner, 26, min(1, self._open * 2))), edge)
         finally:
             painter.end()
 

@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QAbstractButton
+from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
+from PyQt6.QtWidgets import QAbstractButton, QPushButton
 
-from theme import C
+from theme import C, TEXT_FONT
 from widgets.ui_kit import ink_on
 
 
@@ -267,5 +267,78 @@ class IconButton(QAbstractButton):
                 painter.drawEllipse(QPointF(0, 0), radius + 1.2, radius + 1.2)
             side = self._size * .5
             draw(painter, self.icon_name, QRectF(-side / 2, -side / 2, side, side), ink)
+        finally:
+            painter.end()
+
+
+class PillButton(QPushButton):
+    """A rounded button with words and, if it helps, an icon in front of them.
+
+    kind: "plain" (outlined), "quiet" (only words until the mouse is over it) or "on"
+    (something is switched on).
+    """
+
+    def __init__(self, text, callback=None, icon="", kind="plain", parent=None):
+        super().__init__(text, parent)
+        self.icon_name, self.kind, self._presence = icon, kind, 1.0
+        self.setFont(QFont(TEXT_FONT, 10))
+        self.setFixedHeight(34)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        if callback is not None:
+            self.clicked.connect(lambda _checked=False: callback())
+
+    def show_as(self, icon=None, kind=None):
+        self.icon_name = self.icon_name if icon is None else icon
+        self.kind = kind or self.kind
+        self.update()
+
+    def set_presence(self, presence):
+        """For openings: 0 not there yet … 1 in place. It takes clicks only when it can be seen."""
+        self._presence = max(0.0, min(1.0, float(presence)))
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, self._presence < .6)
+        self.setVisible(self._presence > 0)
+        self.update()
+
+    def sizeHint(self):
+        words = QFontMetricsF(self.font()).horizontalAdvance(self.text())
+        return QSize(round(words + 28 + (22 if self.icon_name else 0)), 34)
+
+    def minimumSizeHint(self):
+        return QSize(64, 34)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def paintEvent(self, _event):
+        if self._presence <= 0:
+            return
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setOpacity(self._presence * (1.0 if self.isEnabled() else .45))
+            over = self.underMouse() and self.isEnabled()
+            area = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+            on = self.kind == "on"
+            edge = QColor(C.PRI if on or self.hasFocus() else C.BORDER_B)
+            bare = self.kind == "quiet" and not self.hasFocus()
+            painter.setPen(Qt.PenStyle.NoPen if bare else QPen(edge, 2 if self.hasFocus() else 1.2))
+            painter.setBrush(QColor(C.PRI_GHO) if over or on else Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(area, area.height() / 2, area.height() / 2)
+            ink = QColor(C.PRI if on else C.TEXT if over or self.kind == "plain" else C.TEXT_MED)
+            left = area.left() + 12.5
+            if self.icon_name:
+                draw(painter, self.icon_name, QRectF(left - 2, area.center().y() - 9, 18, 18), ink)
+                left += 22
+            painter.setPen(ink)
+            painter.setFont(self.font())
+            room = QRectF(left, area.top(), area.right() - left - 8, area.height())
+            words = QFontMetricsF(self.font()).elidedText(self.text(), Qt.TextElideMode.ElideRight, room.width() + 1)
+            painter.drawText(room, Qt.AlignmentFlag.AlignVCenter, words)
         finally:
             painter.end()

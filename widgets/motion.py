@@ -30,6 +30,16 @@ def _frame_gap() -> float:
         return 1 / 30
 
 
+def between(a, b, amount):
+    """The value `amount` of the way from `a` to `b`."""
+    return a + (b - a) * amount
+
+
+def part(value, start, end):
+    """How far `value` has come on its way from `start` to `end`, 0 … 1."""
+    return max(0.0, min(1.0, (value - start) / (end - start)))
+
+
 def animate(owner, milliseconds, step, done=None, linear=False):
     """Call `step(0.0 … 1.0)` over time, then `done()`.
 

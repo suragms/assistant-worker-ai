@@ -5,7 +5,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSettings, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PyQt6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter
 from PyQt6.QtWidgets import QApplication
 
@@ -14,15 +14,6 @@ from widgets import horizon, icons, motion
 from widgets.conversation_log import ASSISTANT, NOTE, YOU, LogWidget
 from widgets.horizon import Horizon
 from widgets.live_bar import LiveBar
-
-
-@pytest.fixture
-def app():
-    application = QApplication.instance() or QApplication([])
-    before = motion.reduced()
-    motion.set_reduced(False)
-    yield application
-    motion.set_reduced(before)
 
 
 def hidden(widget):
@@ -318,12 +309,6 @@ def test_icon_button_has_a_name_and_works_from_the_keyboard(app):
 # ── The live bar ─────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def stored(tmp_path):
-    """Preferences in a file of their own, never the user's."""
-    return lambda *_: QSettings(str(tmp_path / "preferences.ini"), QSettings.Format.IniFormat)
-
-
-@pytest.fixture
 def bar(app, stored):
     calls = []
 
@@ -501,23 +486,6 @@ def test_bar_opens_out_of_the_orb_and_folds_back(bar, app):
 
 
 # ── The main window ──────────────────────────────────────────────────────────
-
-@pytest.fixture
-def ui(app, stored, monkeypatch):
-    from core.paths import FACE_MODEL_PATH
-    from ui import AssistantWorkerUI
-    monkeypatch.setattr("widgets.agent_controls.QSettings", stored)
-    shown = AssistantWorkerUI(str(FACE_MODEL_PATH))
-    shown._win._ready = True
-    motion.set_reduced(True)
-    yield shown
-    shown._win._agent_controls.shutdown()
-    shown._win._tray.hide()
-    shown._win._is_quitting = True
-    shown._win.close()
-    shown._win.deleteLater()
-    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-
 
 def test_orb_stays_only_while_the_assistant_can_hear_or_see(ui, app):
     window, floating = ui._win, ui._win._agent_controls.floating

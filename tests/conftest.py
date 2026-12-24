@@ -17,3 +17,41 @@ def application():
         return
     from PyQt6.QtWidgets import QApplication
     yield QApplication.instance() or QApplication(sys.argv[:1])
+
+
+@pytest.fixture
+def app():
+    """The application with motion on, as a user has it."""
+    from PyQt6.QtWidgets import QApplication
+    from widgets import motion
+    before = motion.reduced()
+    motion.set_reduced(False)
+    yield QApplication.instance() or QApplication([])
+    motion.set_reduced(before)
+
+
+@pytest.fixture
+def stored(tmp_path):
+    """Preferences in a file of their own, never the user's."""
+    from PyQt6.QtCore import QSettings
+    return lambda *_: QSettings(str(tmp_path / "preferences.ini"), QSettings.Format.IniFormat)
+
+
+@pytest.fixture
+def ui(app, stored, monkeypatch):
+    """The whole main window, set up and without animations."""
+    from PyQt6.QtCore import QEvent
+    from core.paths import FACE_MODEL_PATH
+    from ui import AssistantWorkerUI, AssistantWorkerWindow
+    from widgets import motion
+    monkeypatch.setattr("widgets.agent_controls.QSettings", stored)
+    monkeypatch.setattr(AssistantWorkerWindow, "_check_config", lambda self: True)
+    shown = AssistantWorkerUI(str(FACE_MODEL_PATH))
+    motion.set_reduced(True)
+    yield shown
+    shown._win._agent_controls.shutdown()
+    shown._win._tray.hide()
+    shown._win._is_quitting = True
+    shown._win.close()
+    shown._win.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)

@@ -1,295 +1,120 @@
-"""Voice panel builder; behavior remains on the compatibility window facade."""
+"""The voice pane: how the assistant sounds and how it hears you. The window keeps the behaviour."""
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QComboBox, QSlider, QProgressBar, QTextEdit, QSizePolicy, QFrame
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QProgressBar, QSlider, QTextEdit, QVBoxLayout, QWidget
+
+from memory.config_manager import AVAILABLE_VOICES, get_tts_speed, get_tts_volume, get_voice
 from theme import C
+from widgets.icons import IconButton
+from widgets.ui_kit import Dropdown, field, label, push, row, sheet
 
-def build_voice_panel(self, file_drop_factory) -> QWidget:
-    """
-    Dedicated right-side voice interaction panel.
-    Contains:
-      - Header with voice status indicator
-      - Animated VoiceOrbWidget visualizer
-      - Assistant State display (Ready, Listening, Thinking, Speaking, Muted)
-      - Microphone status badge and audio level bar
-      - Talk / Stop Talking button + shortcut hints
-      - Live transcription display area
-      - Voice settings (voice picker, volume slider, speech rate, test voice)
-    """
-    w = QWidget()
-    w.setObjectName("VoicePanel")
-    w.setMinimumWidth(260)
-    w.setMaximumWidth(420)
-    w.setStyleSheet(f"""
-        QWidget#VoicePanel {{
-            background: {C.DARK};
-            border-left: 1px solid {C.BORDER};
-        }}
+_SPEEDS = ("0.8x", "1.0x", "1.2x", "1.5x")
+_KEYS = (("Ctrl+Space", "Talk, or stop"), ("Ctrl+M", "Microphone on or off"), ("Esc", "Stop the assistant"))
+
+
+def _rule():
+    line = QFrame()
+    line.setFixedHeight(1)
+    line.setStyleSheet(f"background: {C.BORDER}; border: none;")
+    return line
+
+
+def build_voice_panel(window) -> QWidget:
+    pane = QWidget()
+    pane.setObjectName("VoicePanel")
+    pane.setMinimumWidth(280)
+    pane.setMaximumWidth(380)
+    pane.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    pane.setStyleSheet(sheet() + f"""
+        QWidget#VoicePanel {{ background: {C.PANEL}; border-left: 1px solid {C.BORDER}; }}
+        QProgressBar {{ background: {C.PANEL2}; border: 1px solid {C.BORDER_B}; border-radius: 5px; }}
+        QProgressBar::chunk {{ background: {C.PRI}; border-radius: 4px; }}
+        QSlider::groove:horizontal {{ height: 4px; background: {C.BORDER_B}; border-radius: 2px; }}
+        QSlider::sub-page:horizontal {{ background: {C.PRI}; border-radius: 2px; }}
+        QSlider::handle:horizontal {{ background: {C.PRI}; border: 3px solid {C.PANEL};
+            width: 14px; height: 14px; margin: -8px 0; border-radius: 10px; }}
+        QSlider::handle:horizontal:focus {{ border: 3px solid {C.WHITE}; }}
     """)
-    lay = QVBoxLayout(w)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(6)
+    layout = QVBoxLayout(pane)
+    layout.setContentsMargins(20, 12, 20, 20)
+    layout.setSpacing(8)
 
-    # ── 1. Panel Header ──────────────────────────────────────────────────
-    hdr_box = QHBoxLayout()
-    hdr_lbl = QLabel("Voice")
-    hdr_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-    hdr_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; letter-spacing: 1px;")
-    hdr_box.addWidget(hdr_lbl)
-    hdr_box.addStretch()
+    top = QHBoxLayout()
+    top.addWidget(label("Voice", "title"))
+    top.addStretch()
+    close = IconButton("close", "Close", window._toggle_voice_panel, size=28)
+    close.quiet = True
+    top.addWidget(close)
+    layout.addLayout(top)
+    window._voice_state_label = label("Ready")
+    window._voice_indicator_dot = label("Cloud voice", "hint")
+    window._voice_indicator_dot.setWordWrap(True)
+    layout.addWidget(window._voice_state_label)
+    layout.addWidget(window._voice_indicator_dot)
+    window._talk_btn = push("Talk", window._on_talk_clicked, "primary")
+    window._talk_btn.setToolTip("Talk or stop (Ctrl+Space)")
+    layout.addWidget(window._talk_btn)
 
-    self._voice_indicator_dot = QLabel("● CLOUD")
-    self._voice_indicator_dot.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-    self._voice_indicator_dot.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
-    self._voice_indicator_dot.setToolTip("Cloud voice active (Gemini Live)")
-    hdr_box.addWidget(self._voice_indicator_dot)
-    lay.addLayout(hdr_box)
+    layout.addSpacing(6)
+    layout.addWidget(_rule())
+    layout.addSpacing(4)
+    window._voice_combo = field(layout, "Assistant's voice", Dropdown())
+    window._voice_combo.addItems(AVAILABLE_VOICES)
+    window._voice_combo.setCurrentText(get_voice())
+    window._voice_combo.setToolTip("The assistant reconnects to change its voice.")
+    window._voice_combo.currentTextChanged.connect(window._on_voice_combo_changed)
+    window._vol_lbl = label(f"Volume: {get_tts_volume()}%")
+    window._vol_slider = QSlider(Qt.Orientation.Horizontal)
+    window._vol_slider.setRange(0, 100)
+    window._vol_slider.setValue(get_tts_volume())
+    window._vol_slider.setFixedHeight(28)
+    window._vol_slider.setAccessibleName("Volume of the assistant's voice")
+    window._vol_slider.valueChanged.connect(window._on_vol_changed)
+    layout.addWidget(window._vol_lbl)
+    layout.addWidget(window._vol_slider)
+    window._test_voice_btn = push("Play a sample", window._on_test_voice_clicked)
+    window._test_voice_btn.setToolTip("A stand-in voice reads the sample, so it sounds similar, not identical.")
+    window._speed_combo = Dropdown()
+    window._speed_combo.addItems(_SPEEDS)
+    window._speed_combo.setCurrentText(f"{get_tts_speed():.1f}x")
+    window._speed_combo.setAccessibleName("Speed of the sample")
+    window._speed_combo.setToolTip("Speed of the sample. In a conversation the voice chooses its own pace.")
+    window._speed_combo.currentTextChanged.connect(window._on_speed_changed)
+    layout.addLayout(row(window._test_voice_btn, window._speed_combo))
 
-    # ── 2. VoiceOrb Visualizer ───────────────────────────────────────────
-    orb_container = QWidget()
-    orb_container.setStyleSheet("background: transparent;")
-    orb_lay = QVBoxLayout(orb_container)
-    orb_lay.setContentsMargins(0, 4, 0, 4)
-    orb_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    layout.addSpacing(6)
+    layout.addWidget(_rule())
+    layout.addSpacing(4)
+    window._mic_status_badge = label("Microphone active")
+    window._mic_level_pct = label("0%", "hint")
+    window._mic_level_pct.setWordWrap(False)
+    level = QHBoxLayout()
+    level.addWidget(window._mic_status_badge)
+    level.addStretch()
+    level.addWidget(window._mic_level_pct)
+    layout.addLayout(level)
+    window._mic_level_bar = QProgressBar()
+    window._mic_level_bar.setRange(0, 100)
+    window._mic_level_bar.setTextVisible(False)
+    window._mic_level_bar.setFixedHeight(10)
+    window._mic_level_bar.setAccessibleName("Microphone level")
+    layout.addWidget(window._mic_level_bar)
+    layout.addWidget(push("Microphone and speakers", window._open_audio_devices))
 
-    self._voice_orb.setFixedSize(100, 100)
-    orb_lay.addWidget(self._voice_orb, alignment=Qt.AlignmentFlag.AlignCenter)
-    lay.addWidget(orb_container)
+    layout.addStretch()
+    keys = QGridLayout()
+    keys.setHorizontalSpacing(14)
+    keys.setVerticalSpacing(4)
+    keys.setColumnStretch(1, 1)
+    for number, (key, meaning) in enumerate(_KEYS):
+        for column, text in enumerate((key, meaning)):
+            words = label(text, "hint")
+            words.setWordWrap(False)
+            keys.addWidget(words, number, column)
+    layout.addLayout(keys)
 
-    # ── 3. Assistant Voice State Label ───────────────────────────────────
-    self._voice_state_label = QLabel("READY")
-    self._voice_state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    self._voice_state_label.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-    self._voice_state_label.setStyleSheet(f"color: {C.PRI}; background: transparent; padding: 2px;")
-    lay.addWidget(self._voice_state_label)
-
-    # ── 4. Microphone Status & Audio Level Bar ───────────────────────────
-    mic_row = QHBoxLayout()
-    mic_row.setSpacing(6)
-    self._mic_status_badge = QLabel("🎙 MIC ACTIVE")
-    self._mic_status_badge.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-    self._mic_status_badge.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
-    self._mic_status_badge.setToolTip("Mic Off: Disable microphone access (Ctrl+M)")
-    mic_row.addWidget(self._mic_status_badge)
-    mic_row.addStretch()
-
-    self._mic_level_pct = QLabel("0%")
-    self._mic_level_pct.setFont(QFont("Segoe UI", 7))
-    self._mic_level_pct.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-    mic_row.addWidget(self._mic_level_pct)
-    lay.addLayout(mic_row)
-
-    self._mic_level_bar = QProgressBar()
-    self._mic_level_bar.setRange(0, 100)
-    self._mic_level_bar.setValue(0)
-    self._mic_level_bar.setTextVisible(False)
-    self._mic_level_bar.setFixedHeight(8)
-    self._mic_level_bar.setStyleSheet(f"""
-        QProgressBar {{
-            background: {C.BG};
-            border: 1px solid {C.BORDER};
-            border-radius: 4px;
-        }}
-        QProgressBar::chunk {{
-            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                stop:0 {C.PRI_DIM}, stop:0.7 {C.PRI}, stop:1 {C.GREEN});
-            border-radius: 3px;
-        }}
-    """)
-    lay.addWidget(self._mic_level_bar)
-
-    # ── 5. Talk / Stop Action Button ─────────────────────────────────────
-    self._talk_btn = QPushButton("🎤  TALK")
-    self._talk_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-    self._talk_btn.setFixedHeight(38)
-    self._talk_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    self._talk_btn.setToolTip("Start voice input (Ctrl+Space)")
-    self._talk_btn.setStyleSheet(f"""
-        QPushButton {{
-            background: {C.PANEL}; color: {C.PRI};
-            border: 1px solid {C.PRI}; border-radius: 6px;
-            letter-spacing: 1px;
-        }}
-        QPushButton:hover {{
-            background: {C.PRI_GHO}; color: {C.WHITE}; border-color: {C.PRI};
-        }}
-        QPushButton:pressed {{
-            background: {C.PRI_DIM};
-        }}
-    """)
-    self._talk_btn.clicked.connect(self._on_talk_clicked)
-    lay.addWidget(self._talk_btn)
-
-    hint_lbl = QLabel("Ctrl+Space: Talk  •  Ctrl+M: Mute  •  Esc: Stop")
-    hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    hint_lbl.setFont(QFont("Segoe UI", 7))
-    hint_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-    lay.addWidget(hint_lbl)
-
-    # ── 6. Live Transcription Area ───────────────────────────────────────
-    tr_hdr = QLabel("Transcript")
-    tr_hdr.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-    tr_hdr.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; margin-top: 2px;")
-    lay.addWidget(tr_hdr)
-
-    self._transcript_area = QTextEdit()
-    self._transcript_area.setReadOnly(True)
-    self._transcript_area.setPlaceholderText("Live transcript will appear here…")
-    self._transcript_area.setFont(QFont("Segoe UI", 8))
-    self._transcript_area.setFixedHeight(110)
-    self._transcript_area.setStyleSheet(f"""
-        QTextEdit {{
-            background: {C.PANEL};
-            color: {C.TEXT};
-            border: 1px solid {C.BORDER};
-            border-radius: 4px;
-            padding: 6px;
-        }}
-        QScrollBar:vertical {{
-            background: {C.BG}; width: 6px; border: none;
-        }}
-        QScrollBar::handle:vertical {{
-            background: {C.BORDER_B}; border-radius: 3px;
-        }}
-    """)
-    lay.addWidget(self._transcript_area)
-
-    # ── 7. Voice Settings / Quick Controls ───────────────────────────────
-    settings_hdr = QLabel("Voice settings")
-    settings_hdr.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-    settings_hdr.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; margin-top: 2px;")
-    lay.addWidget(settings_hdr)
-
-    # Voice selection dropdown
-    v_box = QHBoxLayout()
-    v_lbl = QLabel("Voice:")
-    v_lbl.setFont(QFont("Segoe UI", 8))
-    v_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-    v_box.addWidget(v_lbl)
-
-    self._voice_combo = QComboBox()
-    self._voice_combo.setFont(QFont("Segoe UI", 8))
-    try:
-        from memory.config_manager import AVAILABLE_VOICES, get_voice
-        for vname in AVAILABLE_VOICES:
-            self._voice_combo.addItem(vname)
-        _curr_v = get_voice()
-        _idx = self._voice_combo.findText(_curr_v)
-        if _idx >= 0:
-            self._voice_combo.setCurrentIndex(_idx)
-    except Exception:
-        for vname in ["Charon", "Puck", "Kore", "Fenrir", "Aoede"]:
-            self._voice_combo.addItem(vname)
-    self._voice_combo.setStyleSheet(f"""
-        QComboBox {{
-            background: {C.PANEL}; color: {C.TEXT};
-            border: 1px solid {C.BORDER}; border-radius: 3px; padding: 2px 6px;
-        }}
-        QComboBox::drop-down {{ border: none; width: 14px; }}
-        QComboBox QAbstractItemView {{
-            background: {C.DARK}; color: {C.TEXT};
-            selection-background-color: {C.PRI_GHO};
-        }}
-    """)
-    self._voice_combo.currentTextChanged.connect(self._on_voice_combo_changed)
-    self._voice_combo.setToolTip("Changes the Gemini Live assistant voice.\nRequires a session reconnect to take effect.")
-    v_box.addWidget(self._voice_combo, stretch=1)
-    lay.addLayout(v_box)
-
-    # Volume slider
-    # Volume Slider
-    vol_box = QHBoxLayout()
-    try:
-        from memory.config_manager import get_tts_volume
-        init_vol = get_tts_volume()
-    except Exception:
-        init_vol = 100
-    self._vol_lbl = QLabel(f"Volume: {init_vol}%")
-    self._vol_lbl.setFont(QFont("Segoe UI", 8))
-    self._vol_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-    vol_box.addWidget(self._vol_lbl)
-
-    self._vol_slider = QSlider(Qt.Orientation.Horizontal)
-    self._vol_slider.setRange(0, 100)
-    self._vol_slider.setValue(init_vol)
-    self._vol_slider.setFixedHeight(16)
-    self._vol_slider.setStyleSheet(f"""
-        QSlider::groove:horizontal {{
-            height: 4px; background: {C.BORDER}; border-radius: 2px;
-        }}
-        QSlider::sub-page:horizontal {{
-            background: {C.PRI}; border-radius: 2px;
-        }}
-        QSlider::handle:horizontal {{
-            background: {C.WHITE}; width: 10px; margin: -3px 0; border-radius: 5px;
-        }}
-    """)
-    self._vol_slider.valueChanged.connect(self._on_vol_changed)
-    self._vol_slider.setToolTip("Voice Volume: Changes Assistant Worker playback volume")
-    vol_box.addWidget(self._vol_slider, stretch=1)
-    lay.addLayout(vol_box)
-
-    # Preview Speed (Test Voice only) + Test Voice button
-    act_row = QHBoxLayout()
-    speed_lbl = QLabel("Preview Speed:")
-    speed_lbl.setFont(QFont("Segoe UI", 7))
-    speed_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-    speed_lbl.setToolTip("Speed control for Test Voice preview only.\nProduction Gemini Live speech rate is fixed by Google's API.")
-    act_row.addWidget(speed_lbl)
-
-    self._speed_combo = QComboBox()
-    self._speed_combo.setFont(QFont("Segoe UI", 8))
-    self._speed_combo.addItems(["0.8x", "1.0x", "1.2x", "1.5x"])
-    try:
-        from memory.config_manager import get_tts_speed
-        stored_spd = get_tts_speed()
-        spd_map = {0.8: 0, 1.0: 1, 1.2: 2, 1.5: 3}
-        self._speed_combo.setCurrentIndex(spd_map.get(stored_spd, 1))
-    except Exception:
-        self._speed_combo.setCurrentIndex(1)
-    self._speed_combo.setStyleSheet(f"""
-        QComboBox {{
-            background: {C.PANEL}; color: {C.TEXT};
-            border: 1px solid {C.BORDER}; border-radius: 3px; padding: 2px 4px;
-        }}
-        QComboBox QAbstractItemView {{
-            background: {C.DARK}; color: {C.TEXT};
-        }}
-    """)
-    self._speed_combo.setToolTip("Speed control for Test Voice preview only.\nProduction Gemini Live speech rate is fixed by Google's API.")
-    self._speed_combo.currentTextChanged.connect(self._on_speed_changed)
-    act_row.addWidget(self._speed_combo, stretch=1)
-    lay.addLayout(act_row)
-
-    # Test Voice button row
-    test_row = QHBoxLayout()
-
-    self._test_voice_btn = QPushButton("🔊 Test Voice")
-    self._test_voice_btn.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-    self._test_voice_btn.setFixedHeight(26)
-    self._test_voice_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    self._test_voice_btn.setStyleSheet(f"""
-        QPushButton {{
-            background: {C.PANEL}; color: {C.PRI};
-            border: 1px solid {C.BORDER}; border-radius: 3px; padding: 2px 8px;
-        }}
-        QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
-    """)
-    self._test_voice_btn.setToolTip("Play a sample phrase using the EdgeTTS preview voice.\nThis tests the Test Voice path, not the Gemini Live production voice.")
-    self._test_voice_btn.clicked.connect(self._on_test_voice_clicked)
-    test_row.addWidget(self._test_voice_btn, stretch=1)
-    lay.addLayout(test_row)
-
-    # ── Compatibility attributes ─────────────────────────────────────────
-    self._interrupt_btn = self._talk_btn
-    self._mute_btn = QPushButton("🎙  MICROPHONE ACTIVE")
-    self._mute_btn.hide()
-    self._drop_zone = file_drop_factory()
-    self._drop_zone.file_selected.connect(self._on_file_selected)
-    self._drop_zone.hide()
-    self._file_hint = QLabel("No file loaded")
-    self._file_hint.hide()
-
-    lay.addStretch()
-    return w
-
+    # The conversation shows what is said; other parts of the app still write here.
+    window._transcript_area = QTextEdit(pane)
+    window._transcript_area.setReadOnly(True)
+    window._transcript_area.document().setMaximumBlockCount(200)
+    window._transcript_area.hide()
+    return pane
