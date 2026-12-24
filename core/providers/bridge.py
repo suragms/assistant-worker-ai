@@ -4,10 +4,11 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from core.providers import build_provider, current_provider
+from core.providers import build_provider, context, current_provider
 from core.providers.base import ProviderError
 from core.providers.chat_agent import ChatAgent
 from memory.config_manager import load_api_keys
+from memory.memory_manager import load_memory
 
 # These only work inside a live Gemini session.
 SESSION_ONLY_TOOLS = {"screen_process"}
@@ -32,17 +33,22 @@ class ProviderBridge:
             self.app.ui.write_log("SYS: Still starting up — try again in a moment.")
 
     async def handle(self, text: str) -> None:
+        if self.agent.busy and not self._cancelled():
+            self.agent.steer(text)  # reaches the AI with the next step's result
+            return
         if not self.agent.busy:
             self._generation = getattr(self.app, "_tool_generation", 0)
         try:
-            provider = build_provider(load_api_keys())
+            config = load_api_keys()
+            provider = build_provider(config)
             tools = [d for d in self.app._tool_declarations() if d["name"] not in SESSION_ONLY_TOOLS]
             from core.resource_governor import get_resource_governor
             policy = get_resource_governor().get_effective_policy()
             self.app.ui.set_state("THINKING")
             reply = await self.agent.ask(provider, text, tools, name=self.app._asst_name,
                                          image=await asyncio.to_thread(self._screen_picture),
-                                         max_turns=policy.history_turns)
+                                         max_turns=policy.history_turns,
+                                         context=context.build(config, await asyncio.to_thread(load_memory)))
         except asyncio.CancelledError:
             reply = "Stopped."
         except ProviderError as exc:
@@ -50,13 +56,16 @@ class ProviderBridge:
         except Exception as exc:  # never lose the run loop to one bad request
             reply = f"That request failed ({type(exc).__name__})."
         self._say(reply or "Done.")
+        late = self.agent.take_notes()  # said after the last step: a request of its own
+        if late and not self._cancelled():
+            await self.handle(late)
 
     def _screen_picture(self):
         """The shared window, only when the user opted in to sending pictures."""
         from core.agent_runtime import get_runtime
         from core.screen_context import ScreenScope
         runtime = get_runtime()
-        if not runtime.stream.enabled or runtime.screen.scope != ScreenScope.WINDOW:
+        if not runtime.stream.active or runtime.screen.scope != ScreenScope.WINDOW:
             return None
         try:
             return runtime.screen.observe(force=True, screenshot=True).screenshot

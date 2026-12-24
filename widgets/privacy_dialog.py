@@ -4,6 +4,7 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
+from core import pointer
 from core.screen_context import ScreenScope
 from theme import set_theme
 from widgets.ai_provider_dialog import open_ai_provider_dialog
@@ -75,6 +76,10 @@ class PrivacyDialog(QDialog):
         self.highlights = Switch("Show brief action highlights", "Outlines each control as it is used.")
         self.highlights.setChecked(controls.show_highlights)
         box.addWidget(self.highlights)
+        self.speed = Dropdown()
+        self.speed.addItems(list(pointer.SPEEDS))
+        self.speed.setCurrentText(runtime.executor.adapter.speed)
+        field(box, "Pointer speed", self.speed, "Slower is easier to follow and to stop. Instant shows no pointer.")
         self.points = Switch("Allow point clicks", "Where an app exposes no controls. Always asks first.")
         self.points.setChecked(runtime.executor.adapter.point_clicks)
         box.addWidget(self.points)
@@ -129,6 +134,7 @@ class PrivacyDialog(QDialog):
         controls.show_highlights = self.highlights.isChecked()
         runtime.stream.enabled = self.live.isChecked()
         runtime.executor.adapter.point_clicks = self.points.isChecked()
+        runtime.executor.adapter.speed = self.speed.currentText()
         stored = self.preferences()
         for name, value in (("excluded_processes", "\n".join(policy.excluded_processes)),
                             ("excluded_windows", "\n".join(policy.excluded_windows)),
@@ -136,6 +142,7 @@ class PrivacyDialog(QDialog):
                             ("reduce_motion", self.reduced.isChecked()),
                             ("theme", self.appearance.currentText()),
                             ("performance_mode", self.performance.currentText()),
+                            ("pointer_speed", self.speed.currentText()),
                             ("live_screen", self.live.isChecked()),
                             ("point_clicks", self.points.isChecked())):
             stored.setValue(name, value)

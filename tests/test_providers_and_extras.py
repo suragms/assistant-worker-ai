@@ -8,6 +8,13 @@ from core.providers import base, build_provider, claude, openai_compat
 from core.providers.base import ProviderError
 from core.providers.chat_agent import ChatAgent
 
+
+@pytest.fixture(autouse=True)
+def own_history(tmp_path, monkeypatch):
+    from core.providers import history
+    monkeypatch.setattr(history, "HISTORY_FILE", tmp_path / "chat_history.json")
+
+
 TOOLS = [{"name": "lookup", "description": "Look up",
           "parameters": {"type": "OBJECT", "properties": {"type": {"type": "STRING"}}}}]
 

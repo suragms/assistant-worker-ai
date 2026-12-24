@@ -12,7 +12,7 @@ import time
 from urllib.parse import urlparse
 
 from core.agent_actions import Action, ActionExecutor, ActionType, RiskLevel, TaskControl
-from core import routines, window_commands
+from core import input_keys, pointer, routines, window_commands
 from core.screen_stream import ScreenStream
 from core.screen_context import ScreenContextEngine, ScreenScope, resolve_reference
 
@@ -32,7 +32,11 @@ class DesktopAdapter:
     SUPPORTED = FILES | {"ReadScreen", "ReadWindow", "FindElement", "ClickElement", "SelectItem",
                         "SetValue", "TypeText", "Scroll", "CloseApplication", "FocusWindow",
                         "OpenApplication", "OpenURL", "WaitForCondition",
-                        "BrowserNavigate", "BrowserClick", "BrowserType", "Screenshot", "ClickPoint"}
+                        "BrowserNavigate", "BrowserClick", "BrowserType", "Screenshot", "ClickPoint",
+                        "DoubleClickElement", "RightClickElement", "PressKey", "Hotkey", "Copy", "Paste"}
+    # The pointer visibly travels to these controls first.
+    POINTED = {"ClickElement", "DoubleClickElement", "RightClickElement", "SelectItem", "SetValue",
+               "TypeText", "Paste", "ClickPoint"}
     APPS = {"chrome": ("chrome.exe", "chrome"), "edge": ("msedge.exe", "msedge"),
             "notepad": ("notepad.exe", "notepad"), "calculator": ("calc.exe", "calculator"),
             "vs code": ("code", "code"), "vscode": ("code", "code"),
@@ -42,14 +46,20 @@ class DesktopAdapter:
 
     def __init__(self, screen):
         self.screen = screen
+        self._copied_from = self._before_paste = None
+        self.speed = pointer.DEFAULT
+        self.approach = None  # set by the runtime: moves the drawn pointer, returns when it arrived
         self.point_clicks = False  # opt-in: click a point where no control is exposed
 
     @staticmethod
     def point_on_screen(action, window_handle):
         """Thousandths of the shared window -> physical screen pixels."""
-        x, y = action.arguments.get("x"), action.arguments.get("y")
-        if not all(isinstance(v, (int, float)) and 0 <= v <= 1000 for v in (x, y)):
-            raise ValueError("ClickPoint needs x and y between 0 and 1000 within the shared window.")
+        return DesktopAdapter.window_point(action.arguments.get("x"), action.arguments.get("y"), window_handle)
+
+    @staticmethod
+    def window_point(x, y, window_handle):
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1000 for v in (x, y)):
+            raise ValueError("Points need x and y between 0 and 1000 within the shared window.")
         import win32gui
         left, top, right, bottom = win32gui.GetWindowRect(window_handle)
         return (round(left + (right - left - 1) * x / 1000), round(top + (bottom - top - 1) * y / 1000))
@@ -66,7 +76,18 @@ class DesktopAdapter:
             # A moved, resized or retitled window invalidates the approved point.
             return (context.window_handle, context.active_window_title,
                     self.point_on_screen(action, context.window_handle))
+        if action.type.value in ("PressKey", "Hotkey"):
+            return (context.window_handle, context.active_window_title)
+        if action.type.value == "Paste":
+            return (context.window_handle, element, input_keys.clipboard_stamp())
         return (context.window_handle, element) if context else None
+
+    def describe(self, action):
+        """Extra detail for the confirmation. Shown to the user only, never returned to the AI."""
+        if action.type.value != "Paste":
+            return ""
+        text = input_keys.clipboard_text()
+        return f"Clipboard text ({len(text)} characters): {text[:200]}{'…' if len(text) > 200 else ''}"
 
     @staticmethod
     def path(value):
@@ -86,7 +107,8 @@ class DesktopAdapter:
         kind = action.type.value
         if kind not in self.SUPPORTED:
             raise ValueError(f"{kind} is not yet supported by the verified adapter.")
-        if kind in ("ClickElement", "Scroll", "WaitForCondition") and (
+        if kind in ("ClickElement", "Scroll", "WaitForCondition", "DoubleClickElement", "RightClickElement",
+                    "PressKey", "Hotkey") and (
                 action.verification not in ("element_present", "element_absent", "window_title")
                 or not action.expected_result):
             raise ValueError("Specify the expected visible element or window title before acting.")
@@ -97,6 +119,17 @@ class DesktopAdapter:
                     e.password for e in context.visible_elements):
                 raise PermissionError("Point clicking needs a shared window with no protected fields.")
             self.point_on_screen(action, context.window_handle)
+        if kind in ("PressKey", "Hotkey"):
+            input_keys.sequence(kind, action.target_str)
+        if kind in ("PressKey", "Hotkey", "Copy") and any(e.password for e in context.visible_elements):
+            raise PermissionError("Keys and copying are not used in a window with a protected field.")
+        if kind == "Copy" and element is None and context.active_process.lower() in input_keys.TERMINALS:
+            raise PermissionError("Copying is not available in a terminal, where Ctrl+C stops the running program.")
+        if kind == "Paste":
+            if element is None or element.role != "Edit":
+                raise ValueError("Name the observed Edit field to paste into.")
+            if not input_keys.clipboard_text():
+                raise ValueError("The clipboard has no text to paste.")
         if kind in ("TypeText", "SetValue"):
             if element.role != "Edit" or not isinstance(action.arguments.get("text"), str):
                 raise ValueError("Typing requires an observed non-password Edit field and text.")
@@ -132,6 +165,12 @@ class DesktopAdapter:
             with path.open("xb") as stream:
                 Image.open(io.BytesIO(capture.screenshot)).save(stream, format="PNG" if path.suffix.lower() == ".png" else "JPEG")
             return {"path": str(path), "digest": file_digest(path)}
+        if self.approach and kind in self.POINTED:
+            if element is not None:
+                left, top, right, bottom = element.bounds
+                self.approach(((left + right) // 2, (top + bottom) // 2), action, context)
+            elif kind == "ClickPoint":
+                self.approach(self.point_on_screen(action, context.window_handle), action, context)
         if kind == "ClickPoint":
             self.click_at(self.point_on_screen(action, context.window_handle), context.window_handle)
             return "Clicked."
@@ -173,6 +212,13 @@ class DesktopAdapter:
             import webbrowser
             webbrowser.open(action.target)
             return "Browser navigation requested."
+        if kind == "Copy":
+            stamp = input_keys.clipboard_stamp()
+            self.screen.provider.perform(action, context, element)
+            self._copied_from = stamp
+            return "Copied to the clipboard."
+        if kind == "Paste":
+            self._before_paste = self.field_value(context.window_handle, element)
         self.screen.provider.perform(action, context, element)
         return "Result verified in the current window."
 
@@ -189,6 +235,17 @@ class DesktopAdapter:
         win32api.SetCursorPos(point)
         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
+
+    def field_value(self, window_handle, element):
+        """Read the Value pattern locally; values never enter screen-context logs."""
+        from core.windows_context import com_thread
+        with com_thread():
+            from pywinauto import Desktop
+            root = Desktop(backend="uia").window(handle=window_handle).wrapper_object()
+            for e, control in self.screen.provider.walk(root, time.monotonic() + 1):
+                if e.id == element.id and not e.password:
+                    return control.iface_value.CurrentValue
+        return None
 
     def verify(self, action, before, after, element, receipt):
         kind = action.type.value
@@ -222,17 +279,14 @@ class DesktopAdapter:
             return before.window_handle == after.window_handle
         if kind == "SelectItem":
             return any(e.id == element.id and e.selected for e in after.visible_elements)
-        if kind in ("SetValue", "TypeText"):
-            # Read the Value pattern locally; values never enter screen-context logs.
-            from core.windows_context import com_thread
-            with com_thread():
-                from pywinauto import Desktop
-                root = Desktop(backend="uia").window(handle=after.window_handle).wrapper_object()
-                import time
-                for e, control in self.screen.provider.walk(root, time.monotonic()+1):
-                    if e.id == element.id and not e.password:
-                        return control.iface_value.CurrentValue == action.arguments["text"]
-            return False
+        if kind == "Copy":
+            return input_keys.clipboard_stamp() != self._copied_from
+        if kind in ("SetValue", "TypeText", "Paste"):
+            value = self.field_value(after.window_handle, element)
+            if kind == "Paste":
+                pasted = input_keys.plain(input_keys.clipboard_text())
+                return bool(pasted) and value != self._before_paste and pasted in input_keys.plain(value)
+            return value == action.arguments["text"]
         if action.verification == "window_title":
             return action.expected_result.casefold() in after.active_window_title.casefold()
         matches = [e for e in after.visible_elements if e.name.casefold() == action.expected_result.casefold()]
@@ -250,6 +304,9 @@ class AgentRuntime:
         self.screen = ScreenContextEngine()
         self.listeners = []
         self.executor = ActionExecutor(self.screen, DesktopAdapter(self.screen), self.emit)
+        self.executor.adapter.approach = self._approach
+        self._pointer_at = None
+        self._redirected = False  # the user gave a new instruction while a task was running
         self._events = None
         self.watcher = None  # InputWatcher, attached by the UI
         self.stream = ScreenStream(self.screen)
@@ -268,8 +325,24 @@ class AgentRuntime:
                 import logging
                 logging.getLogger("assistant.agent").warning("Activity listener failed; execution policy remains active.")
 
+    def _approach(self, point, action, context):
+        """Show where the assistant is going. Stop and Pause still work on the way."""
+        if not self.listeners:
+            return
+        start = self._pointer_at or context.cursor_position or None
+        travel = pointer.seconds(start, point, self.executor.adapter.speed)
+        if not travel:
+            return
+        control = self.executor.control
+        self.emit({"pointer": {"start": start, "end": point, "seconds": travel}})
+        control.cancelled.wait(travel)
+        self._pointer_at = point
+        control.checkpoint(time.monotonic() + action.timeout)
+
     def set_scope(self, scope):
         self.screen.set_scope(scope)
+        if self.screen.scope != ScreenScope.WINDOW:
+            self.stream.live = False
         if self.screen.scope == ScreenScope.OFF:
             self.executor.control.stop()
             if self._events:
@@ -283,6 +356,7 @@ class AgentRuntime:
 
     def control(self, command):
         if command in ("stop", "take over"):
+            self._redirected = False
             self.executor.control.stop()
             from core import confirm
             confirm.resolve(False)
@@ -302,6 +376,8 @@ class AgentRuntime:
         action = Action.from_dict(payload)
         with self._watching():
             result = self.executor.execute(action, on_approved=None)
+        if self._take_redirect() and result.status == "stopped":
+            result.status, result.message = "redirected", self.REDIRECTED
         self._mark_point(action, result)
         if result.status == "completed":
             self.last_steps = [routines.step_of(action)]
@@ -332,6 +408,8 @@ class AgentRuntime:
                         status, message = "stopped", "Stopped. No further steps will run."
                         break
                     action = actions[index]
+                    if self._redirected:
+                        break
                     self.emit({"step": index + 1, "total": total, "reason": action.reason})
                     result = self.executor.execute(
                         action, on_approved=self._resume_after(actions, index, control))
@@ -344,7 +422,34 @@ class AgentRuntime:
                     self.last_steps = [routines.step_of(a) for a in actions]
         finally:
             self.plan_active = False
+        if self._take_redirect() and done < total and status in ("completed", "stopped"):
+            status, message = "redirected", self.REDIRECTED
         return {"status": status, "completed_steps": done, "total_steps": total, "message": message}
+
+    REDIRECTED = ("The user gave a new instruction while this was running. The remaining steps were not run. "
+                  "Look at the screen again and follow what the user just said.")
+    # Said along the way, these do not change the task.
+    CARRY_ON = {"ok", "okay", "yes", "yeah", "yep", "good", "great", "nice", "perfect", "right", "thanks",
+                "thank you", "go on", "keep going", "go ahead", "mm", "mhm", "hmm", "uh", "um"}
+
+    def steer(self, text):
+        """New words from the user during a task: finish the current step, then hand back to the AI."""
+        if not (self.plan_active or self.executor._lock.locked()):
+            return False
+        control = self.executor.control
+        if window_commands.normalize(text) in self.CARRY_ON or control.cancelled.is_set():
+            return False
+        self._redirected = True
+        if not control.resumed.is_set():
+            control.stop()  # paused: the step that was waiting must not run after all
+        return True
+
+    def _take_redirect(self):
+        redirected, self._redirected = self._redirected, False
+        if redirected:
+            # The new instruction is fresh user input, so the next action may run.
+            self.executor.control = TaskControl()
+        return redirected
 
     def _resume_after(self, actions, index, control):
         def resume(result):
@@ -359,7 +464,7 @@ class AgentRuntime:
     def _wait_to_continue(self, control):
         deadline = time.monotonic() + self.PAUSE_LIMIT_SECONDS
         while not control.resumed.wait(.05):
-            if control.cancelled.is_set() or time.monotonic() >= deadline:
+            if self._redirected or control.cancelled.is_set() or time.monotonic() >= deadline:
                 return False
         return control is self.executor.control and not control.cancelled.is_set()
 
@@ -390,6 +495,56 @@ class AgentRuntime:
         element = resolve_reference(context, target)
         self.emit({"annotate": {"bounds": element.bounds, "shape": shape, "caption": caption, "seconds": 8}})
         return f"Pointed at {element.name or element.role}. Nothing was clicked."
+
+    SHAPES = ("box", "circle", "arrow", "underline", "text", "draw")
+    MAX_MARKS = 8
+    MAX_POINTS = 64
+
+    def draw(self, marks, seconds=20):
+        """Draw several marks at once: around controls, or anywhere in the shared window."""
+        if not isinstance(marks, list) or not 1 <= len(marks) <= self.MAX_MARKS:
+            raise ValueError(f"Draw between 1 and {self.MAX_MARKS} marks.")
+        context = self.screen.observe(force=True)
+        if context.privacy_flags:
+            return "Screen context is off or protected. Enable sharing first."
+        seconds = max(3, min(120, float(seconds or 20)))
+        placed = [self._place(mark, context) for mark in marks]  # all or nothing
+        self.emit({"marks": placed, "seconds": seconds, "window": context.window_handle})
+        return f"Drew {len(placed)} mark{'s' if len(placed) != 1 else ''} on screen. Nothing was clicked."
+
+    def _place(self, mark, context):
+        if not isinstance(mark, dict) or mark.get("shape", "box") not in self.SHAPES:
+            raise ValueError("Each mark needs a shape: " + ", ".join(self.SHAPES) + ".")
+        shape, caption = mark.get("shape", "box"), str(mark.get("caption") or "")
+        if shape == "text" and not caption:
+            raise ValueError("A text mark needs a caption.")
+        if mark.get("target"):
+            if shape == "draw":
+                raise ValueError("Drawings use points, not a target.")
+            return {"bounds": resolve_reference(context, mark["target"]).bounds, "shape": shape, "caption": caption}
+        if self.screen.scope != ScreenScope.WINDOW:
+            raise PermissionError("Drawing at a position needs the current window to be shared. Name a control instead.")
+
+        def at(x, y):
+            return self.executor.adapter.window_point(x, y, context.window_handle)
+        if shape == "draw":
+            points = mark.get("points")
+            if not isinstance(points, list) or not 2 <= len(points) <= self.MAX_POINTS or not all(
+                    isinstance(p, dict) for p in points):
+                raise ValueError(f"A drawing needs 2 to {self.MAX_POINTS} points with x and y.")
+            points = [at(p.get("x"), p.get("y")) for p in points]
+            xs, ys = [p[0] for p in points], [p[1] for p in points]
+            return {"bounds": (min(xs), min(ys), max(xs) + 1, max(ys) + 1), "shape": shape,
+                    "caption": caption, "points": points}
+        left, top = at(mark.get("x"), mark.get("y"))
+        right, bottom = at(mark.get("x2", mark["x"]), mark.get("y2", mark["y"]))
+        if right < left or bottom < top:
+            raise ValueError("x2 and y2 are the bottom right corner of the mark.")
+        return {"bounds": (left, top, right + 1, bottom + 1), "shape": shape, "caption": caption}
+
+    def clear_marks(self):
+        self.emit({"marks": []})
+        return "Cleared the marks on screen."
 
     def run_routine(self, name):
         steps = routines.get(name)
@@ -427,6 +582,9 @@ class AgentRuntime:
         command = window_commands.normalize(text)
         if self.executor.control.cancelled.is_set():
             return "Automation stopped. A new user request is required."
+        if command in ("clear marks", "clear the marks", "clear drawings", "clear the drawings", "clear the screen marks",
+                       "erase the drawings"):
+            return self.clear_marks()
         reply = self._routine_command(command)
         if reply:
             return reply

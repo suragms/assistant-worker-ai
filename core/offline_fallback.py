@@ -599,6 +599,14 @@ class OfflineFallbackManager:
         if local_reply:
             return local_reply, "open_downloads" if t == "open downloads" else "local_context"
 
+        # ── Planner. First, so "remind me to restart computer" is only a reminder ──
+        from core import planner_commands
+        if planner_commands.matches(text):
+            can_run, reason = self._dedup.can_execute("planner", t, request_id)
+            if not can_run:
+                return reason, "throttled"
+            return planner_commands.handle(text), "planner"
+
         # ── 1. Irreversible System Commands (Guarded by Confirmation Gate) ───
         if any(k in t for k in ("shut down computer", "turn off the pc", "turn off computer", "power off pc")):
             can_run, reason = self._dedup.can_execute("shutdown", t, request_id)
@@ -787,18 +795,11 @@ class OfflineFallbackManager:
             date_str = datetime.now().strftime("%A, %B %d, %Y")
             return f"Today is {date_str}.", "date"
 
-        # ── 7. Reminders ─────────────────────────────────────────────────────
-        if "reminder" in t or "remind me" in t:
-            can_run, reason = self._dedup.can_execute("reminder", t, request_id)
-            if not can_run:
-                return reason, "throttled"
-            return "Offline reminder scheduling is not available here; no reminder was created.", "reminder"
-
-        # ── 8. Conversational Fallback when Offline ──────────────────────────
+        # ── 7. Conversational Fallback when Offline ──────────────────────────
         if not self._online:
             return (
-                "I'm currently in offline mode. I can launch apps, check your battery "
-                "and system status, adjust volume, and control local settings."
+                "I'm currently in offline mode. I can set reminders, keep your tasks and notes, "
+                "launch apps, check your battery and system status, and adjust volume."
             ), "offline_fallback"
 
         return "", "none"

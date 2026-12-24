@@ -156,7 +156,7 @@ class WindowsUIAAdapter:
                     name=name_text,
                     control_type=control_type,
                     bounds=(rect.left, rect.top, rect.right, rect.bottom),
-                    automation_id=info.auto_id or "",
+                    automation_id=info.automation_id or "",
                     parent_id=parent_id,
                     focused=bool(raw.CurrentHasKeyboardFocus),
                     selected=selected,
@@ -263,7 +263,7 @@ class WindowsUIAAdapter:
                     name=info.name or "",
                     control_type=info.control_type or "Custom",
                     bounds=(rect.left, rect.top, rect.right, rect.bottom),
-                    automation_id=info.auto_id or "",
+                    automation_id=info.automation_id or "",
                     focused=True,
                     enabled=focused.is_enabled()
                 )

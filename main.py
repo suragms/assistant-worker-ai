@@ -115,6 +115,7 @@ from memory.config_manager     import (
     get_tts_volume, get_voice_mode, save_voice_mode,
 )
 from core.offline_fallback        import OfflineFallbackManager
+from core.providers import history as chat_history
 from core.providers.bridge   import ProviderBridge, uses_other_provider
 from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
@@ -602,6 +603,7 @@ class AssistantWorkerLive:
         self._stopped = threading.Event()
         self._run_task = None
         self._tool_generation = 0
+        self._withdrawn_calls = set()  # tool calls the server no longer wants answered
         self._dashboard_tasks = []
         self._is_speaking         = False
         self._speaking_lock       = threading.Lock()
@@ -969,6 +971,10 @@ class AssistantWorkerLive:
             if self._offline_active:
                 self._offline_voice.speak(local_reply, int(self._target_volume * 100))
             return
+        if chat_history.is_clear_command(text):
+            self.ui.write_log(f"{self._asst_name}: {chat_history.clear()}")
+            return
+        get_runtime().steer(text)
         if uses_other_provider():
             if self._wake_enabled and not self._awake:
                 self.ui.write_log(f"SYS: I'm asleep — say 'Hey {self._asst_name}' or tap WAKE NOW first.")
@@ -1519,7 +1525,7 @@ class AssistantWorkerLive:
         while True:
             stream = get_runtime().stream
             await asyncio.sleep(stream.interval(get_resource_governor().get_effective_policy()))
-            if not stream.enabled or not self._awake or self.session is None:
+            if not stream.active or not self._awake or self.session is None:
                 continue
             frame = await loop.run_in_executor(None, stream.next_frame)
             if not frame or frame[1] != get_runtime().screen.generation:
@@ -1713,6 +1719,11 @@ class AssistantWorkerLive:
     async def _receive_audio(self):
         print("[ASSISTANT] 👂 Recv started")
         out_buf, in_buf = [], []
+        # in_buf also holds the request that started a tool, so a "stop" spoken while
+        # it runs would never match there on its own.
+        from core.live_speech import LiveSpeech
+        heard = LiveSpeech()
+        answering = None  # the task running tool calls, so this loop never waits for it
 
         try:
             while True:
@@ -1768,14 +1779,16 @@ class AssistantWorkerLive:
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = _clean_transcript(sc.input_transcription.text)
                             if txt:
-                                if not in_buf:
-                                    from core.agent_runtime import get_runtime
+                                from core.agent_runtime import get_runtime
+                                if heard.add(txt):
                                     get_runtime().begin_request()
                                 in_buf.append(txt)
-                                self._agent_control_command(" ".join(in_buf))
+                                if not self._agent_control_command(heard.text) and heard.is_correction:
+                                    get_runtime().steer(heard.text)
                                 self._last_user_speech = time.monotonic()
 
                         if sc.turn_complete:
+                            heard.end_turn()
                             if self._turn_done_event:
                                 self._turn_done_event.set()
 
@@ -1836,19 +1849,44 @@ class AssistantWorkerLive:
                                 asyncio.create_task(_cam_close())
 
                     if response.tool_call:
-                        fn_responses = []
-                        for fc in response.tool_call.function_calls:
-                            print(f"[ASSISTANT] 📞 {fc.name}")
-                            fr = await self._execute_tool(fc)
-                            fn_responses.append(fr)
-                        await self.session.send_tool_response(
-                            function_responses=fn_responses
-                        )
-                        await self._flush_pending_vision()
+                        # Never awaited here: this loop must keep hearing "stop"
+                        # and corrections while a tool is running.
+                        heard.tool_started()
+                        answering = asyncio.create_task(self._answer_tools(
+                            response.tool_call.function_calls, self.session, answering))
+
+                    withdrawn = getattr(response, "tool_call_cancellation", None)
+                    if withdrawn is not None:
+                        self._withdrawn_calls.update(getattr(withdrawn, "ids", None) or ())
         except Exception as e:
             print(f"[ASSISTANT] ❌ Recv: {e}")
             traceback.print_exc()
             raise
+        finally:
+            if answering is not None:
+                answering.cancel()
+
+    async def _answer_tools(self, calls, session, previous=None):
+        """Run one batch of tool calls and send the results, after any earlier batch."""
+        if previous is not None and not previous.done():
+            await asyncio.wait([previous])
+        responses = []
+        for fc in calls:
+            if fc.id in self._withdrawn_calls:
+                continue
+            print(f"[ASSISTANT] 📞 {fc.name}")
+            responses.append(await self._execute_tool(fc))
+        # The server refuses answers to calls it has withdrawn.
+        responses = [r for r in responses if r.id not in self._withdrawn_calls]
+        self._withdrawn_calls.difference_update(fc.id for fc in calls)
+        if self.session is not session:
+            return  # reconnected meanwhile
+        try:
+            if responses:
+                await session.send_tool_response(function_responses=responses)
+            await self._flush_pending_vision()
+        except Exception as e:
+            print(f"[ASSISTANT] ❌ Tool result not sent: {e}")
 
     async def _play_audio(self):
         print("[ASSISTANT] 🔊 Play started")

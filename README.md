@@ -29,6 +29,9 @@ and the [repository audit / migration plan](docs/architecture-upgrade.md).
   with postcondition checks and password-field refusal.
 - Short-lived Downloads / newest PDF context, compact action history and optional
   temporary target highlights.
+- Verified key presses, shortcuts, double/right clicks, copy and paste.
+- Planner: tasks, notes and repeating reminders, by voice, typing or its own screen,
+  with a daily briefing ("What's my day?").
 - Existing cloud voice, local intent routing, memory, tray, reminders and plugins
   remain available subject to their installed providers and the migration guard.
 
@@ -129,8 +132,46 @@ Legacy and third-party plugins are not all migrated to this verifier.
 Gemini Live remains the cloud voice provider. Existing Automatic, Cloud Only and
 Offline Only modes and connection badges are retained. Local app launch, volume,
 time/date and other deterministic intents remain in the offline router. Local
-STT/TTS requires its optional engines/models. Offline reminders now report when
-no reminder was scheduled instead of claiming a nonexistent reminder exists.
+STT/TTS requires its optional engines/models. Tasks, notes and reminders also work
+offline with plain English phrases; an unclear time gets a question, not a guess.
+
+## Live control
+
+Press **Start live control** (or **Go live** on the floating panel) and talk or type while
+you work. The assistant shares the window you are using, listens, and acts in it until
+you press **End live control**. It asks for your agreement the first time.
+
+- **Steer it while it works.** Say "no, the other one" and it finishes the current step,
+  drops the rest and follows you. "Okay" or "thanks" does not interrupt it.
+- **See where it is going.** Its own pointer travels to each control; your mouse is left
+  alone except for real mouse clicks. Settings > Screen, privacy & appearance > Pointer
+  speed: Calm, Normal, Fast or Instant.
+- **Ask it to show you.** It can draw boxes, circles, arrows, underlines, text and free
+  lines, up to 8 at once. They leave when the window moves or another app comes forward,
+  or say "clear the drawings".
+- **Stop it.** The Stop button, Esc twice within a second while it acts, or Ctrl+Alt+F10
+  from any app.
+
+Live pictures (at most one a second, a limit of the Gemini Live service) are sent only to
+Gemini voice sessions; OpenAI, Claude and Ollama get one picture with each request.
+Risky actions still ask first, and nothing in live control changes that.
+
+## Planner, reminders and memory
+
+Open **Planner** at the top of the window, or ask: "add milk to my list", "what's left
+today?", "remind me every Monday at 9 to send the report", "cancel the dentist one",
+"what's my day?". Everything is stored in `%LOCALAPPDATA%\AssistantWorker\planner.json`.
+Reminders are Windows scheduled tasks, so they appear while the assistant is closed.
+Monthly reminders use days 1 to 28. Reminders set before this version still fire but
+are not listed.
+
+OpenAI, Claude and Ollama receive the date, your name and your saved facts, and resume
+the last ten exchanges after a restart, only with the same provider, server and model.
+Say "clear conversation history" or use the button in **Memory** to forget them.
+
+The briefing's weather sends your saved city to [Open-Meteo](https://open-meteo.com)
+(CC BY 4.0 data; its free service is for non-commercial use). Offline, or without a
+saved city, the briefing simply has no weather.
 
 The smoke-test mode below never starts microphone, network reasoning or screen
 sharing. A passing smoke test is not evidence of live cloud or microphone quality.
@@ -190,6 +231,10 @@ See the reproducible [Phase 2 benchmark summary](reports/phase2_summary.md),
 [after-measurement script](scripts/measure_phase2_after.py).
 
 ## Tests and build
+
+Every pull request is tested and built on Windows by GitHub (`.github/workflows/windows.yml`).
+Open the run under **Actions** and download **AssistantWorker-Setup** for the installer. It is
+not code-signed, so Windows SmartScreen asks before running it.
 
 ```powershell
 python -m pip install pytest

@@ -171,7 +171,7 @@ def test_stop_sharing_is_not_undone_by_apply(app, tmp_path):
     runtime = SimpleNamespace(
         screen=SimpleNamespace(scope=ScreenScope.WINDOW, policy=policy, clear=Mock()),
         stream=SimpleNamespace(enabled=False), set_scope=Mock(),
-        executor=SimpleNamespace(adapter=SimpleNamespace(point_clicks=False)))
+        executor=SimpleNamespace(adapter=SimpleNamespace(point_clicks=False, speed="Calm")))
     controls = SimpleNamespace(window=window, runtime=runtime, show_highlights=False,
                                governor=Mock(), set_reduce_motion=Mock())
     dialog = hidden(privacy_dialog.PrivacyDialog(
@@ -187,6 +187,7 @@ def test_stop_sharing_is_not_undone_by_apply(app, tmp_path):
     assert [call.args[0] for call in runtime.set_scope.call_args_list] == [ScreenScope.OFF, ScreenScope.OFF.value]
     controls.set_reduce_motion.assert_called_once_with(True)
     assert policy.excluded_processes == ("bank*",)
+    assert runtime.executor.adapter.speed == "Calm"
     window.deleteLater()
 
 

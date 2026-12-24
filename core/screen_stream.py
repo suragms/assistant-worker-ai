@@ -19,15 +19,22 @@ class ScreenStream:
     def __init__(self, screen):
         self.screen = screen
         self.enabled = False  # separate opt-in; sharing alone never streams
+        self.live = False     # live control: pictures until it ends, never saved as a setting
         self.detector = ScreenChangeDetector()
         self._generation = None
 
+    @property
+    def active(self) -> bool:
+        return self.enabled or self.live
+
     def interval(self, policy) -> float:
+        if self.live:
+            return self.MIN_INTERVAL
         return max(self.MIN_INTERVAL, policy.observation_interval_ms / 1000)
 
     def next_frame(self):
         """Return (jpeg_bytes, generation) for a changed screen, else None."""
-        if not self.enabled or self.screen.scope != ScreenScope.WINDOW:
+        if not self.active or self.screen.scope != ScreenScope.WINDOW:
             self.detector.reset()
             return None
         generation = self.screen.generation
