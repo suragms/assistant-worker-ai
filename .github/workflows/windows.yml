@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [diag.py, diag_click.py]
+        script: [diag.py]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 TERMINALS = {"windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "openconsole.exe"}
 
@@ -49,8 +50,11 @@ def click(point: tuple, button: str = "left", times: int = 1) -> None:
     down, up = ((win32con.MOUSEEVENTF_RIGHTDOWN, win32con.MOUSEEVENTF_RIGHTUP) if button == "right"
                 else (win32con.MOUSEEVENTF_LEFTDOWN, win32con.MOUSEEVENTF_LEFTUP))
     win32api.SetCursorPos(point)
-    for _ in range(times):
+    for number in range(times):
+        if number:
+            time.sleep(.03)  # clicks with the same time stamp count as two single clicks
         win32api.mouse_event(down, 0, 0)
+        time.sleep(.02)
         win32api.mouse_event(up, 0, 0)
 
 
@@ -61,7 +65,6 @@ def clipboard_stamp() -> int:
 
 
 def _with_clipboard(work):
-    import time
     import win32clipboard
     for attempt in range(5):  # another program may hold it for a moment
         try:
