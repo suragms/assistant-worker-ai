@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import io
 import os
 import time
+from core import input_keys
 from core.screen_context import Element, ScreenContext, ScreenScope
 
 
@@ -161,6 +162,9 @@ class WindowsContextProvider:
             if kind == "FocusWindow":
                 root.set_focus()
                 return
+            if kind in ("PressKey", "Hotkey") or (kind == "Copy" and element is None):
+                input_keys.send("^c" if kind == "Copy" else input_keys.sequence(kind, action.target_str))
+                return
             if element is None:
                 raise ValueError("An observed accessibility target is required.")
             control = next((c for e, c in self.walk(root, time.monotonic()+1.5)
@@ -170,6 +174,21 @@ class WindowsContextProvider:
                 raise RuntimeError("The control changed since observation. Nothing was clicked.")
             if kind == "ClickElement":
                 control.iface_invoke.Invoke()
+            elif kind in ("DoubleClickElement", "RightClickElement"):
+                left, top, right, bottom = element.bounds
+                point = ((left + right) // 2, (top + bottom) // 2)
+                import win32con
+                if win32gui.GetAncestor(win32gui.WindowFromPoint(point), win32con.GA_ROOT) != context.window_handle:
+                    raise RuntimeError("Another window covers that control. Nothing was clicked.")
+                input_keys.click(point, "right" if kind == "RightClickElement" else "left",
+                                 2 if kind == "DoubleClickElement" else 1)
+            elif kind == "Copy":
+                input_keys.set_clipboard(control.iface_value.CurrentValue if element.role == "Edit" else element.name)
+            elif kind == "Paste":
+                control.set_focus()
+                if not control.element_info.element.CurrentHasKeyboardFocus:
+                    raise RuntimeError("That field could not be focused. Nothing was pasted.")
+                input_keys.send("^v")
             elif kind == "SelectItem":
                 control.iface_selection_item.Select()
             elif kind in ("SetValue", "TypeText"):

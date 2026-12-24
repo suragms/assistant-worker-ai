@@ -45,7 +45,7 @@ class ActionExecutor:
 
     # Actions that need a resolved on-screen element before they can run.
     TARGETED = {"ClickElement", "DoubleClickElement", "RightClickElement", "SetValue",
-                "TypeText", "SelectItem", "ToggleElement", "Scroll"}
+                "TypeText", "SelectItem", "ToggleElement", "Scroll", "Copy", "Paste"}
     VERIFY_ATTEMPTS = 20
 
     def execute(self, action: AgentAction, approved: bool = False, expected_target: Any = None,
@@ -153,6 +153,9 @@ class ActionExecutor:
         detail = f"Target: {element.name if element else action.target_str}\n{action.reason}"
         if "destination" in action.arguments:
             detail += f"\nDestination: {action.arguments['destination']}"
+        extra = self.adapter.describe(action) if hasattr(self.adapter, "describe") else ""
+        if extra:
+            detail += f"\n{extra}"
         reply = confirm.request(action.action_id, action.type.value, detail, run_approved)
         return ActionResult(action.action_id, "confirmation",
                             f"This action requires human confirmation. {reply}")

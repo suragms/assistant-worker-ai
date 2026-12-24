@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 
+from core.providers import history
 from core.providers.base import ProviderError
 
 MAX_ROUNDS = 12
@@ -28,34 +29,51 @@ class ChatAgent:
         self.messages: list = []
         self._signature = None
         self._turns = 0
+        self._epoch = history.epoch
+        self._spoken: list = []           # [user, assistant] text pairs, for the next start
 
     def reset(self) -> None:
-        self.messages, self._turns = [], 0
+        self.messages, self._turns, self._spoken = [], 0, []
+
+    def _resume(self, provider, max_turns: int) -> None:
+        """Start again from the words of the last conversation with this provider."""
+        self.reset()
+        self._epoch = history.epoch
+        self._spoken = history.load(history.key_of(provider))[-max(1, max_turns // 2):]
+        for asked, answered in self._spoken:
+            self.messages += [provider.user_message(asked, None), {"role": "assistant", "content": answered}]
+        self._turns = len(self._spoken)
 
     async def ask(self, provider, text: str, tools: list, *, name="Assistant",
-                  image: bytes | None = None, max_turns: int = 40) -> str:
+                  image: bytes | None = None, max_turns: int = 40, context: str = "") -> str:
         if self.busy:
             raise ProviderError("Still working on the last request. Say \"stop\" to cancel it.")
         self.busy = True
         try:
             signature = (type(provider).__name__, provider.model, tuple(t["name"] for t in tools))
             # History is only ever appended to or dropped whole.
-            if signature != self._signature or self._turns >= max_turns:
-                self.reset()
+            if (signature != self._signature or self._turns >= max_turns
+                    or self._epoch != history.epoch):
+                self._resume(provider, max_turns)
                 self._signature = signature
             start = len(self.messages)
             try:
-                reply = await self._turn(provider, text, tools, name, image)
+                reply = await self._turn(provider, text, tools, name, image, context)
             except BaseException:
                 del self.messages[start:]  # never keep a tool call without its result
                 raise
             self._turns += 1
+            self._spoken = [*self._spoken, [text, reply or "Done."]][-history.MAX_TURNS:]
+            try:
+                history.save(history.key_of(provider), self._spoken, self._epoch)
+            except OSError:
+                pass  # the answer matters more than remembering it
             return reply
         finally:
             self.busy = False
 
-    async def _turn(self, provider, text, tools, name, image):
-        system = SYSTEM.format(name=name)
+    async def _turn(self, provider, text, tools, name, image, context):
+        system = SYSTEM.format(name=name) + (f"\n\n{context}" if context else "")
         offered = {t["name"] for t in tools}
         self.messages.append(provider.user_message(text, image))
         for _ in range(MAX_ROUNDS):

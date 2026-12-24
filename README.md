@@ -29,6 +29,9 @@ and the [repository audit / migration plan](docs/architecture-upgrade.md).
   with postcondition checks and password-field refusal.
 - Short-lived Downloads / newest PDF context, compact action history and optional
   temporary target highlights.
+- Verified key presses, shortcuts, double/right clicks, copy and paste.
+- Planner: tasks, notes and repeating reminders, by voice, typing or its own screen,
+  with a daily briefing ("What's my day?").
 - Existing cloud voice, local intent routing, memory, tray, reminders and plugins
   remain available subject to their installed providers and the migration guard.
 
@@ -129,8 +132,25 @@ Legacy and third-party plugins are not all migrated to this verifier.
 Gemini Live remains the cloud voice provider. Existing Automatic, Cloud Only and
 Offline Only modes and connection badges are retained. Local app launch, volume,
 time/date and other deterministic intents remain in the offline router. Local
-STT/TTS requires its optional engines/models. Offline reminders now report when
-no reminder was scheduled instead of claiming a nonexistent reminder exists.
+STT/TTS requires its optional engines/models. Tasks, notes and reminders also work
+offline with plain English phrases; an unclear time gets a question, not a guess.
+
+## Planner, reminders and memory
+
+Open **Planner** at the top of the window, or ask: "add milk to my list", "what's left
+today?", "remind me every Monday at 9 to send the report", "cancel the dentist one",
+"what's my day?". Everything is stored in `%LOCALAPPDATA%\AssistantWorker\planner.json`.
+Reminders are Windows scheduled tasks, so they appear while the assistant is closed.
+Monthly reminders use days 1 to 28. Reminders set before this version still fire but
+are not listed.
+
+OpenAI, Claude and Ollama receive the date, your name and your saved facts, and resume
+the last ten exchanges after a restart, only with the same provider, server and model.
+Say "clear conversation history" or use the button in **Memory** to forget them.
+
+The briefing's weather sends your saved city to [Open-Meteo](https://open-meteo.com)
+(CC BY 4.0 data; its free service is for non-commercial use). Offline, or without a
+saved city, the briefing simply has no weather.
 
 The smoke-test mode below never starts microphone, network reasoning or screen
 sharing. A passing smoke test is not evidence of live cloud or microphone quality.

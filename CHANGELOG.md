@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Planner screen, tasks and notes, usable by voice, typing and offline
+- Reminders can be listed, cancelled and repeated daily, on weekdays, weekly or monthly
+- "What's my day?" briefing with reminders, open tasks and weather
+- OpenAI, Claude and Ollama know the date and your saved facts, and resume the last conversation
+- Verified key presses, shortcuts, double-click, right-click, copy and paste
+
 ### Changed
 - Voice orb redrawn as a glass sphere whose horizon line shows listening, thinking and speaking by shape
 - Floating voice card, command bar (Ctrl+F9), on-screen marks, AI provider and privacy dialogs redesigned
@@ -14,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Reduce motion" now covers the orb, command bar, marks, switches and floating card
 
 ### Fixed
+- Two reminders for the same minute no longer replace each other
+- Reminder text keeps its apostrophes, ampersands and emoji, and is never run as code
 - Pressing Apply after "Stop sharing" no longer switches screen sharing back on
 - On-screen marks and action highlights now appear on PCs where Qt names the screen after its model
 

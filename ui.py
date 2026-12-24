@@ -2521,8 +2521,8 @@ class MemoryOverlay(_HudOverlay):
         rows = all_entries_for_ui()
 
         cap = QLabel(f"{len(rows)} stored facts — newest first. "
-                     f"Nothing here is sent anywhere; it lives in "
-                     f"memory/long_term.json on this machine.")
+                     f"Kept in memory/long_term.json on this machine. "
+                     f"The AI you chose sees them when it answers you.")
         cap.setWordWrap(True)
         cap.setFont(QFont("Segoe UI", 7))
         cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
@@ -2583,16 +2583,23 @@ class MemoryOverlay(_HudOverlay):
             self._lay.addWidget(scroll)
 
         close = QPushButton("CLOSE")
-        close.setFixedHeight(30)
-        close.setFont(QFont("Segoe UI", 9))
-        close.setCursor(Qt.CursorShape.PointingHandCursor)
-        close.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px; }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
+        forget_chat = QPushButton("CLEAR CONVERSATION HISTORY")
+        forget_chat.setToolTip("Forget the last chat with OpenAI, Claude or Ollama. "
+                               "Stored facts, tasks and notes are kept.")
+        for button in (forget_chat, close):
+            button.setFixedHeight(30)
+            button.setFont(QFont("Segoe UI", 9))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; }}
+                QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+            """)
+            self._lay.addWidget(button)
+        from core.providers import history
+        self._forget_chat_btn = forget_chat
+        forget_chat.clicked.connect(lambda _=False: forget_chat.setText(history.clear().split(". ")[0]))
         close.clicked.connect(self.hide)
-        self._lay.addWidget(close)
 
         self._settle(before)
         # …and again once Qt has polished the new children, because the size
@@ -5856,6 +5863,10 @@ class AssistantWorkerWindow(QMainWindow):
             self.on_audio_device_change()
 
     # ── Memory panel ─────────────────────────────────────────────────────────
+
+    def _open_planner(self):
+        from widgets.planner_dialog import open_planner
+        open_planner(self)
 
     def _open_memory_panel(self):
         ov = MemoryOverlay(parent=self.centralWidget())

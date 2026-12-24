@@ -4,10 +4,11 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from core.providers import build_provider, current_provider
+from core.providers import build_provider, context, current_provider
 from core.providers.base import ProviderError
 from core.providers.chat_agent import ChatAgent
 from memory.config_manager import load_api_keys
+from memory.memory_manager import load_memory
 
 # These only work inside a live Gemini session.
 SESSION_ONLY_TOOLS = {"screen_process"}
@@ -35,14 +36,16 @@ class ProviderBridge:
         if not self.agent.busy:
             self._generation = getattr(self.app, "_tool_generation", 0)
         try:
-            provider = build_provider(load_api_keys())
+            config = load_api_keys()
+            provider = build_provider(config)
             tools = [d for d in self.app._tool_declarations() if d["name"] not in SESSION_ONLY_TOOLS]
             from core.resource_governor import get_resource_governor
             policy = get_resource_governor().get_effective_policy()
             self.app.ui.set_state("THINKING")
             reply = await self.agent.ask(provider, text, tools, name=self.app._asst_name,
                                          image=await asyncio.to_thread(self._screen_picture),
-                                         max_turns=policy.history_turns)
+                                         max_turns=policy.history_turns,
+                                         context=context.build(config, await asyncio.to_thread(load_memory)))
         except asyncio.CancelledError:
             reply = "Stopped."
         except ProviderError as exc:

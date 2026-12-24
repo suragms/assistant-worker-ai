@@ -115,6 +115,7 @@ from memory.config_manager     import (
     get_tts_volume, get_voice_mode, save_voice_mode,
 )
 from core.offline_fallback        import OfflineFallbackManager
+from core.providers import history as chat_history
 from core.providers.bridge   import ProviderBridge, uses_other_provider
 from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
@@ -968,6 +969,9 @@ class AssistantWorkerLive:
             self.ui.set_transcript(f"{self._asst_name}: {local_reply}")
             if self._offline_active:
                 self._offline_voice.speak(local_reply, int(self._target_volume * 100))
+            return
+        if chat_history.is_clear_command(text):
+            self.ui.write_log(f"{self._asst_name}: {chat_history.clear()}")
             return
         if uses_other_provider():
             if self._wake_enabled and not self._awake:
