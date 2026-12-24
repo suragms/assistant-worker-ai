@@ -1097,6 +1097,14 @@ class AssistantWorkerLive:
         get_runtime().control("stop")
         self._offline_voice.cancel_speech()
         self._interrupted = True
+        self._cut_speech()
+        self.set_speaking(False)
+        if self._turn_done_event:
+            self._turn_done_event.clear()
+        self.ui.write_log("SYS: Interrupted — listening...")
+
+    def _cut_speech(self) -> None:
+        """Drop the audio that is still waiting to be played."""
         q = self.audio_in_queue
         if q:
             drained = 0
@@ -1108,7 +1116,6 @@ class AssistantWorkerLive:
                     break
             if drained:
                 print(f"[ASSISTANT] ✋ Interrupted — {drained} audio chunks discarded")
-        self.set_speaking(False)
         # Flush sounddevice hardware/OS buffer immediately so speech cuts off with zero hangover
         if self._out_stream:
             try:
@@ -1119,9 +1126,12 @@ class AssistantWorkerLive:
         # The words we were about to mouth are never going to be spoken now.
         self._visemes.reset()
         self._play_cursor = 0.0     # next batch starts a fresh timeline
-        if self._turn_done_event:
-            self._turn_done_event.clear()
-        self.ui.write_log("SYS: Interrupted — listening...")
+
+    def _caption(self, speaker: str, words: str) -> None:
+        """Show words while they are being spoken; empty words drop the line."""
+        show = getattr(getattr(self, "ui", None), "set_caption", None)
+        if show:
+            show(speaker, words)
 
     def speak(self, text: str):
         if not self._loop or not self.session:
@@ -1768,8 +1778,9 @@ class AssistantWorkerLive:
                             # out_buf had been flushed and emptied, the repeat
                             # sailed straight back in, which logged the answer
                             # twice AND made the avatar mouth it twice.
-                            if txt and not _is_repeat_chunk(txt, out_buf):
+                            if txt and not self._interrupted and not _is_repeat_chunk(txt, out_buf):
                                 out_buf.append(txt)
+                                self._caption("assistant", " ".join(out_buf))
                                 # Hand the words to the mouth as they arrive, so
                                 # the avatar can form the consonants the audio
                                 # alone cannot show. Pure string work — it adds
@@ -1783,9 +1794,15 @@ class AssistantWorkerLive:
                                 if heard.add(txt):
                                     get_runtime().begin_request()
                                 in_buf.append(txt)
+                                self._caption("you", " ".join(in_buf))
                                 if not self._agent_control_command(heard.text) and heard.is_correction:
                                     get_runtime().steer(heard.text)
                                 self._last_user_speech = time.monotonic()
+
+                        if getattr(sc, "interrupted", False):
+                            # The user started talking over the answer. The server has
+                            # dropped the rest of it, so what is queued here must go too.
+                            self._cut_speech()
 
                         if sc.turn_complete:
                             heard.end_turn()
@@ -1796,6 +1813,12 @@ class AssistantWorkerLive:
                             # flag and skip all further processing for that turn.
                             if self._interrupted:
                                 self._interrupted = False
+                                # These words are on screen already: keep what was said.
+                                if in_buf:
+                                    self.ui.write_log(f"You: {' '.join(in_buf)}")
+                                if out_buf:
+                                    self.ui.write_log(f"{self._asst_name}: {' '.join(out_buf)}…")
+                                self._caption("assistant", "")
                                 in_buf  = []
                                 out_buf = []
                                 self._visemes.reset()
@@ -1837,6 +1860,7 @@ class AssistantWorkerLive:
                                         "text": full_out,
                                         "ts": datetime.now().isoformat(),
                                     }))
+                            self._caption("assistant", "")  # a repeat that was not logged
                             out_buf = []
 
                             if self._vision_close_pending:

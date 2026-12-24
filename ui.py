@@ -921,7 +921,7 @@ class MetricBar(QWidget):
         finally:
             p.end()
 
-from widgets.conversation_log import LogWidget
+from widgets.conversation_log import ASSISTANT, YOU, LogWidget
 
 
 _FILE_ICONS = {
@@ -3209,6 +3209,7 @@ class AssistantWorkerWindow(QMainWindow):
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
     _transcript_sig = pyqtSignal(str)                  # live transcription text (thread-safe)
+    _caption_sig    = pyqtSignal(str, str)             # (who, words so far) while they are spoken
     _audio_sig      = pyqtSignal(float)
     _floating_sig   = pyqtSignal()
     _mode_sig       = pyqtSignal(object)               # online/offline/connecting/reconnecting mode badge (thread-safe)
@@ -3439,6 +3440,7 @@ class AssistantWorkerWindow(QMainWindow):
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
         self._transcript_sig.connect(self._apply_transcript)
+        self._caption_sig.connect(self._show_caption)
         self._mode_sig.connect(self._apply_mode)
         self._cam_stop = threading.Event()
 
@@ -4542,6 +4544,10 @@ class AssistantWorkerWindow(QMainWindow):
             sb = self._transcript_area.verticalScrollBar()
             if sb:
                 sb.setValue(sb.maximum())
+
+    def _show_caption(self, speaker: str, words: str):
+        """Words appear in the conversation while they are being spoken."""
+        self._log.set_live(YOU if speaker == "you" else ASSISTANT, words)
 
     def _apply_mode(self, mode: object):
         """Thread-safe slot: update cloud/offline mode indicator badge and tray tooltip."""
@@ -6351,6 +6357,10 @@ class AssistantWorkerUI:
     def set_transcript(self, text: str) -> None:
         """Thread-safe: append text to live transcription display in voice panel."""
         self._win._transcript_sig.emit(str(text))
+
+    def set_caption(self, speaker: str, words: str) -> None:
+        """Thread-safe: words so far from "you" or the "assistant"; empty words drop the line."""
+        self._win._caption_sig.emit(str(speaker), str(words))
 
     def set_cloud_mode(self, mode: bool | str, detail: str = "") -> None:
         """Thread-safe: update cloud/offline mode indicator badge."""

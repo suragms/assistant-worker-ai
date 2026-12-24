@@ -5,6 +5,9 @@ from PyQt6.QtWidgets import QApplication
 SPACING = (4, 8, 12, 16, 24, 32)
 RADII = (8, 12, 16, 24)
 TYPOGRAPHY = {"caption": 9, "body": 11, "bodyStrong": 11, "title": 16, "display": 24}
+# Windows 11 has cuts of Segoe for small and for large text; Windows 10 falls back.
+TEXT_FONT = ["Segoe UI Variable Text", "Segoe UI"]
+DISPLAY_FONT = ["Segoe UI Variable Display", "Segoe UI"]
 
 class C:
     BG        = "#111318"
