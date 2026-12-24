@@ -147,6 +147,7 @@ app.exec()
             assert hidden_from.value == 0x11
         colours = {colour for _, colour in ImageGrab.grab(bbox=outer).convert("RGB").getcolors(1 << 24)}
         assert QColor(C.PRI).getRgb()[:3] not in colours, "it must not show up in the assistant's own pictures"
+        frame._watch.stop()  # from here on it looks only when the test tells it to
         win32gui.MoveWindow(shared, 260, 200, 460, 320, True)
         time.sleep(.3)
         frame._look()
