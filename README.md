@@ -232,6 +232,10 @@ See the reproducible [Phase 2 benchmark summary](reports/phase2_summary.md),
 
 ## Tests and build
 
+Every pull request is tested and built on Windows by GitHub (`.github/workflows/windows.yml`).
+Open the run under **Actions** and download **AssistantWorker-Setup** for the installer. It is
+not code-signed, so Windows SmartScreen asks before running it.
+
 ```powershell
 python -m pip install pytest
 python -m pytest -q

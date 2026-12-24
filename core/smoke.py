@@ -18,6 +18,10 @@ def smoke_test(runtime_factory=None):
     ui.set_cloud_mode("OFFLINE")
     registry = discover_actions(resource_path("actions"), logger=lambda message: None, lazy=True)
     assert "desktop_agent" in registry.names(), "Desktop agent missing from bundle"
+    from core import live_speech, planner, planner_commands, pointer, weather  # noqa: F401 - must be in the bundle
+    from widgets import agent_pointer, planner_dialog  # noqa: F401
+    listed = registry.run("planner", {"action": "list_tasks"})
+    assert "task" in listed.lower() and "failed" not in listed.lower(), f"Planner does not run: {listed}"
     assert get_runtime().screen.scope.value == "SCREEN OFF"
     result = {"ui": True, "desktop_agent": True, "screen": "off", "voice_started": False,
               "runtime_constructed": runtime is not None}
