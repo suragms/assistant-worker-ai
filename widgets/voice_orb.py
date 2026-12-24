@@ -24,6 +24,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QWidget, QSizePolicy
 from theme import C
+from widgets.lifetime import when_gone
 
 # Noise floor: audio levels below this are treated as silence
 _NOISE_FLOOR = 0.04
@@ -105,7 +106,7 @@ class VoiceOrbWidget(QWidget):
                 if widget is not None:
                     widget._policy_changed.emit()
             governor.add_listener(changed)
-            self.destroyed.connect(lambda: governor.remove_listener(changed))
+            when_gone(self, governor.remove_listener, changed)
         except Exception:
             pass
 

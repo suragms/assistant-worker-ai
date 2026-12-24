@@ -6202,9 +6202,15 @@ def _delete_window(window_ref) -> None:
         sip.delete(window)
 
 
+# Held until Python exits. Releasing the application object makes PyQt free every open
+# window at once, which can crash on Windows; at exit _delete_window has run by then.
+_application = None
+
+
 class AssistantWorkerUI:
     def __init__(self, face_path: str, size=None):
-        self._app = QApplication.instance() or QApplication(sys.argv)
+        global _application
+        _application = self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
         from core.paths import get_icon_path
         icon_path = str(get_icon_path())

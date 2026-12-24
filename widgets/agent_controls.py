@@ -14,6 +14,7 @@ from core.takeover import InputWatcher
 from core.screen_context import ScreenScope
 from widgets import motion
 from widgets.command_bar import CommandBar
+from widgets.lifetime import when_gone
 from widgets.privacy_dialog import SCOPES, PrivacyDialog
 from widgets.ui_kit import label, paint_card, push, sheet
 from widgets.voice_orb import VoiceOrbWidget as VoiceSurface
@@ -23,6 +24,11 @@ from widgets.agent_pointer import AgentPointer
 from widgets.annotation_overlay import MarkBoard
 
 STOP_CHORD = ("ctrl", "alt", "f10")
+
+
+def _forget(listeners, listener):
+    if listener in listeners:
+        listeners.remove(listener)
 
 
 def button(text, callback, parent=None):
@@ -163,10 +169,15 @@ class AgentControls(QObject):
         super().__init__(window)
         self.window = window
         self.runtime = get_runtime()
-        self._runtime_listener = self.update_received.emit
-        self.runtime.listeners.append(self._runtime_listener)
         runtime_ref = self.runtime
         own = weakref.ref(self)
+
+        def pass_on(event):
+            controller = own()
+            if controller is not None:
+                controller.update_received.emit(event)
+        self._runtime_listener = pass_on
+        self.runtime.listeners.append(pass_on)
 
         def stop_now():
             """From any thread: end the task at once, then silence the voice on the Qt thread."""
@@ -222,14 +233,9 @@ class AgentControls(QObject):
         window.destroyed.connect(self.command_bar.deleteLater)
         # Keep the controller independent when the main window is minimized,
         # while still releasing both top-level tools with their owning window.
-        floating, highlight = self.floating, self.highlight
-        runtime, listener = self.runtime, self._runtime_listener
-        def detach_listener():
-            if listener in runtime.listeners:
-                runtime.listeners.remove(listener)
-        self.destroyed.connect(detach_listener)
-        window.destroyed.connect(floating.deleteLater)
-        window.destroyed.connect(highlight.deleteLater)
+        when_gone(self, _forget, self.runtime.listeners, self._runtime_listener)
+        window.destroyed.connect(self.floating.deleteLater)
+        window.destroyed.connect(self.highlight.deleteLater)
         window.destroyed.connect(self.pointer.deleteLater)
         self.show_highlights = False
         self.timer = QTimer(self)
@@ -252,8 +258,7 @@ class AgentControls(QObject):
                 controller.policy_received.emit(policy)
         self._policy_listener = changed
         self.governor.add_listener(self._policy_listener)
-        governor = self.governor
-        self.destroyed.connect(lambda: governor.remove_listener(changed))
+        when_gone(self, self.governor.remove_listener, changed)
         self.apply_policy(self.governor.get_effective_policy())
         self.governor.start_monitoring()
         preferences = QSettings("AssistantWorker", "DesktopAgent")
@@ -290,8 +295,7 @@ class AgentControls(QObject):
         self.runtime.screen.set_scope(ScreenScope.OFF)
         if self.runtime._events:
             self.runtime._events.stop()
-        if self._runtime_listener in self.runtime.listeners:
-            self.runtime.listeners.remove(self._runtime_listener)
+        _forget(self.runtime.listeners, self._runtime_listener)
         self.floating.hide()
         self.highlight.hide()
         self.marks.clear()

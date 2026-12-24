@@ -422,6 +422,50 @@ def test_floating_controller_survives_minimize_and_releases_listeners():
     assert (len(governor._listeners), len(runtime.listeners)) == before
 
 
+def test_windows_freed_by_the_garbage_collector_do_not_crash_python():
+    code = """
+import gc
+from PyQt6.QtWidgets import QApplication
+from core.agent_runtime import get_runtime
+from core.paths import FACE_MODEL_PATH
+from core.resource_governor import get_resource_governor
+from ui import AssistantWorkerUI
+app = QApplication([])
+governor, runtime = get_resource_governor(), get_runtime()
+before = len(governor._listeners), len(runtime.listeners)
+def open_window():
+    ui = AssistantWorkerUI(str(FACE_MODEL_PATH))
+    ui._win._agent_controls.shutdown()
+    assert (len(governor._listeners), len(runtime.listeners)) != before
+for _ in range(3):
+    open_window()
+    gc.collect()
+    app.processEvents()
+gc.collect()
+print("released" if (len(governor._listeners), len(runtime.listeners)) == before else "still listening")
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[-1] == "released"
+
+
+def test_application_object_outlives_the_code_that_opened_the_window():
+    # Releasing it frees every open window at once, which can crash Python on Windows.
+    code = """
+from PyQt6.QtWidgets import QApplication
+from core.paths import FACE_MODEL_PATH
+from ui import AssistantWorkerUI
+def open_window():
+    ui = AssistantWorkerUI(str(FACE_MODEL_PATH))
+    ui._win._agent_controls.shutdown()
+open_window()
+print("kept" if QApplication.instance() else "released")
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[-1] == "kept"
+
+
 def test_local_speech_cancellation_stays_on_owner_thread():
     from core.offline_fallback import OfflineFallbackManager
     manager = OfflineFallbackManager()
