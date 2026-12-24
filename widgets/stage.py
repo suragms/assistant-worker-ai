@@ -48,6 +48,7 @@ class Stage(QWidget):
     """`body` holds the conversation; it is shown from the first word on."""
 
     chosen = pyqtSignal(str, bool)  # an idea in words, and whether it is complete or only a beginning
+    went_down = pyqtSignal()        # the line lies under a conversation from now on
     _planned = pyqtSignal()         # the planner changed, on whichever thread
 
     def __init__(self, body, parent=None):
@@ -129,16 +130,24 @@ class Stage(QWidget):
     def docked(self):
         return self._docked
 
+    def strip(self):
+        """Height at the lower end that belongs to the line and a task, under a conversation."""
+        return _STRIP + _TASK_ROW if self._docked else 0
+
     def paintEvent(self, _event):
         """The opening waits for the first moment that something of it can be seen."""
         if not self._started:
             self._started = True
             QTimer.singleShot(0, self.open)
 
+    def hold(self):
+        """Something else comes first; the opening waits for `open`."""
+        self._started = True
+
     def open(self):
         """The launch: the line draws itself, the orb lights, then the words settle."""
         self._started = True
-        if not self._docked:
+        if not self._docked and not self._opened:
             self._play(_OPENING, lambda value: setattr(self, "_opened", value), linear=True)
 
     def dock(self):
@@ -150,6 +159,7 @@ class Stage(QWidget):
         self.body.show()
         self.body.lower()
         self._play(_DOCKING, lambda value: setattr(self, "_down", value))
+        self.went_down.emit()
 
     def _play(self, milliseconds, move, linear=False):
         def step(value):

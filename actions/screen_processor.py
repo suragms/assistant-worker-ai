@@ -11,9 +11,10 @@ from __future__ import annotations
 import io
 import json
 import sys
-from pathlib import Path
 
 import numpy as np
+
+from memory import config_manager as settings
 
 try:
     import cv2
@@ -35,28 +36,16 @@ except ImportError:
     _PIL = False
 
 
-def _base_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).parent
-    return Path(__file__).resolve().parent.parent
-
-
-_BASE        = _base_dir()
-_CONFIG_PATH = _BASE / "config" / "api_keys.json"
-
-
 def _load_config() -> dict:
-    try:
-        return json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    return settings.load_api_keys()
 
 
 def _save_config_key(key: str, value) -> None:
     try:
-        cfg = _load_config()
+        # The keys are in the same file: one that cannot be read must not be written either.
+        cfg = json.loads(settings.CONFIG_FILE.read_text(encoding="utf-8"))
         cfg[key] = value
-        _CONFIG_PATH.write_text(json.dumps(cfg, indent=4), encoding="utf-8")
+        settings.CONFIG_FILE.write_text(json.dumps(cfg, indent=4), encoding="utf-8")
     except Exception as e:
         print(f"[Vision] ⚠️  Could not save config key '{key}': {e}")
 

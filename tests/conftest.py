@@ -19,6 +19,15 @@ def application():
     yield QApplication.instance() or QApplication(sys.argv[:1])
 
 
+@pytest.fixture(autouse=True)
+def nothing_left(application):
+    """What a test asked to be deleted is gone before the next one counts anything."""
+    yield
+    if application is not None:
+        from PyQt6.QtCore import QEvent
+        application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.fixture
 def app():
     """The application with motion on, as a user has it."""
@@ -40,7 +49,6 @@ def stored(tmp_path):
 @pytest.fixture
 def ui(app, stored, monkeypatch):
     """The whole main window, set up and without animations."""
-    from PyQt6.QtCore import QEvent
     from core.paths import FACE_MODEL_PATH
     from ui import AssistantWorkerUI, AssistantWorkerWindow
     from widgets import motion
@@ -54,4 +62,3 @@ def ui(app, stored, monkeypatch):
     shown._win._is_quitting = True
     shown._win.close()
     shown._win.deleteLater()
-    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)

@@ -670,7 +670,7 @@ class AssistantWorkerLive:
                 owner._wake_detector.feed(np.frombuffer(pcm, dtype=np.int16))
         self._offline_voice = OfflineVoiceService(
             self._offline_mgr, offline_text,
-            lambda message, ui=ui: ui.write_log(f"Offline voice: {message}"),
+            lambda message, ui=ui: ui.write_log(message),
             can_listen,
             self.ui.set_audio_level,
             feed_wake,
@@ -687,6 +687,11 @@ class AssistantWorkerLive:
                 if method:
                     method(keep_context=False, reason="AI provider")
             window.on_ai_provider_changed = provider_changed
+            def plugins_changed():
+                method = reconnect()
+                if method:
+                    method(keep_context=True, reason="plugins")
+            window.on_plugins_changed = plugins_changed
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
 
         # ── Session resumption ─────────────────────────────────────────
@@ -944,7 +949,7 @@ class AssistantWorkerLive:
             if self._loop and self._loop.is_running():
                 asyncio.run_coroutine_threadsafe(self._start_dashboard(), self._loop)
             self.ui.write_log(
-                "Control from your phone is starting. Open it again in a moment."
+                "Control from your phone is starting."
             )
             return None
         key    = self._dashboard.new_key()
@@ -2463,11 +2468,17 @@ class AssistantWorkerLive:
         self._dashboard_starting = True
         try:
             from dashboard.server import DashboardServer
-            self._dashboard = DashboardServer()
-            self._dashboard.set_connect_callback(self._on_phone_connected)
-            self._dashboard_tasks = [asyncio.create_task(self._dashboard.serve()),
-                                     asyncio.create_task(self._process_dashboard_commands())]
-            self.ui.write_log("Control from your phone is ready. Open it in the settings to connect.")
+            server = DashboardServer()
+            server.set_connect_callback(self._on_phone_connected)
+            serving = asyncio.create_task(server.serve())
+            self._dashboard_tasks = [serving]
+            while not server.running():  # until then neither its address nor its certificate is certain
+                if serving.done():
+                    raise serving.exception() or RuntimeError("It ended right after the start.")
+                await asyncio.sleep(.05)
+            self._dashboard = server
+            self._dashboard_tasks.append(asyncio.create_task(self._process_dashboard_commands()))
+            self.ui.phone_control_ready()
         except ImportError as exc:
             self._dashboard = None
             print(f"[Dashboard] {exc}")
@@ -2549,9 +2560,14 @@ class AssistantWorkerLive:
                     if not getattr(self, "_briefing_done", False):
                         self._briefing_done = True
                         asyncio.create_task(self._send_startup_briefing())
+                    self._reconnect_event.clear()
                     while not self._stopped.is_set() and (
                             get_voice_mode() == "offline" or uses_other_provider()):
-                        await asyncio.sleep(1.0)
+                        try:
+                            await asyncio.wait_for(self._reconnect_event.wait(), 1.0)
+                            break  # another microphone, speech model or provider: start again with it
+                        except TimeoutError:
+                            pass
                     await self._stop_offline_voice()
                     self._offline_active = False
                     continue

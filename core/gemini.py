@@ -65,20 +65,13 @@ THE LADDER, MEASURED
 from __future__ import annotations
 
 from core.genai_provider import get_genai, get_genai_types
+from memory.config_manager import load_api_keys
 
 import asyncio
 import json
 import sys
 import time
 import threading
-from pathlib import Path
-
-if getattr(sys, "frozen", False):
-    _BASE = Path(sys.executable).parent
-else:
-    _BASE = Path(__file__).resolve().parent.parent
-
-_KEY_FILE = _BASE / "config" / "api_keys.json"
 
 # Ladders, tried left to right. Change a model HERE and the whole app follows.
 FAST = "fast"      # short classification, extraction, one-line decisions
@@ -208,9 +201,6 @@ _ONE_SHOT_SYSTEM = (
 DEFAULT_TIMEOUT_MS = 10_000
 MIN_TIMEOUT_MS = 10_000
 
-_key_lock = threading.Lock()
-_cached_key: str | None = None
-
 # A rung that answered 429 is out of quota, and on the free tier it will stay
 # that way for a while. Retrying it on every single call is a wasted round trip
 # in front of every request the assistant makes — measured on this key, the
@@ -297,18 +287,9 @@ def _cooling(model: str) -> bool:
         return False
 
 
-def api_key(refresh: bool = False) -> str:
-    """The Gemini key from config/api_keys.json. Cached; never raises."""
-    global _cached_key
-    with _key_lock:
-        if _cached_key is not None and not refresh:
-            return _cached_key
-        try:
-            data = json.loads(_KEY_FILE.read_text(encoding="utf-8"))
-            _cached_key = str(data.get("gemini_api_key") or "")
-        except Exception:
-            _cached_key = ""
-        return _cached_key
+def api_key() -> str:
+    """The Gemini key from the settings. Read each time, because it can be changed; never raises."""
+    return str(load_api_keys().get("gemini_api_key") or "")
 
 
 def client(timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = ""):

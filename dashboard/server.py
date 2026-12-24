@@ -35,6 +35,8 @@ try:
 except Exception:
     pass
 
+from core.paths import CONFIG_DIR, resource_path
+
 import sys as _sys
 def _get_base_dir() -> Path:
     if getattr(_sys, "frozen", False):
@@ -42,7 +44,8 @@ def _get_base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 BASE_DIR    = _get_base_dir()
-STATIC_DIR  = BASE_DIR / "dashboard" / "static"
+STATIC_DIR  = resource_path("dashboard/static")
+CERTS_DIR   = CONFIG_DIR / "certs"
 PORT        = 8000
 MAX_UPLOAD_MB = 500
 
@@ -69,7 +72,7 @@ UPLOADS_DIR = _make_uploads_dir()
 def _get_gemini_key() -> str | None:
     try:
         import json as _json
-        with open(BASE_DIR / "config" / "api_keys.json", "r", encoding="utf-8") as f:
+        with open(CONFIG_DIR / "api_keys.json", "r", encoding="utf-8") as f:
             return _json.load(f).get("gemini_api_key")
     except Exception:
         return None
@@ -369,18 +372,11 @@ def _local_ip() -> str:
 
 
 def _get_cert_paths() -> tuple[Path, Path]:
-    certs = BASE_DIR / "config" / "certs"
-    aw_key, aw_crt = certs / "assistantworker.key", certs / "assistantworker.crt"
-    j_key, j_crt = certs / "jarvis.key", certs / "jarvis.crt"
-    if aw_key.exists() and aw_crt.exists():
-        return aw_key, aw_crt
-    if j_key.exists() and j_crt.exists():
-        return j_key, j_crt
-    return aw_key, aw_crt
+    return CERTS_DIR / "assistantworker.key", CERTS_DIR / "assistantworker.crt"
 
 
 def _ensure_certs() -> bool:
-    certs = BASE_DIR / "config" / "certs"
+    certs = CERTS_DIR
     key_p, crt_p = _get_cert_paths()
     if key_p.exists() and crt_p.exists():
         return True
@@ -462,6 +458,8 @@ def _read(name: str) -> str:
 class DashboardServer:
 
     def __init__(self):
+        if not _DEPS_OK:
+            raise ImportError("fastapi and uvicorn are not installed")
         self._ip                          = _local_ip()
         self._tokens: set[str]            = set()
         self._token_keys: dict[str, str]  = {}   # auth_token → session_key
@@ -478,6 +476,11 @@ class DashboardServer:
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
         self.app                          = self._build_app()
+        self._server = self._alias        = None
+
+    def running(self) -> bool:
+        """The phone can connect now."""
+        return self._server is not None and self._server.started
 
     # ── one-time key management ───────────────────────────────────────────
 
@@ -499,9 +502,7 @@ class DashboardServer:
 
     def get_manual_url(self) -> str:
         """URL for manual browser entry. When HTTPS active, points to alias port (also HTTPS)."""
-        if self._ssl_enabled():
-            return f"{self._ip}:{PORT + 1}"
-        return f"{self._ip}:{PORT}"
+        return f"{self._ip}:{PORT + 1 if self._alias is not None and self._alias.started else PORT}"
 
     def _aes_key(self, session_key: str) -> bytes:
         if session_key not in self._aes_cache:
@@ -857,14 +858,13 @@ class DashboardServer:
             ssl_keyfile=str(ssl_key), ssl_certfile=str(ssl_cert),
         )
         print(f"[Dashboard] Manual entry:  {self._ip}:{PORT + 1}  (type in browser, accept cert once)")
-        await uvicorn.Server(cfg).serve()
+        self._alias = uvicorn.Server(cfg)
+        try:
+            await self._alias.serve()
+        except SystemExit:  # see serve()
+            print(f"[Dashboard] Port {PORT + 1} is taken; only port {PORT} is served.")
 
     async def serve(self) -> None:
-        if not _DEPS_OK:
-            print("[Dashboard] fastapi/uvicorn not installed — dashboard disabled.")
-            print("[Dashboard] Run:  pip install fastapi 'uvicorn[standard]' cryptography")
-            return
-
         _ensure_crypto_js()
 
         # Firewall setup runs in a thread — uvicorn starts immediately,
@@ -879,7 +879,7 @@ class DashboardServer:
         ssl_key, ssl_cert = _get_cert_paths()
 
         if use_ssl:
-            asyncio.create_task(self._serve_alias())
+            self._alias_task = asyncio.create_task(self._serve_alias())  # kept, or it may be collected
 
         cfg = uvicorn.Config(
             self.app, host="0.0.0.0", port=PORT, log_level="warning",
@@ -888,5 +888,8 @@ class DashboardServer:
 
         proto = "https" if use_ssl else "http"
         print(f"[Dashboard] {proto}://{self._ip}:{PORT}")
-        print("[Dashboard] Press 'Remote Control' in Assistant Worker to get the QR code.")
-        await uvicorn.Server(cfg).serve()
+        self._server = uvicorn.Server(cfg)
+        try:
+            await self._server.serve()
+        except SystemExit:  # uvicorn's answer to a taken port. It would end the assistant's voice as well.
+            raise OSError(f"Another program is using port {PORT}.") from None

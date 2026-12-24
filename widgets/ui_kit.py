@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
 from theme import C, qcol
 from widgets import motion
@@ -107,6 +107,22 @@ def field(layout, text, editor, hint=""):
     if hint:
         layout.addWidget(label(hint, "hint"))
     return editor
+
+
+def sealed(editor):
+    """`editor` with a button that shows what was typed, for keys and passwords."""
+    editor.setEchoMode(QLineEdit.EchoMode.Password)
+    show = push("Show", lambda: None)
+    show.setCheckable(True)
+    show.setAccessibleName("Show what you typed")
+
+    def reveal(on):
+        editor.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
+        show.setText("Hide" if on else "Show")
+    show.toggled.connect(reveal)
+    layout = row(editor, show)
+    layout.setStretch(0, 1)
+    return layout
 
 
 def row(*widgets, stretch_first=False):

@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (QButtonGroup, QDialog, QLineEdit, QRadioButton, QSt
 from core.providers import NAMES, current_provider, ollama_allowed
 from memory.config_manager import load_api_keys, save_ai_settings
 from theme import C
-from widgets.ui_kit import field, ink_on, label, push, row, sheet
+from widgets.ui_kit import field, ink_on, label, push, row, sealed, sheet
 
 # provider: (what to expect, key setting or "", [(label, setting, placeholder)])
 PROVIDERS = {
@@ -79,6 +79,7 @@ class ProviderDialog(QDialog):
         super().__init__(parent)
         self.on_change = on_change
         config = load_api_keys()
+        self.has_gemini = bool(config.get("gemini_api_key")) or config.get("voice_mode") == "offline"
         self.setWindowTitle("AI provider")
         self.setMinimumWidth(500)
         self.setStyleSheet(sheet())
@@ -110,34 +111,26 @@ class ProviderDialog(QDialog):
         save = push("Save", self.save, "primary")
         save.setDefault(True)
         layout.addLayout(row(push("Cancel", self.reject), save, stretch_first=True))
-        self.rows[current_provider(config)].setChecked(True)
+        chosen = self.rows[current_provider(config)]
+        chosen.setChecked(True)
+        chosen.setFocus()
 
     def _page(self, config, key, secret, saved, settings):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        if key == "gemini":
-            layout.addWidget(label("Its key is set during setup, so there is nothing to fill in here.", "hint"))
-        elif secret:
+        if secret:
             editor = QLineEdit()
-            editor.setEchoMode(QLineEdit.EchoMode.Password)
             editor.setPlaceholderText("Saved. Leave empty to keep it" if saved else "Paste your key")
             layout.addWidget(label("API key"))
             editor.setAccessibleName(f"{NAMES[key]} API key")
-            show = push("Show", lambda: None)
-            show.setCheckable(True)
-            show.setAccessibleName("Show the key you typed")
-
-            def reveal(on):
-                editor.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
-                show.setText("Hide" if on else "Show")
-            show.toggled.connect(reveal)
-            line = row(editor, show)
-            line.setStretch(0, 1)
-            layout.addLayout(line)
+            layout.addLayout(sealed(editor))
             layout.addSpacing(6)
             self.fields[secret] = editor
+        if key == "gemini" and config.get("voice_mode") == "offline":
+            layout.addWidget(label("The voice is set to offline only. You can change that under "
+                                   "Microphone and speakers.", "hint"))
         for caption, name, placeholder in settings:
             editor = QLineEdit(str(config.get(name, "")))
             editor.setPlaceholderText(placeholder)
@@ -169,10 +162,13 @@ class ProviderDialog(QDialog):
 
     def save(self):
         values = {name: edit.text().strip() for name, edit in self.fields.items()}
-        for name in ("openai_api_key", "anthropic_api_key"):
+        values["ai_provider"] = self.provider()
+        for name in ("gemini_api_key", "openai_api_key", "anthropic_api_key"):
             if not values[name]:
                 del values[name]  # keep the stored key
-        values["ai_provider"] = self.provider()
+        if values["ai_provider"] == "gemini" and not (self.has_gemini or "gemini_api_key" in values):
+            self._fail("Paste a Gemini key first.")
+            return
         if values["ai_provider"] == "ollama" and not ollama_allowed(values["ollama_url"]):
             self._fail("A local model does not fit in this PC's memory. Enter the address of an Ollama "
                        "server on another computer, or choose a cloud provider.")
@@ -187,7 +183,9 @@ class ProviderDialog(QDialog):
             self.on_change()
 
 
-def open_ai_provider_dialog(parent, on_change=None) -> None:
+def open_ai_provider_dialog(parent, on_change=None) -> bool:
+    """True when something was chosen and saved."""
     dialog = ProviderDialog(parent, on_change)
-    dialog.exec()
+    saved = dialog.exec() == QDialog.DialogCode.Accepted
     dialog.deleteLater()
+    return saved

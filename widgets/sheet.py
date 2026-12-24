@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from theme import C
 from widgets import motion
@@ -23,13 +23,14 @@ class Sheet(QWidget):
 
     closed = pyqtSignal()
 
-    def __init__(self, parent, title, hint="", width=440, corner=None, closable=True):
+    def __init__(self, parent, title, hint="", width=440, corner=None, closable=True, edge=None):
         super().__init__(parent)
         self.hide()
         self._wide, self._corner = width, corner  # corner: (right, top) for a menu under a button
-        self.closable = closable
+        self.closable, self.edge = closable, edge  # edge: a colour for its outline
+        self.first, self.primary = None, None  # what has the keyboard first; the button that Enter presses
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # it has the keyboard until Tab moves on
-        self._shown, self._animation, self._before = 1.0, None, None
+        self._shown, self._animation, self._had_focus = 1.0, None, None
         self.setAccessibleName(title)
         self.setStyleSheet(sheet() + "QScrollArea, QWidget#page { background: transparent; }")
         self._cross = None
@@ -43,7 +44,7 @@ class Sheet(QWidget):
         self.title.setWordWrap(True)
         head.addWidget(self.title, stretch=1)
         if closable:
-            self._cross = IconButton("close", "Close", self.dismiss, size=30)
+            self._cross = IconButton("close", "Close", self.leave, size=30)
             self._cross.quiet = True
             head.addWidget(self._cross, alignment=Qt.AlignmentFlag.AlignTop)
         layout.addLayout(head)
@@ -54,7 +55,7 @@ class Sheet(QWidget):
         self.page = QWidget()
         self.page.setObjectName("page")
         self.body = QVBoxLayout(self.page)
-        self.body.setContentsMargins(22, 2, 22, 18)
+        self.body.setContentsMargins(22, 2 if hint else 8, 22, 18)
         self.body.setSpacing(8)
         if hint:
             self.body.addWidget(label(hint, "hint"))
@@ -66,18 +67,19 @@ class Sheet(QWidget):
         self.footer = QHBoxLayout()
         self.footer.setSpacing(8)
         layout.addLayout(self.footer)
-        parent.installEventFilter(self)
+        if parent is not None:
+            parent.installEventFilter(self)
         self.page.installEventFilter(self)
 
     # ── Coming and going ─────────────────────────────────────────────────────
 
     def open(self):
-        self._before = QApplication.focusWidget()
+        self._had_focus = QApplication.focusWidget()
         self.setGeometry(self.parentWidget().rect())
         self.show()
         self.raise_()
         self._place()
-        self.setFocus()
+        (self.first or self).setFocus()
 
         def step(value):
             self._shown = value
@@ -90,6 +92,11 @@ class Sheet(QWidget):
     def _arrived(self):
         self._animation = None
 
+    def leave(self):
+        """What the cross, Esc and a press beside the card do."""
+        if self.closable:
+            self.dismiss()
+
     def dismiss(self):
         """Close it. What had the keyboard before gets it back."""
         if self.isHidden():
@@ -98,8 +105,8 @@ class Sheet(QWidget):
         self._animation = None
         self.hide()
         try:
-            if self._before is not None and self._before.isVisible():
-                self._before.setFocus()
+            if self._had_focus is not None and self._had_focus.isVisible():
+                self._had_focus.setFocus()
         except RuntimeError:
             pass  # that widget is gone
         self.closed.emit()
@@ -108,15 +115,17 @@ class Sheet(QWidget):
     # ── Layout ───────────────────────────────────────────────────────────────
 
     def eventFilter(self, watched, event):
-        if watched is self.parentWidget() and event.type() == QEvent.Type.Resize and self.isVisible():
+        if self.isHidden():  # but not while only the window around it is not shown yet
+            pass
+        elif watched is self.parentWidget() and event.type() == QEvent.Type.Resize:
             self.setGeometry(watched.rect())
             self._place()
-        elif watched is self.page and event.type() == QEvent.Type.LayoutRequest and self.isVisible():
+        elif watched is self.page and event.type() == QEvent.Type.LayoutRequest:
             self._place()
         return super().eventFilter(watched, event)
 
     def _place(self):
-        self.footer.setContentsMargins(22, 4, 22, 20 if self.footer.count() else 0)
+        self.footer.setContentsMargins(22, 4, 26, 20 if self.footer.count() else 0)  # 4: beside the scroll bar
         wide = max(200, min(self._wide, self.width() - 2 * _EDGE))
         page = self.body.heightForWidth(wide) if self.body.hasHeightForWidth() else self.body.sizeHint().height()
         around = self.card.layout()
@@ -138,18 +147,27 @@ class Sheet(QWidget):
             if not self._corner:
                 light = QColor(C.BG).lightnessF() > .5
                 painter.fillRect(self.rect(), QColor(23, 33, 48, 92) if light else QColor(4, 6, 10, 150))
-            paint_card(painter, QRectF(self.card.geometry()), 18)
+            paint_card(painter, QRectF(self.card.geometry()), 18, self.edge)
         finally:
             painter.end()
 
     # ── Mouse and keyboard stay inside ───────────────────────────────────────
 
     def mousePressEvent(self, event):
-        if self.closable and not self.card.geometry().contains(event.position().toPoint()):
-            self.dismiss()
+        if not self.card.geometry().contains(event.position().toPoint()):
+            self.leave()
 
     def wheelEvent(self, event):
         event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() not in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            super().keyPressEvent(event)
+            return
+        now = QApplication.focusWidget()
+        button = now if isinstance(now, QAbstractButton) else self.primary
+        if button is not None and button.isEnabled():
+            button.click()
 
     def _stops(self):
         """What the Tab key visits, in order. The way out comes last."""
