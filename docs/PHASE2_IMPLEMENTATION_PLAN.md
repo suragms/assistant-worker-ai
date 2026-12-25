@@ -117,19 +117,19 @@ packaged app itself).
 
 ### Task 5: Outside text is data (SEC-01, 18)
 
-**Files:** create `core/untrusted.py`, `tests/test_untrusted.py`; modify
+**Files:** create `core/untrusted.py`, `tests/test_outside_text.py`; modify
 `main.py`, `core/prompt.txt`, `core/confirm.py`, `core/legacy_policy.py`.
 
 **Interfaces — produces:** `untrusted.wrap(text: str, source: str) -> str` with a
 random boundary; `untrusted.AppNote(str)` for the app's own messages, which are
 the only results left unwrapped.
 
-- [ ] Failing tests: `test_every_tool_result_is_wrapped`,
+- [x] Failing tests: `test_every_tool_result_is_wrapped`,
   `test_text_imitating_the_markers_stays_data` (Review Focus 5),
   `test_app_messages_are_not_wrapped`,
   `test_prompt_forbids_following_tool_results`,
   `test_headlines_and_narration_are_quoted`.
-- [ ] Implement; commit. Push here, so the audits and the critical fixes arrive
+- [x] Implement; commit. Push here, so the audits and the critical fixes arrive
   together.
 
 ### Task 6: Developer agent, desktop code, wallpaper, scheduler (SEC-11, 20, 21, 27)

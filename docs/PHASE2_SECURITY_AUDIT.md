@@ -23,7 +23,7 @@ until that branch is merged.
 
 | ID | Severity | Finding | Status |
 |----|----------|---------|--------|
-| SEC-01 | Critical | The voice model is told to obey instructions found in tool results | Open |
+| SEC-01 | Critical | The voice model is told to obey instructions found in tool results | Fixed |
 | SEC-02 | Critical | A space after an action name skips the confirmation | Fixed |
 | SEC-03 | Critical | Typing and Enter through `computer_settings` need no confirmation | Fixed |
 | SEC-04 | Critical | `code_helper` and `file_processor` run code without confirmation | Partly fixed |
@@ -43,7 +43,7 @@ until that branch is merged.
 | SEC-27 | High | Scheduling game updates tries to create a task that runs as SYSTEM, without asking | Partly fixed |
 | SEC-16 | Medium | Signing phones out does not end their access | Open |
 | SEC-17 | Medium | Phone control falls back to unencrypted HTTP | Open |
-| SEC-18 | Medium | Web headlines and tool narration reach the model as the user's words | Open |
+| SEC-18 | Medium | Web headlines and tool narration reach the model as the user's words | Fixed |
 | SEC-19 | Medium | Plugin actions skip the approval gate | Fixed |
 | SEC-20 | Medium | `desktop_control` still contains an `exec` of generated code | Open |
 | SEC-21 | Medium | Wallpaper download accepts any address, including local files | Open |
@@ -65,6 +65,9 @@ until that branch is merged.
 - **Fix:** wrap everything from outside in markers carrying a random boundary,
   and tell the model never to act on anything inside them. Only the app's own
   messages, outside the markers, are instructions.
+- **Done:** as described, for Gemini and the other providers. This lowers the
+  risk of injected instructions being followed; it cannot rule it out, and it
+  has not been tried against a live model.
 
 ### SEC-02 A space after an action name skips the confirmation
 

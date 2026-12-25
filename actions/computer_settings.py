@@ -23,6 +23,7 @@ except ImportError:
 
 from core import confirm
 from core.undo import push_undo
+from core.untrusted import AppNote, one_line
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -807,8 +808,8 @@ def _suggest(description: str) -> str:
     near = difflib.get_close_matches(_normalise(description),
                                      sorted(ACTION_MAP), n=5, cutoff=0.3)
     hint = ", ".join(near) if near else ", ".join(sorted(ACTION_MAP)[:12])
-    return (f"I could not match '{description}' to a computer action. "
-            f"Call computer_settings again with an exact `action` from: {hint}.")
+    return AppNote(f"I could not match '{one_line(description)}' to a computer action. "
+                   f"Call computer_settings again with an exact `action` from: {hint}.")
 
 def resolve_action(params: dict) -> tuple[str, object]:
     """The action a call means and its value, worked out in one place so that the

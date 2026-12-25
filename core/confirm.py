@@ -90,6 +90,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     rather than reading an English string verbatim."""
     global _pending
 
+    title = " ".join(str(title).split())[:120]  # one line: it is shown to the user and repeated to the model
     if _show_cb is None:
         # No interface bound (headless, or a very early call). Refuse rather
         # than silently performing something irreversible.

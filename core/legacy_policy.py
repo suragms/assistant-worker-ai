@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from core import confirm, file_safety, window_focus
+from core.untrusted import AppNote
 
 # What the user calls the tools they are asked about.
 _NAMES = {"file_controller": "Files", "computer_control": "Keyboard and mouse", "browser_control": "Browser",
@@ -62,10 +63,11 @@ def guarded_call(name, parameters, run):
     context = None
     if interactive:
         if runtime.executor.control.cancelled.is_set():
-            return "Automation stopped. A new user request is required."
+            return AppNote("Automation stopped. A new user request is required.")
         context = runtime.screen.observe(force=True)
         if context.privacy_flags:
-            return "Screen context is off or protected. Enable sharing before interacting with the current screen."
+            return AppNote("Screen context is off or protected. Enable sharing before interacting with "
+                           "the current screen.")
     refusal = _refusal(name, operation)
     if refusal:
         return refusal
@@ -136,14 +138,14 @@ def _settle(name, parameters):
 
 def _refusal(name, operation):
     if name == "computer_control" and operation in _BLIND:
-        return ("Use desktop_agent to observe and select a structured control before clicking. "
-                "Blind coordinate actions are disabled.")
+        return AppNote("Use desktop_agent to observe and select a structured control before clicking. "
+                       "Blind coordinate actions are disabled.")
     if name == "computer_control" and operation in ("random_data", "user_data"):
-        return ("Use screen_process for privacy-checked screen context. Missing personal information "
-                "must be requested from the user.")
+        return AppNote("Use screen_process for privacy-checked screen context. Missing personal information "
+                       "must be requested from the user.")
     if name == "desktop_control" and operation not in _SAFE["desktop_control"]:
-        return ("Use individual desktop_agent file actions with explicit paths; unrestricted generated "
-                "desktop code is disabled.")
+        return AppNote("Use individual desktop_agent file actions with explicit paths; unrestricted generated "
+                       "desktop code is disabled.")
     return ""
 
 
@@ -217,5 +219,5 @@ def _listing(parameters):
 
 def _ask(key, title, detail, accepted):
     if confirm.pending_title():
-        return "A confirmation is already waiting. Allow or cancel it first."
+        return AppNote("A confirmation is already waiting. Allow or cancel it first.")
     return confirm.request(key, title, detail, accepted)
