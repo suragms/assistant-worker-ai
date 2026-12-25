@@ -27,6 +27,7 @@ from datetime import datetime
 
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
 from core import gemini
+from core.runtime_environment import python_command
 
 def _get_api_key() -> str:
     config_path = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
@@ -465,8 +466,11 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
     if action == "run":
         if ext == "py":
             try:
+                python = python_command()
+                if not python:
+                    return "Python is not installed on this computer, so the file was not run."
                 result = subprocess.run(
-                    ["python", str(path)],
+                    python + [str(path)],
                     capture_output=True, text=True, timeout=30
                 )
                 out = result.stdout or result.stderr

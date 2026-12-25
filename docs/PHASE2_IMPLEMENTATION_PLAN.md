@@ -92,13 +92,13 @@ create `tests/test_launching.py`.
 `runtime_environment.python_command() -> list[str]` (empty when none; never the
 packaged app itself).
 
-- [ ] Failing tests: `test_running_code_asks_and_shows_the_file`,
+- [x] Failing tests: `test_running_code_asks_and_shows_the_file`,
   `test_a_file_changed_after_approval_is_not_run`,
   `test_open_app_asks_for_paths_addresses_and_system_commands`,
   `test_player_opens_media_only`, `test_browser_accepts_web_addresses_only`,
   `test_screen_debug_respects_screen_privacy_and_writes_nothing`,
   `test_packaged_app_does_not_run_itself_as_python`.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 4: File boundaries (SEC-07, 08, 10, 24)
 

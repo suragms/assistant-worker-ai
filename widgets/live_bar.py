@@ -18,7 +18,7 @@ from widgets.horizon import Horizon, state_words
 from widgets.icons import IconButton
 from widgets.motion import between, part
 from widgets.screens import hide_from_capture
-from widgets.ui_kit import paint_card, push, sheet
+from widgets.ui_kit import paint_card, push, readable, sheet
 from widgets.words import Words
 
 WIDTH = 548          # of the open bar
@@ -137,7 +137,7 @@ class LiveBar(QWidget):
 
     def ask(self, title, detail):
         """Put a permission question on the bar. The answer is a press on Allow or Cancel."""
-        self._question = (title, detail)
+        self._question = (readable(title), readable(detail))
         self._refresh()
         self.reveal("question")
 

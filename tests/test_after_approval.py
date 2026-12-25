@@ -109,7 +109,7 @@ def test_restore_says_so_when_the_window_cannot_take_keys(monkeypatch, window, o
     assert not window_focus.restore(2)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="only Windows has windows to bring back")
+@pytest.mark.skipif(os.name == "nt", reason="for systems without Windows windows")
 def test_elsewhere_there_is_nothing_to_bring_back():
     assert window_focus.target() is None and window_focus.restore(None)
 

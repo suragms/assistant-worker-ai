@@ -1,3 +1,4 @@
+import os
 import time
 import subprocess
 import platform
@@ -63,6 +64,44 @@ _APP_ALIASES: dict[str, dict[str, str]] = {
     "epic":               {"Windows": "EpicGamesLauncher",       "Darwin": "Epic Games Launcher",  "Linux": "legendary"},
     "epic games":         {"Windows": "EpicGamesLauncher",       "Darwin": "Epic Games Launcher",  "Linux": "legendary"},
 }
+
+
+# Programs that change the system as soon as they start, or run something else for whoever started them.
+_SYSTEM_COMMANDS = frozenset({
+    "logoff", "shutdown", "tsdiscon", "format", "diskpart", "cipher", "reg", "wmic", "bcdedit", "vssadmin",
+    "takeown", "icacls", "net", "netsh", "schtasks", "sc", "taskkill", "rundll32", "mshta", "wscript",
+    "cscript", "regsvr32", "certutil", "bitsadmin", "msiexec",
+})
+_NOT_IN_A_NAME = frozenset('\\/:*?"<>|&;^%`$\r\n\t')  # what makes text a path, an address or a command line
+
+
+def is_app_name(text: str) -> bool:
+    """True for a plain program name. A path, an address, a switch or a system command is not one."""
+    words = str(text or "").strip().lower().split()
+    if len(" ".join(words)) > 60 or _NOT_IN_A_NAME & set(str(text).strip()):
+        return False
+    if any(word.startswith("-") for word in words):
+        return False
+    name = " ".join(words).rstrip(" .")  # Windows ignores trailing dots and spaces
+    if not name:
+        return False
+    stem, dot, extension = name.rpartition(".")
+    if dot and extension != "exe":
+        return False
+    return (stem if dot else name).split()[0] not in _SYSTEM_COMMANDS
+
+
+def _open_as_written(text: str) -> str:
+    """A path or an address the user has just allowed: opened exactly as shown, with no shell in between."""
+    try:
+        if _SYSTEM == "Windows":
+            os.startfile(text)
+        else:
+            subprocess.Popen(["open" if _SYSTEM == "Darwin" else "xdg-open", text],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        return f"Could not open {text}: {e}"
+    return f"Opened {text}."
 
 
 def _normalize(raw: str) -> str:
@@ -254,7 +293,13 @@ def open_app(
     if launcher is None:
         return f"Unsupported operating system: {_SYSTEM}"
 
-    normalized = _normalize(app_name)
+    if set("\\/:") & set(app_name):
+        if player:
+            player.write_log(f"[open_app] {app_name}")
+        return _open_as_written(app_name)
+
+    # Only a plain name is mapped to a known program: "code" inside a longer text must not start the editor.
+    normalized = _normalize(app_name) if is_app_name(app_name) else app_name
     print(f"[open_app] Launching: '{app_name}' → '{normalized}' ({_SYSTEM})")
 
     if player:

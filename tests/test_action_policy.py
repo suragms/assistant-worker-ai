@@ -100,7 +100,6 @@ def test_every_action_file_has_a_policy():
 
 @pytest.mark.parametrize("tool, parameters", [
     ("code_helper", {"action": "run", "file_path": "x.py"}),
-    ("code_helper", {"action": "build", "description": "d"}),
     ("code_helper", {"action": "screen_debug"}),
     ("code_helper", {"action": "edit", "file_path": "x.py"}),
     ("code_helper", {"action": "optimize", "file_path": "x.py"}),

@@ -17,16 +17,22 @@ if TYPE_CHECKING:
 PlaywrightTimeout = TimeoutError
 _OS = platform.system()   # "Windows" | "Darwin" | "Linux"
 
+_WEB_ONLY = "I only open a web address: one that starts with http or https."
+
+
 def _normalize_url(url: str) -> str:
     """
     Bare words like "instagram" → "https://instagram.com"
     Domains like "instagram.com" → "https://instagram.com"
-    Full URLs pass through unchanged.
+    Full web addresses pass through unchanged; any other kind is refused,
+    because Windows would open a file or start a program for it.
     """
     url = url.strip()
-    if not url:
+    if not url or url.lower() == "about:blank":
         return "about:blank"
     if "://" in url:
+        if not url.lower().startswith(("http://", "https://")):
+            raise ValueError(_WEB_ONLY)
         return url
     # No dot at all → assume .com  (e.g. "instagram" → "instagram.com")
     if "." not in url:
@@ -361,6 +367,7 @@ _MAC_APP_NAMES: dict[str, str] = {
 
 # Windows registry lookup names for browsers whose spec has no explicit binary
 _WIN_EXE_HINTS: dict[str, str] = {"chrome": "chrome", "edge": "msedge"}
+_BROWSERS = frozenset(name for on_one_system in _BROWSER_SPECS.values() for name in on_one_system)
 
 
 def _open_native(url: str, browser_name: Optional[str]) -> str:
@@ -372,16 +379,19 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
     session restore) — exactly as if the user had opened it themselves.
     Works on all three of Windows / macOS / Linux.
     """
-    url = _normalize_url(url) if url and url.strip() else ""
+    try:
+        url = _normalize_url(url) if url and url.strip() else ""
+    except ValueError as e:
+        return str(e)
     if url == "about:blank":
         url = ""
 
     name = None
     if browser_name:
         name = _ALIASES.get(browser_name.lower().strip(), browser_name.lower().strip())
-    elif not url:
+    if name not in _BROWSERS:  # only a browser is ever started by name
         # No URL → only a window will open; needs the default browser's exe
-        name = _detect_default_browser()
+        name = None if url else _detect_default_browser()
 
     # Specific browser → launch its own executable, exactly like the user would.
     if name:
@@ -674,7 +684,10 @@ class _BrowserSession:
 
     async def go_to(self, url: str) -> str:
 
-        url      = _normalize_url(url)
+        try:
+            url = _normalize_url(url)
+        except ValueError as e:
+            return str(e)
         page     = await self._get_page()
         prev_url = page.url
 

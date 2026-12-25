@@ -26,9 +26,10 @@ until that branch is merged.
 | SEC-01 | Critical | The voice model is told to obey instructions found in tool results | Fixed |
 | SEC-02 | Critical | A space after an action name skips the confirmation | Fixed |
 | SEC-03 | Critical | Typing and Enter through `computer_settings` need no confirmation | Fixed |
-| SEC-04 | Critical | `code_helper` and `file_processor` run code without confirmation | Partly fixed |
-| SEC-05 | Critical | Scripts and programs can be created and launched without confirmation | Partly fixed |
+| SEC-04 | Critical | `code_helper` and `file_processor` run code without confirmation | Fixed |
+| SEC-05 | Critical | Scripts and programs can be created and launched without confirmation | Fixed |
 | SEC-06 | Critical | `left_click` and `drag` click blind, unconfirmed | Fixed |
+| SEC-28 | Critical | The browser tool starts any program registered under the name the model gives | Fixed |
 | SEC-07 | High | Secret files, including the API keys, can be read into the model | Open |
 | SEC-08 | High | Rename can move a file anywhere | Open |
 | SEC-09 | High | A game update can shut the PC down without confirmation | Fixed |
@@ -38,7 +39,7 @@ until that branch is merged.
 | SEC-13 | High | Provider API keys are stored in plain text | Open |
 | SEC-14 | High | Anthropic and OpenAI project keys are not redacted from logs | Open |
 | SEC-15 | High | The model saves passwords and card numbers to long-term memory | Open |
-| SEC-25 | High | Screen debugging takes a screenshot past the privacy rules and can overwrite a file | Open |
+| SEC-25 | High | Screen debugging takes a screenshot past the privacy rules and can overwrite a file | Fixed |
 | SEC-26 | High | Move and copy replace existing files without asking, with no way back | Fixed |
 | SEC-27 | High | Scheduling game updates tries to create a task that runs as SYSTEM, without asking | Partly fixed |
 | SEC-16 | Medium | Signing phones out does not end their access | Open |
@@ -50,6 +51,9 @@ until that branch is merged.
 | SEC-22 | Medium | The camera can be used on the model's request | Accepted for now |
 | SEC-23 | Medium | Offline speech models are downloaded without a checksum | Accepted for now |
 | SEC-24 | Low | Flight results file name is built from model input | Open |
+| SEC-29 | Medium | A question on screen can hide part of what it asks about | Fixed |
+
+SEC-28 and SEC-29 were found while fixing the others.
 
 ## Details
 
@@ -108,8 +112,12 @@ until that branch is merged.
 - **Evidence:** `code_helper` run reproduced at the gate; the rest by reading.
 - **Fix:** running code always asks, showing the file. `build` writes and then
   asks once; no unattended rerun of rewritten code.
-- **Still open:** the question does not show the file, and one approval of
-  `build` still covers reruns of rewritten code.
+- **Done:** running shows the file as the interpreter will read it, and a file
+  that changed after the question is not run. `build` writes, then asks; a
+  failure is reported and nothing is rewritten or run again by itself. The
+  installed app looks for Python instead of starting itself with the script.
+- **Limit:** the question shows the file that is run, not other files it loads.
+  A long file is shown in part, and says so.
 
 ### SEC-05 Scripts and programs can be created and launched without confirmation
 
@@ -122,8 +130,11 @@ until that branch is merged.
 - **Fix:** `open_app` launches application names only unless the user approves;
   the browser accepts `http` and `https`; the video player accepts media files;
   creating, renaming or copying to a runnable file type asks.
-- **Still open:** `open_app`, the video player and browser addresses. The file
-  operations now ask.
+- **Done:** `open_app` asks for anything that is not an app's name (paths,
+  addresses, switches, commands such as `shutdown`) and then opens exactly the
+  text shown; the browser takes `http` and `https` only; the player opens media
+  files only; creating runnable files asks. YouTube addresses no longer pass
+  through `cmd`, which also cut them off at the first `&`.
 
 ### SEC-06 Blind clicks under other names
 
@@ -223,6 +234,11 @@ until that branch is merged.
 - **Evidence:** reading the code.
 - **Fix:** use the shared-window capture (which enforces the rules) and never
   write the file without approval.
+- **Correction:** it never got as far as Gemini. A missing import stopped it
+  after the picture was saved to the Desktop and removed again (reproduced), so
+  nothing was sent and no file was written. Mending the import alone would have
+  done both.
+- **Done:** it uses the shared-window capture, saves no picture, writes no file.
 
 ### SEC-26 Move and copy overwrite
 
@@ -297,6 +313,28 @@ values for each model.
 
 `actions/flight_finder.py:276` builds a file name from the origin and
 destination. Strip path characters.
+
+### SEC-28 Starting a program by a browser name
+
+- **Where:** `actions/browser_control.py` `_open_native`.
+- **What:** `go_to` runs without a question. For a browser name it did not know,
+  it looked the name up among Windows' registered programs and started what it
+  found, with the address as its argument. PowerShell reads such an argument as
+  a command.
+- **Evidence:** reading the code, and a test with a stand-in registry. Whether
+  PowerShell is registered under that name on a given PC was not checked.
+- **Done:** only known browsers are started by name; any other name opens the
+  default browser.
+
+### SEC-29 A question that hides text
+
+- **Where:** `widgets/question_sheet.py`, `widgets/live_bar.py`.
+- **What:** a word wider than the card was cut off at its edge, and
+  right-to-left override characters could show text in another order than it
+  runs.
+- **Evidence:** measured: a 300-character word needs 2021 px; the card gives 376.
+- **Done:** long words wrap, and reordering and control characters are written
+  out, as `<U+202E>`.
 
 ## What already works, and must not be weakened
 

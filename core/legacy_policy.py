@@ -5,7 +5,11 @@ screen first, so a new tool or a new operation asks until somebody decides
 otherwise. The gate also settles what the operation is, once, and writes it back:
 the tool receives exactly what was judged.
 """
+import codecs
+import hashlib
+import io
 import json
+import tokenize
 from pathlib import Path
 
 from core import confirm, file_safety, window_focus
@@ -16,9 +20,9 @@ _NAMES = {"file_controller": "Files", "computer_control": "Keyboard and mouse", 
           "dev_agent": "Write and run code", "send_message": "Send message", "computer_settings": "Computer",
           "code_helper": "Code", "file_processor": "Files", "game_updater": "Games", "open_app": "Open"}
 
-# Everything these offer only reads, searches, shows, plays or notes down.
-_ALWAYS = {"flight_finder", "open_app", "planner", "reminder", "video_player", "weather_report",
-           "web_search", "youtube_video"}
+# Everything these offer only reads, searches, shows, plays or notes down. The player opens media only.
+_ALWAYS = {"flight_finder", "planner", "reminder", "video_player", "weather_report", "web_search",
+           "youtube_video"}
 
 # For these, the operations that run at once. Some still ask: see _reasons_to_ask.
 _SAFE = {
@@ -27,7 +31,7 @@ _SAFE = {
     "computer_control": {"scroll", "move", "wait", "focus_window"},
     "browser_control": {"go_to", "search", "new_tab", "list_browsers", "switch", "scroll", "get_text",
                         "get_url", "back", "forward", "reload", "close_tab", "close", "close_all"},
-    "code_helper": {"explain", "write"},
+    "code_helper": {"explain", "write", "build"},  # build asks by itself before it runs what it wrote
     "desktop_control": {"list", "stats", "wallpaper", "wallpaper_url"},
     "game_updater": {"update", "install", "list", "download_status", "schedule_status", "cancel_schedule"},
 }
@@ -47,7 +51,10 @@ SETTINGS_SAFE = frozenset({
     "lock_screen", "open_settings", "file_explorer", "open_run", "dark_mode"})
 
 KNOWN_TOOLS = _ALWAYS | set(_SAFE) | {"computer_settings", "file_processor", "send_message", "dev_agent",
-                                      "desktop_agent"}
+                                      "desktop_agent", "open_app"}
+
+# How much of a program the question shows.
+_SHOWN_LINES, _SHOWN_CHARS = 400, 20_000
 
 _BLIND = {"click", "left_click", "double_click", "right_click", "drag", "screen_click", "screen_find"}
 
@@ -78,21 +85,29 @@ def guarded_call(name, parameters, run):
     reasons = _reasons_to_ask(name, operation, parameters)
     if reasons is None:
         return run()
+    program = str(parameters.get("file_path", "")).strip() if (
+        operation == "run" and name in ("code_helper", "file_processor")) else ""
+    seen = _digest(program) if program else None
+    if program:
+        reasons = reasons + [_contents(program)]
     if name == "send_message":
         lines = [f"To: {parameters.get('receiver', '')}", f"Platform: {parameters.get('platform', '')}",
                  str(parameters.get("message_text", ""))]
     else:
         lines = reasons + _listing(parameters)
 
-    # computer_settings sends keys to whatever is in front; after Allow that is this app.
-    keys = interactive or name == "computer_settings"
-    window = context.window_handle if interactive else window_focus.target() if keys else None
+    # computer_settings sends keys to whatever is in front, and screen debugging looks at it;
+    # after Allow that is this app.
+    refocus = interactive or name == "computer_settings" or operation == "screen_debug"
+    window = context.window_handle if interactive else window_focus.target() if refocus else None
 
     def accepted():
         if runtime.executor.control.cancelled.is_set():
             return "Stopped. Nothing was done."
-        if keys and not window_focus.restore(window):
+        if refocus and not window_focus.restore(window):
             return "The window this was meant for could not be brought back, so nothing was done."
+        if program and _digest(program) != seen:
+            return "The file changed after you approved it, so it was not run."
         if interactive:
             current = runtime.screen.observe(force=True)
             if current.privacy_flags or current.window_handle != context.window_handle or current.fingerprint != context.fingerprint:
@@ -131,6 +146,8 @@ def _settle(name, parameters):
     elif name == "code_helper":
         from actions.code_helper import resolve_action
         parameters["action"] = resolve_action(parameters)
+    elif name == "open_app":
+        parameters["app_name"] = str(parameters.get("app_name") or "").strip()
     elif "action" in parameters:
         parameters["action"] = str(parameters["action"] or "").strip().lower()
     return parameters.get("action", "")
@@ -153,6 +170,10 @@ def _reasons_to_ask(name, operation, parameters):
     """None when it may run at once; otherwise what to add to the question (often nothing)."""
     if name in _ALWAYS:
         return None
+    if name == "open_app":
+        from actions.open_app import is_app_name
+        text = parameters.get("app_name", "")
+        return None if not text or is_app_name(text) else ["This is not just the name of an app."]
     if name == "computer_settings":
         from actions import computer_settings
         if operation in SETTINGS_SAFE or operation in computer_settings._IRREVERSIBLE:
@@ -171,7 +192,7 @@ def _reasons_to_ask(name, operation, parameters):
         from actions.file_controller import destination_of
         # A rename onto an existing name is refused by the tool itself.
         return _writing(lambda: destination_of(operation, parameters), replaces=operation != "rename")
-    if name == "code_helper" and operation == "write":
+    if name == "code_helper" and operation in ("write", "build"):
         from actions.code_helper import _resolve_save_path
         return _writing(lambda: _resolve_save_path(str(parameters.get("output_path", "")).strip(),
                                                    str(parameters.get("language", "python")).strip()))
@@ -208,6 +229,41 @@ def _writing(destination, replaces=True):
         return reasons or None
     except (OSError, ValueError, TypeError) as exc:
         return [f"The destination could not be checked: {exc}"]
+
+
+def _digest(path):
+    """What the file holds now; None when it cannot be read."""
+    try:
+        with open(path, "rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except (OSError, ValueError):
+        return None
+
+
+def _contents(path):
+    """The program as it will be read, for the question."""
+    try:
+        with open(path, "rb") as stream:
+            data = stream.read(_SHOWN_CHARS * 4 + 1)
+    except (OSError, ValueError):
+        return "The file could not be read, so there is nothing to show."
+    text = data.decode(_encoding(path, data), errors="replace")
+    shown = "\n".join(text.splitlines()[:_SHOWN_LINES])[:_SHOWN_CHARS]
+    if len(data) > _SHOWN_CHARS * 4 or len(shown.rstrip()) < len(text.replace("\r\n", "\n").rstrip()):
+        shown += "\n… the rest is not shown here. Open the file to read all of it."
+    return f"It will run this file:\n\n{shown}"
+
+
+def _encoding(path, data):
+    """As the interpreter reads it: Python follows a coding line, PowerShell a byte order mark."""
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    if str(path).lower().endswith(".py"):
+        try:
+            return tokenize.detect_encoding(io.BytesIO(data).readline)[0]
+        except (SyntaxError, LookupError):
+            pass
+    return "utf-8-sig"
 
 
 def _listing(parameters):
