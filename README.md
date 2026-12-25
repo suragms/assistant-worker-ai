@@ -9,6 +9,8 @@ visible privacy controls while retaining the existing voice and tray facade.
 the product brief. See [delivery status and limitations](docs/performance-optimization-report.md)
 and the [repository audit / migration plan](docs/architecture-upgrade.md).
 
+![The main window in a conversation](docs/screenshots/main-interface.png)
+
 ## Features
 
 - One window: a home screen with a greeting and what is ahead, then the conversation.
@@ -290,11 +292,24 @@ verified Windows desktop actions. Keep the complete output folder together.
 
 ## Screenshots
 
-![Main conversation window](docs/screenshots/main-interface.png)
+The picture at the top shows a conversation. Both sides appear word by word, and
+the line shows who has the voice: cool for you, warm for the assistant.
 
-The screenshot is an actual source smoke-test render, with microphone and cloud
-disabled. Additional documentation slots: floating mode, active task verification,
-and light theme. These are pending captures, not claimed completed acceptance tests.
+![The start page in the dark and in the light theme](docs/screenshots/start-page.png)
+
+The start page, in both themes.
+
+![The live bar below Notepad, with a frame around the shared window](docs/screenshots/live-bar.png)
+
+Live control over another app. The bar stays on top with your words, the current step
+and any question; the frame marks the window that the assistant can see.
+
+![The phone page: start, listening, and the assistant speaking](docs/screenshots/phone.png)
+
+The same conversation on a phone in the same network.
+
+These pictures show the app itself with sample text, without a microphone or a
+connection: the windows on Windows, the phone page in Chromium at the size of a phone.
 
 ## Troubleshooting
 
