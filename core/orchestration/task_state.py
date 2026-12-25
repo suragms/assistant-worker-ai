@@ -29,8 +29,10 @@ class StepState(str, Enum):
     UNVERIFIED = "unverified"    # it may have happened; nothing shows that it did
     FAILED = "failed"
     SKIPPED = "skipped"          # left out on the user's word
+    UNPROVEN = "unproven"        # it ran, but what was looked for was there beforehand
 
 
+DONE = (StepState.VERIFIED, StepState.UNPROVEN, StepState.SKIPPED)  # nothing left to run
 LIVE = (TaskState.RUNNING, TaskState.PAUSED, TaskState.WAITING)
 RESUMABLE = (TaskState.FAILED, TaskState.STOPPED, TaskState.INTERRUPTED)
 
@@ -103,7 +105,7 @@ class Task:
     def next_step(self) -> int:
         """The first step still to be done, or the number of steps."""
         for index, step in enumerate(self.steps):
-            if step.state not in (StepState.VERIFIED, StepState.SKIPPED):
+            if step.state not in DONE:
                 return index
         return len(self.steps)
 
@@ -112,6 +114,22 @@ class Task:
 
     def skipped(self) -> list:
         return [number for number, step in enumerate(self.steps, 1) if step.state is StepState.SKIPPED]
+
+    def done(self) -> int:
+        """Steps that ran to the end, whether or not the check could tell."""
+        return sum(step.state in (StepState.VERIFIED, StepState.UNPROVEN) for step in self.steps)
+
+    def caveats(self) -> str:
+        """What a 'finished' must not leave unsaid; empty when every step was checked."""
+        def numbered(state):
+            return ", ".join(str(n) for n, step in enumerate(self.steps, 1) if step.state is state)
+        words = []
+        if numbered(StepState.SKIPPED):
+            words.append(f"Step {numbered(StepState.SKIPPED)} was skipped and not checked.")
+        if numbered(StepState.UNPROVEN):
+            words.append(f"Step {numbered(StepState.UNPROVEN)} ran but could not be checked: "
+                         "what it looked for was already there.")
+        return " ".join(words)
 
     def action(self, index: int):
         """The action to run, or None when the saved copy left part of it out."""

@@ -38,10 +38,14 @@ class Screen:
             raise RuntimeError("The control did not respond.")
         if "text" in action.arguments:
             self.typed = action.arguments["text"]
+        elif action.target_str:  # a click brings something new on screen
+            self.elements.append(Element(f"done{len(self.performed)}", f"{action.target_str} done", "Text",
+                                         (0, 300, 10, 310)))
 
 
 def step(name, **more):
-    return {"type": "ClickElement", "target": name, "verification": "element_present", "expected_result": name, **more}
+    return {"type": "ClickElement", "target": name, "verification": "element_present",
+            "expected_result": f"{name} done", **more}
 
 
 def typing(text, target="Search box", **more):
@@ -417,3 +421,28 @@ def test_typed_task_words_work_through_the_app(desk, monkeypatch):
     settle(desk)
     assert latest(desk).state is TaskState.COMPLETED
     assert desk.screen.provider.performed == ["Next", "Back"]
+
+
+# ── what counts as checked ────────────────────────────────────────────────
+
+def test_a_check_that_already_held_is_not_recorded_as_verified(desk):
+    result = run(desk, step("Next", expected_result="Back"), step("Home"))  # "Back" is there all along
+    assert result["status"] == "completed" and result["completed_steps"] == 2
+    assert "could not be checked" in result["message"]
+    task = latest(desk)
+    assert [s.state for s in task.steps] == [StepState.UNPROVEN, StepState.VERIFIED]
+    status = desk.local_text("task status")
+    assert "1 of 2 steps verified" in status and "Step 1 ran but could not be checked" in status
+
+
+def test_one_action_whose_check_already_held_is_reported_as_unconfirmed(desk):
+    result = json.loads(desk.run(step("Next", expected_result="Back")))
+    assert result["status"] == "completed" and not result["verified"] and "already on screen" in result["message"]
+    assert json.loads(desk.run(step("Home")))["verified"]
+
+
+def test_an_empty_expected_result_proves_nothing(desk):
+    action = Action.from_dict({"type": "ClickPoint", "target": "", "arguments": {"x": 1, "y": 1},
+                               "verification": "window_title"})
+    screen = desk.screen.provider.observe()
+    assert not desk.executor.adapter.verify(action, screen, screen, None, "Clicked.")

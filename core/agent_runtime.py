@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from core.agent_actions import Action, ActionExecutor, ActionResult, ActionType, RiskLevel, TaskControl
 from core import input_keys, pointer, routines, window_commands
-from core.orchestration import RESUMABLE, Orchestrator, StepState, TaskState
+from core.orchestration import DONE, RESUMABLE, Orchestrator, TaskState
 from core.screen_stream import ScreenStream
 from core.screen_context import ScreenContextEngine, ScreenScope, resolve_reference
 
@@ -288,14 +288,30 @@ class DesktopAdapter:
                 pasted = input_keys.plain(input_keys.clipboard_text())
                 return bool(pasted) and value != self._before_paste and pasted in input_keys.plain(value)
             return value == action.arguments["text"]
+        return self._shows(action, after)
+
+    # Checked by looking for what was expected. WaitForCondition is left out: waiting for
+    # something that is already there is a true answer.
+    LOOKED_FOR = {"ClickElement", "ClickPoint", "DoubleClickElement", "RightClickElement", "PressKey",
+                  "Hotkey", "Scroll"}
+
+    @staticmethod
+    def _shows(action, screen):
+        """Whether the screen has what the action was expected to bring about."""
+        if not action.expected_result:
+            return False
         if action.verification == "window_title":
-            return action.expected_result.casefold() in after.active_window_title.casefold()
-        matches = [e for e in after.visible_elements if e.name.casefold() == action.expected_result.casefold()]
+            return action.expected_result.casefold() in screen.active_window_title.casefold()
+        matches = [e for e in screen.visible_elements if e.name.casefold() == action.expected_result.casefold()]
         if action.verification == "element_present":
             return bool(matches)
         if action.verification == "element_absent":
-            return not after.truncated and not matches
+            return not screen.truncated and not matches
         return False
+
+    def held_before(self, action, before):
+        """True when what the check looks for was there already, so finding it afterwards shows nothing."""
+        return before is not None and action.type.value in self.LOOKED_FOR and self._shows(action, before)
 
 
 class AgentRuntime:
@@ -408,7 +424,7 @@ class AgentRuntime:
         try:
             with self._watching():
                 for index in range(start, total):
-                    if task.steps[index].state in (StepState.VERIFIED, StepState.SKIPPED):
+                    if task.steps[index].state in DONE:
                         continue
                     if not self._wait_to_continue(control):
                         status, message = "stopped", "Stopped. No further steps will run."
@@ -433,7 +449,7 @@ class AgentRuntime:
             status, message = self._finished(task)
         self.tasks.end(task, status, message)
         self.emit({"plan": status})  # over, or waiting for an answer
-        return {"status": status, "completed_steps": task.verified(), "total_steps": total, "message": message,
+        return {"status": status, "completed_steps": task.done(), "total_steps": total, "message": message,
                 "task_id": task.id}
 
     def _run_step(self, task, index, action, control):
@@ -453,14 +469,13 @@ class AgentRuntime:
         return result
 
     def _finished(self, task):
-        """The words for a plan with nothing left to run. A fully verified one can be saved."""
+        """The words for a plan with nothing left to run. One without skips can be saved."""
         if task.skipped():
-            numbers = ", ".join(map(str, task.skipped()))
-            return "finished_with_skips", f"Finished. Step {numbers} was skipped and not checked."
+            return "finished_with_skips", f"Finished. {task.caveats()}"
         actions = [task.action(index) for index in range(len(task.steps))]
         if all(actions):
             self.last_steps = [routines.step_of(a) for a in actions]
-        return "completed", "Every step was verified."
+        return "completed", f"Finished. {task.caveats()}" if task.caveats() else "Every step was verified."
 
     REDIRECTED = ("The user gave a new instruction while this was running. The remaining steps were not run. "
                   "Look at the screen again and follow what the user just said.")

@@ -66,7 +66,7 @@ class BrowserAgent:
         if await loc.count() == 0:
             raise ValueError(f"Browser target '{target_str}' not found.")
         await loc.click(timeout=int(timeout * 1000))
-        return {"verified": True, "message": f"Clicked browser target '{target_str}'."}
+        return {"verified": False, "message": f"Clicked browser target '{target_str}'. The result was not checked."}
 
     async def fill_field(self, target_str: str, text: str, timeout: float = 8.0) -> Dict[str, Any]:
         loc = await self.get_target_locator(target_str)
@@ -126,6 +126,16 @@ async def perform_on_page(action: Any, page: Any) -> Dict[str, Any]:
     elif kind == "BrowserClick":
         if action.verification not in ("url_equals", "element_present") or not action.expected_result:
             raise ValueError("Browser clicks require a destination URL or visible selector postcondition.")
+        # What is there already cannot show that the click did anything, so say so before clicking.
+        if action.verification == "url_equals":
+            if page.url == action.expected_result:
+                raise ValueError("The page is already at that URL, so it could not show that the click worked. "
+                                 "Name what the click should change.")
+        else:
+            there = page.locator(action.expected_result)
+            if await there.count() and await there.first.is_visible():
+                raise ValueError("That element is already visible, so it could not show that the click worked. "
+                                 "Name something the click should bring up.")
         await locator.click(timeout=timeout)
         if action.verification == "url_equals":
             await page.wait_for_url(action.expected_result, timeout=timeout)

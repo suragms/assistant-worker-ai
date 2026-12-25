@@ -116,8 +116,10 @@ class Orchestrator:
             step = task.steps[index]
             step.attempted = step.attempted or result.attempted
             step.note = ""
-            if result.status == "completed":
+            if result.status == "completed" and result.verified:
                 step.state, step.checked_by = StepState.VERIFIED, checked_by(step.action)
+            elif result.status == "completed":
+                step.state, step.note = StepState.UNPROVEN, "what it looked for was there beforehand"
             elif result.status == "confirmation":
                 step.state = StepState.WAITING
             elif result.status == "stopped":
@@ -216,9 +218,8 @@ class Orchestrator:
         total = len(task.steps)
         words = (f"'{task.title}' {_WORDS[task.state]}. {task.verified()} of {total} "
                  f"step{'s' if total != 1 else ''} verified.")
-        if task.skipped():
-            numbers = ", ".join(map(str, task.skipped()))
-            words += f" Step {numbers} was skipped and not checked."
+        if task.caveats():
+            words += f" {task.caveats()}"
         index = task.next_step()
         if index < total and task.state not in (TaskState.COMPLETED, TaskState.CANCELLED):
             step = task.steps[index]

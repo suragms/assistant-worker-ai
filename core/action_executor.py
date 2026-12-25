@@ -118,6 +118,10 @@ class ActionExecutor:
                     after = self.screen.observe(force=True) if context else None
                     if self.adapter.verify(action, context, after, element, receipt):
                         result = ActionResult(action.action_id, "completed", str(receipt or "Verified."), True)
+                        if hasattr(self.adapter, "held_before") and self.adapter.held_before(action, context):
+                            result.verified = False
+                            result.message = ("Done, but not confirmed: what was expected was already on screen "
+                                              "before the action.")
                         return result
                     if self.control.cancelled.wait(.15):
                         self.control.checkpoint(deadline)

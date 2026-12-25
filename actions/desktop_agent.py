@@ -60,7 +60,9 @@ _ACTION = {"type": "OBJECT", "properties": {
         "browser": {"type": "STRING"}, "source_url": {"type": "STRING"},
         "x": {"type": "NUMBER"}, "y": {"type": "NUMBER"},
         "direction": {"type": "STRING", "enum": ["up", "down"]}}},
-    "expected_result": {"type": "STRING"},
+    "expected_result": {"type": "STRING", "description":
+        "For clicks and keys: something that appears, disappears or changes because of the action. "
+        "What is already there proves nothing."},
     "verification": {"type": "STRING", "enum": ["observed", "element_present", "element_absent", "window_title", "window_closed", "file_exists", "file_absent", "value_equals", "selected", "url_equals"]},
     "timeout": {"type": "NUMBER"}}, "required": ["type", "target"]}
 
