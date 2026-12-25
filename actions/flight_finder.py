@@ -273,7 +273,8 @@ def _format_text_report(
 
 def _save_to_desktop(content: str, origin: str, destination: str) -> str:
     ts       = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"flights_{origin}_{destination}_{ts}.txt".replace(" ", "_")
+    route    = re.sub(r"[^\w-]+", "_", f"{origin}_{destination}")[:60]  # both come from the model
+    filename = f"flights_{route}_{ts}.txt"
     desktop  = Path.home() / "Desktop"
     desktop.mkdir(parents=True, exist_ok=True)
     filepath = desktop / filename

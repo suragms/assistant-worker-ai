@@ -10,6 +10,7 @@ try:
 except ImportError:
     _SEND2TRASH = False
 
+from core import file_safety
 from core.undo import push_undo
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -318,6 +319,8 @@ def move_file(path: str, name: str = "", destination: str = "") -> str:
         src    = (base / name) if name else base
         dst    = _resolve_path(destination) if destination else None
 
+        if file_safety.is_secret(src):
+            return file_safety.SECRET_REFUSAL
         if not src.exists():
             return f"Source not found: {src.name}"
         if dst is None:
@@ -347,6 +350,8 @@ def copy_file(path: str, name: str = "", destination: str = "") -> str:
         src  = (base / name) if name else base
         dst  = _resolve_path(destination) if destination else None
 
+        if file_safety.is_secret(src):
+            return file_safety.SECRET_REFUSAL
         if not src.exists():
             return f"Source not found: {src.name}"
         if dst is None:
@@ -390,10 +395,14 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
         target   = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        if file_safety.is_secret(target):
+            return file_safety.SECRET_REFUSAL
         if not target.exists():
             return f"Not found: {target.name}"
         if not new_name:
             return "No new name provided."
+        if not file_safety.is_plain_name(new_name):
+            return "The new name must be a plain file name, without folders."
 
         new_path = target.parent / new_name
         if new_path.exists():
@@ -415,6 +424,8 @@ def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        if file_safety.is_secret(target):
+            return file_safety.SECRET_REFUSAL
         if not target.exists():
             return f"File not found: {target.name}"
         if not target.is_file():

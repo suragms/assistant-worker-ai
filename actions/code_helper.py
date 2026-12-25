@@ -17,7 +17,7 @@ DESKTOP            = Path.home() / "Desktop"
 # Model choice lives in core/gemini.py, and so does the timeout and the
 # fallback ladder. Writing a model name here is what left this file hanging
 # forever whenever that one alias was unwell.
-from core import gemini
+from core import file_safety, gemini
 from core.genai_provider import get_genai_types
 from core.runtime_environment import python_command
 
@@ -72,6 +72,8 @@ def _read_file(file_path: str) -> tuple[str, str]:
     if not file_path:
         return "", "No file path provided."
     p = Path(file_path)
+    if file_safety.is_secret(p):
+        return "", file_safety.SECRET_REFUSAL
     if not p.exists():
         return "", f"File not found: {file_path}"
     try:

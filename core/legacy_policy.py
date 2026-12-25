@@ -187,6 +187,8 @@ def _reasons_to_ask(name, operation, parameters):
         from actions.game_updater import wants_shutdown
         return None if (operation or "update") in _SAFE[name] and not wants_shutdown(parameters) else []
     if operation not in _SAFE.get(name, ()):
+        if name == "computer_control" and operation == "copy":
+            return ["The assistant will read what is on the clipboard, which may be a password."]
         return []
     if name == "file_controller" and operation in ("create_file", "move", "copy", "rename"):
         from actions.file_controller import destination_of
@@ -226,6 +228,8 @@ def _writing(destination, replaces=True):
             reasons.append(f"Replaces the existing file: {target}")
         if file_safety.runs_on_its_own(target):
             reasons.append(f"Windows can run this without asking again: {target}")
+        if file_safety.is_secret(target):
+            reasons.append(f"This is where keys or passwords are kept: {target}")
         return reasons or None
     except (OSError, ValueError, TypeError) as exc:
         return [f"The destination could not be checked: {exc}"]

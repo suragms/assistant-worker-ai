@@ -109,11 +109,11 @@ packaged app itself).
 **Interfaces — produces:** `file_safety.is_secret(path: Path) -> bool`,
 `file_safety.is_plain_name(name: str) -> bool`.
 
-- [ ] Failing tests: `test_secret_files_are_not_read_or_copied` (also
+- [x] Failing tests: `test_secret_files_are_not_read_or_copied` (also
   `name::$DATA`, trailing dot and a link), `test_rename_stays_in_its_folder`,
   `test_archive_members_stay_inside`, `test_reading_the_clipboard_asks`,
   `test_flight_results_name_is_a_plain_name`.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 5: Outside text is data (SEC-01, 18)
 

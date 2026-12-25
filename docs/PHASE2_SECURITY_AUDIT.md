@@ -30,10 +30,10 @@ until that branch is merged.
 | SEC-05 | Critical | Scripts and programs can be created and launched without confirmation | Fixed |
 | SEC-06 | Critical | `left_click` and `drag` click blind, unconfirmed | Fixed |
 | SEC-28 | Critical | The browser tool starts any program registered under the name the model gives | Fixed |
-| SEC-07 | High | Secret files, including the API keys, can be read into the model | Open |
-| SEC-08 | High | Rename can move a file anywhere | Open |
+| SEC-07 | High | Secret files, including the API keys, can be read into the model | Fixed |
+| SEC-08 | High | Rename can move a file anywhere | Fixed |
 | SEC-09 | High | A game update can shut the PC down without confirmation | Fixed |
-| SEC-10 | High | Extracting an archive can write outside the chosen folder | Open |
+| SEC-10 | High | Extracting an archive can write outside the chosen folder | Fixed |
 | SEC-11 | High | The developer agent installs packages and writes outside its project | Open |
 | SEC-12 | High | Phone control switches Public networks to Private and opens the app to all inbound traffic | Open |
 | SEC-13 | High | Provider API keys are stored in plain text | Open |
@@ -50,7 +50,7 @@ until that branch is merged.
 | SEC-21 | Medium | Wallpaper download accepts any address, including local files | Open |
 | SEC-22 | Medium | The camera can be used on the model's request | Accepted for now |
 | SEC-23 | Medium | Offline speech models are downloaded without a checksum | Accepted for now |
-| SEC-24 | Low | Flight results file name is built from model input | Open |
+| SEC-24 | Low | Flight results file name is built from model input | Fixed |
 | SEC-29 | Medium | A question on screen can hide part of what it asks about | Fixed |
 
 SEC-28 and SEC-29 were found while fixing the others.
@@ -155,6 +155,9 @@ SEC-28 and SEC-29 were found while fixing the others.
   The clipboard path by reading.
 - **Fix:** one shared check that refuses known secret locations for reading,
   copying, moving and processing; reading the clipboard asks.
+- **Done:** as described; creating or writing a file there asks first.
+- **Limit:** the check goes by name and place. A password kept in a file with an
+  ordinary name is not recognised.
 
 ### SEC-08 Rename can move a file anywhere
 
@@ -162,6 +165,7 @@ SEC-28 and SEC-29 were found while fixing the others.
 - **Evidence:** reproduced: a file left the user folder through a `new_name`
   containing `..`. No confirmation is asked for a rename.
 - **Fix:** a new name must be a plain file name.
+- **Done:** as described.
 
 ### SEC-09 Shutdown without confirmation
 
@@ -177,6 +181,9 @@ SEC-28 and SEC-29 were found while fixing the others.
   does not filter `.tar` members on the Python the app ships with (3.11).
 - **Evidence:** reproduced: a crafted `.tar` wrote a file two folders up.
 - **Fix:** check every member stays inside the target before extracting.
+- **Done:** an archive is extracted whole or not at all. Members that leave the
+  folder, links, places for keys or startup programs, and files already there
+  stop it. (Extracting used to replace existing files without asking.)
 
 ### SEC-11 Developer agent
 
@@ -312,7 +319,7 @@ values for each model.
 ### SEC-24 Flight results file name
 
 `actions/flight_finder.py:276` builds a file name from the origin and
-destination. Strip path characters.
+destination. Strip path characters. **Done.**
 
 ### SEC-28 Starting a program by a browser name
 
