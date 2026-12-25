@@ -87,7 +87,7 @@ type retains that external window as context. Closed/replaced windows and
 exclusion checks invalidate that reference.
 
 The global hold-to-talk setting uses the existing hotkey implementation. The live bar
-opens with the button beside the message box, and by itself while live control is on.
+opens with the button in the message box, and by itself while live control is on.
 Keyboard shortcuts: Ctrl+Space (talk), Ctrl+M or F4 (mute), Escape (interrupt), F11
 (fullscreen), Ctrl+F9 (command bar).
 
@@ -175,8 +175,8 @@ same conversation as the computer. You can talk, type, send files, and pause or 
 - **Risky actions** still ask on the computer. The phone only shows that a question is waiting.
 - **Your phone's microphone** replaces the computer's while you talk on the phone.
 
-The page is served by the assistant on ports 8000 and 8001, only once you open this panel.
-Nothing goes through a server in between.
+The assistant serves the page itself on ports 8000 and 8001, and only once you open this panel.
+Nothing goes through a server in between. If another program uses port 8000, the panel says so.
 
 ## Planner, reminders and memory
 

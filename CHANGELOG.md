@@ -37,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Phone: answers were shown as your own words, its microphone was never heard, typed requests were lost
   without Gemini, "stop" stopped nothing, and a lost connection stayed lost
-- Phone control works in the installed app, and when another program uses its port
+- Phone control works in the installed app. When another program uses its port, the panel says so; before,
+  that ended the voice session as well
 - "Stop" left the microphone open; the voice sample could get stuck; the camera had no picture on screen
 - The Gemini key was not found by web search and screenshots, and could not be changed later
 - Offline voice ignored a newly chosen microphone and never used the larger speech model
