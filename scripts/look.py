@@ -199,6 +199,31 @@ def talk(window):
     window._log.set_live(ASSISTANT, "Done. The reminder is set for 8:30, and I am opening the report")
 
 
+# ── For the readme: the window alone, with this scale's real pixels ──────────
+if WANTED == ["docs"]:
+    from PyQt6.QtCore import Qt
+    from widgets import stage
+    stage.outlook = lambda now=None: "Next: Dentist, tomorrow at 9:30. You have 3 open tasks."
+    for look in ("Dark", "Light"):
+        QSettings(prefs, QSettings.Format.IniFormat).setValue("theme", look)
+        w = ui.AssistantWorkerWindow(str(FACE_MODEL_PATH))
+        w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        w._ready = True
+        w.show()
+        w.resize(980, 640)
+        w._apply_mode("CLOUD")
+        w._apply_state("LISTENING")
+        settle(1.3)
+        sound(w, .8, .5)
+        emit(f"doc_home_{look}", w.grab())
+        talk(w)
+        settle(.5)
+        w._apply_state("SPEAKING")
+        sound(w, 1)
+        emit(f"doc_talk_{look}", w.grab())
+        close(w)
+    sys.exit()
+
 # ── The first start, with the title bar as Windows paints it by itself ───────
 config = CONFIG_FILE.read_text()
 CONFIG_FILE.unlink()
@@ -256,8 +281,12 @@ for look in ("Dark", "Light"):
     w._agent_controls.live.click()
     settle(.4)
     screen(f"agree_{look}", w)
+    begin = time.perf_counter()
+    for n in range(20):
+        ui.own_title_bar(w, n / 20)
+    print(f"title bar {(time.perf_counter() - begin) * 50:.2f} ms a step", flush=True)
     w._escape()
-    if look == "Dark" and (not WANTED or "live_acting" in WANTED):
+    if look == "Dark" and (not WANTED or {"live_acting", "live_doc", "provider"} & set(WANTED)):
         from core import planner
         from widgets.ai_provider_dialog import ProviderDialog
         from widgets.planner_dialog import open_planner
@@ -284,6 +313,12 @@ for look in ("Dark", "Light"):
             win32gui.SetForegroundWindow(other)
         except Exception as problem:
             print("foreground", problem)
+        for handle, title in titles().items():
+            if "GitHub" in title:  # the console of the build machine, behind the other app
+                win32gui.ShowWindow(handle, win32con.SW_SHOWMINNOACTIVE)
+        for _ in range(6 if "live_doc" in WANTED else 0):  # larger letters in Notepad
+            for key, up in ((win32con.VK_CONTROL, 0), (0xBB, 0), (0xBB, 2), (win32con.VK_CONTROL, 2)):
+                win32api.keybd_event(key, 0, up, 0)
         settle(1)
         controls.show_floating()
         settle(.6)
@@ -294,6 +329,9 @@ for look in ("Dark", "Light"):
         sound(w, 3, .8)
         print("sees", controls.chip.text(), controls.runtime.screen.scope)
         screen("live_listening")
+        if "live_doc" in WANTED:
+            ratio = app.primaryScreen().devicePixelRatio()
+            emit("live_doc", app.primaryScreen().grabWindow(0, *(int(n / ratio) for n in (360, 66, 1200, 966))))
         controls._set_task("Typing the total under the March figures", 2, 4, False)
         w._apply_state("ACTING")
         settle(1)
