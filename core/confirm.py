@@ -63,12 +63,15 @@ _lock = threading.Lock()
 _show_cb: Optional[Callable[[str, str], None]] = None
 _hide_cb: Optional[Callable[[], None]] = None
 _log_cb:  Optional[Callable[[str], None]] = None
+_done_cb: Optional[Callable[[str, str], None]] = None
 
 
-def bind(show, hide, log=None) -> None:
-    """Wire this module to the HUD. Called once from main.py at startup."""
-    global _show_cb, _hide_cb, _log_cb
-    _show_cb, _hide_cb, _log_cb = show, hide, log
+def bind(show, hide, log=None, done=None) -> None:
+    """Wire this module to the HUD. Called once from main.py at startup.
+
+    `done(title, result)` hears what came of an allowed action."""
+    global _show_cb, _hide_cb, _log_cb, _done_cb
+    _show_cb, _hide_cb, _log_cb, _done_cb = show, hide, log, done
 
 
 def _log(msg: str) -> None:
@@ -144,10 +147,16 @@ def resolve(accepted: bool) -> None:
 
     def _worker():
         try:
-            result = p.run() or "Done."
+            result = str(p.run() or "Done.")
             _log(f"SYS: Confirmed — {p.title}. {result}")
         except Exception as e:
+            result = f"It failed: {e}"
             _log(f"ERR: {p.title} failed — {e}")
+        if _done_cb:
+            try:
+                _done_cb(p.title, result)
+            except Exception as e:
+                _log(f"ERR: The assistant could not be told how {p.title} went — {e}")
 
     threading.Thread(target=_worker, daemon=True,
                      name=f"confirm-{p.key}").start()

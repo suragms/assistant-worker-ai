@@ -76,10 +76,10 @@ are refused. Restart, shutdown and Wi-Fi keep their own question.
 `window_focus.restore(hwnd: int | None) -> bool`,
 `confirm.bind(show, hide, log=None, done=None)` where `done(title, result)`.
 
-- [ ] Failing tests: `test_keys_go_back_to_the_window_they_were_meant_for`,
+- [x] Failing tests: `test_keys_go_back_to_the_window_they_were_meant_for`,
   `test_nothing_is_typed_when_that_window_cannot_be_focused` (Review Focus 2),
   `test_the_result_of_an_approved_action_reaches_the_model`.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 3: Running and opening things (SEC-04, 05, 25)
 

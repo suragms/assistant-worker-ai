@@ -122,6 +122,7 @@ from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
+from core                      import untrusted
 from core                      import audio_devices
 from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
@@ -1149,6 +1150,14 @@ class AssistantWorkerLive:
             ),
             self._loop
         )
+
+    def _action_done(self, title: str, result: str) -> None:
+        """An allowed action runs after the model has moved on, so tell it what came of it."""
+        note = untrusted.approved_action(title, result)
+        if uses_other_provider():
+            self._providers.submit(note)
+        else:
+            self.speak(note)
 
     def speak_error(self, tool_name: str, error: str):
         short = str(error)[:120]
@@ -2522,6 +2531,7 @@ class AssistantWorkerLive:
             show = self.ui.show_confirm,
             hide = self.ui.hide_confirm,
             log  = self.ui.write_log,
+            done = self._action_done,
         )
         set_trim_notifier(self.ui.write_log)
 

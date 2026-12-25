@@ -25,7 +25,7 @@ until that branch is merged.
 |----|----------|---------|--------|
 | SEC-01 | Critical | The voice model is told to obey instructions found in tool results | Open |
 | SEC-02 | Critical | A space after an action name skips the confirmation | Fixed |
-| SEC-03 | Critical | Typing and Enter through `computer_settings` need no confirmation | Partly fixed |
+| SEC-03 | Critical | Typing and Enter through `computer_settings` need no confirmation | Fixed |
 | SEC-04 | Critical | `code_helper` and `file_processor` run code without confirmation | Partly fixed |
 | SEC-05 | Critical | Scripts and programs can be created and launched without confirmation | Partly fixed |
 | SEC-06 | Critical | `left_click` and `drag` click blind, unconfirmed | Fixed |
@@ -91,8 +91,9 @@ until that branch is merged.
   Allow the keys of `computer_control` would go to that window, not to the one
   the user was in (read from the code; not tried on Windows). Approved keys must
   go back to the window they were meant for, or not be sent.
-- **Still open:** the last point. Typing, key presses, Enter, pasting and closing
-  an app now ask.
+- **Done:** typing, key presses, Enter, pasting and closing an app ask; after
+  Allow the window is brought back, or nothing is sent. Tried with stand-in
+  windows only, not on a real Windows desktop.
 
 ### SEC-04 Code runs without confirmation
 

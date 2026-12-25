@@ -8,7 +8,7 @@ the tool receives exactly what was judged.
 import json
 from pathlib import Path
 
-from core import confirm, file_safety
+from core import confirm, file_safety, window_focus
 
 # What the user calls the tools they are asked about.
 _NAMES = {"file_controller": "Files", "computer_control": "Keyboard and mouse", "browser_control": "Browser",
@@ -82,9 +82,15 @@ def guarded_call(name, parameters, run):
     else:
         lines = reasons + _listing(parameters)
 
+    # computer_settings sends keys to whatever is in front; after Allow that is this app.
+    keys = interactive or name == "computer_settings"
+    window = context.window_handle if interactive else window_focus.target() if keys else None
+
     def accepted():
         if runtime.executor.control.cancelled.is_set():
             return "Stopped. Nothing was done."
+        if keys and not window_focus.restore(window):
+            return "The window this was meant for could not be brought back, so nothing was done."
         if interactive:
             current = runtime.screen.observe(force=True)
             if current.privacy_flags or current.window_handle != context.window_handle or current.fingerprint != context.fingerprint:
