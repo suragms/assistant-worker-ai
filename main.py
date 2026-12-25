@@ -181,6 +181,13 @@ def _note_failure(what: str, error: BaseException, *, text: bool = False) -> Non
     logging.getLogger("assistant").warning("%s (%s)%s\n%s", what, type(error).__name__, words, where)
 
 
+def _record_call(name, args: dict) -> None:
+    """Note in the log file which tool the AI asked for. Names only: arguments can be content."""
+    words = [str(word) for word in (name, args.get("action") or args.get("operation")) if word]
+    logging.getLogger("assistant.audit").info(
+        "tool: %s", " ".join(word for word in words if re.fullmatch(r"\w{1,40}", word)))
+
+
 def _pcm_level(samples) -> float:
     """Map a block of int16 PCM samples to a 0.0–1.0 loudness level for the HUD
     waveform. Returns 0.0 on empty/invalid input so it can never raise."""
@@ -1407,6 +1414,7 @@ class AssistantWorkerLive:
         args = dict(fc.args or {})
 
         print(f"[ASSISTANT] Tool: {name}")
+        _record_call(name, args)
         self.ui.set_state("THINKING")
 
 

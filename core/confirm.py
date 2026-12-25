@@ -35,6 +35,7 @@ WHAT BELONGS HERE AND WHAT DOES NOT
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass
@@ -102,6 +103,12 @@ def watch(key: str, allowed=None, declined=None) -> bool:
         return True
 
 
+def _record(what: str, title: str) -> None:
+    """The lasting history of questions and answers, in the log file. The title only: the
+    details of a question and the result of an action can quote the user's content."""
+    logging.getLogger("assistant.audit").info("%s: %s", what, " ".join(str(title).split()))
+
+
 def withdraw(key: str) -> None:
     """Take a question off the screen when what it asks about is no longer wanted."""
     with _lock:
@@ -131,6 +138,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
         old, _pending = _pending, _Pending(key=key, title=title, detail=detail,
                                            run=run, at=time.monotonic())
     if old:
+        _record("expired", old.title)
         _tell(old.declined)  # it ran out without an answer
 
     try:
@@ -140,6 +148,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
             _pending = None
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
+    _record("asked", title)
     _log(f"SYS: Awaiting confirmation — {title}")
     return (
         f"[CONFIRMATION_PENDING] I have put a confirmation on screen for: {title}. "
@@ -169,14 +178,18 @@ def resolve(accepted: bool) -> None:
         return
 
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
+        _record("expired", p.title)
         _log(f"SYS: Confirmation expired — {p.title}")
         _tell(p.declined)
         return
 
     if not accepted:
+        _record("cancelled", p.title)
         _log(f"SYS: Cancelled — {p.title}")
         _tell(p.declined)
         return
+
+    _record("allowed", p.title)
 
     def _worker():
         _tell(p.allowed)
@@ -185,6 +198,7 @@ def resolve(accepted: bool) -> None:
             _log(f"SYS: Confirmed — {p.title}. {result}")
         except Exception as e:
             result = f"It failed: {e}"
+            _record("failed", p.title)
             _log(f"ERR: {p.title} failed — {e}")
         if _done_cb:
             try:
