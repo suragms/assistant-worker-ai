@@ -6,10 +6,10 @@ stays inside, and it moves along when the window changes its size.
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
-from theme import C
+from theme import own_title_bar, veil
 from widgets import motion
 from widgets.icons import IconButton
 from widgets.motion import between
@@ -85,12 +85,19 @@ class Sheet(QWidget):
             self._shown = value
             self._place()
             self.update()
+            self._veil_title_bar()
         self._shown = 0.0
         self._animation = motion.animate(self, 170, step, self._arrived)
         return self
 
     def _arrived(self):
         self._animation = None
+
+    def _veil_title_bar(self):
+        """Windows paints the title bar, so the veil over the window does not reach it."""
+        around = [child._shown for child in self.parentWidget().children()
+                  if isinstance(child, Sheet) and not child.isHidden() and not child._corner]
+        own_title_bar(self.window(), max(around, default=0.0))
 
     def leave(self):
         """What the cross, Esc and a press beside the card do."""
@@ -104,6 +111,7 @@ class Sheet(QWidget):
         motion.stop(self._animation)
         self._animation = None
         self.hide()
+        self._veil_title_bar()
         try:
             if self._had_focus is not None and self._had_focus.isVisible():
                 self._had_focus.setFocus()
@@ -145,8 +153,7 @@ class Sheet(QWidget):
         try:
             painter.setOpacity(self._shown)
             if not self._corner:
-                light = QColor(C.BG).lightnessF() > .5
-                painter.fillRect(self.rect(), QColor(23, 33, 48, 92) if light else QColor(4, 6, 10, 150))
+                painter.fillRect(self.rect(), veil())
             paint_card(painter, QRectF(self.card.geometry()), 18, self.edge)
         finally:
             painter.end()

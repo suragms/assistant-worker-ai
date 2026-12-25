@@ -253,17 +253,21 @@ def test_talk_button_really_opens_and_closes_the_microphone(window, monkeypatch)
     assert stopped and not window._muted
 
 
-def test_the_title_bar_wears_the_colours_of_the_window(window, monkeypatch, app):
+@pytest.fixture
+def title_bar(monkeypatch):
+    """What Windows is told about it."""
     import ctypes
-    import theme
     told = {}
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(
         dwmapi=SimpleNamespace(DwmSetWindowAttribute=lambda handle, what, value, size: told.update({what: value._obj.value})),
         uxtheme=SimpleNamespace(SetWindowThemeAttribute=lambda handle, kind, options, size: told.update(quiet=list(options)))),
         raising=False)
+    return SimpleNamespace(told=told, colour=lambda: QColor(told[35] & 255, told[35] >> 8 & 255, told[35] >> 16).name())
 
-    def colour():
-        return QColor(told[35] & 255, told[35] >> 8 & 255, told[35] >> 16).name()
+
+def test_the_title_bar_wears_the_colours_of_the_window(window, title_bar):
+    import theme
+    told, colour = title_bar.told, title_bar.colour
     window.hide()
     window.show()
     assert colour() == theme.C.BG and told[20] == 1 and told["quiet"] == [3, 3]
@@ -273,6 +277,33 @@ def test_the_title_bar_wears_the_colours_of_the_window(window, monkeypatch, app)
     finally:
         theme.set_theme("Dark")
     assert told[20] == 1
+
+
+@pytest.mark.parametrize("mode", ["Light", "Dark"])
+def test_the_title_bar_darkens_with_the_window_under_a_question(window, title_bar, wait_for, mode):
+    import theme
+    try:
+        theme.set_theme(mode)
+        title_bar.told.clear()
+        first, second = Sheet(window, "First").open(), Sheet(window, "Second").open()
+        assert wait_for(lambda: first._shown == second._shown == 1)
+        dark, ground = QColor(title_bar.colour()), QColor(theme.C.BG)
+        assert dark.lightnessF() < ground.lightnessF() * .8
+        assert title_bar.told.keys() == {35}, "only the colour, as this happens many times a second"
+        second.dismiss()
+        below = window.grab().toImage().pixelColor(3, window.height() - 3)
+        assert title_bar.colour() == dark.name(), "the first one is still open"
+        assert max(abs(a - b) for a, b in zip(below.getRgb(), dark.getRgb())) <= 2, "the same colour as right below it"
+        window.hide()
+        window.show()
+        assert title_bar.colour() == dark.name()
+        first.dismiss()
+        assert title_bar.colour() == theme.C.BG
+        menu = Sheet(window, "Menu", corner=(16, 60)).open()
+        assert wait_for(lambda: menu._shown == 1) and title_bar.colour() == theme.C.BG, "a menu darkens nothing"
+        menu.dismiss()
+    finally:
+        theme.set_theme("Dark")
 
 
 def test_connecting_says_so_and_offers_nothing_to_stop(window):

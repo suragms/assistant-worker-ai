@@ -33,10 +33,10 @@ class ProviderRow(QRadioButton):
         self.hint, self.status = hint, status
         self.setAccessibleDescription(f"{hint} {status}".strip())
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(58)
+        self.setMinimumHeight(54)
 
     def sizeHint(self):
-        return QSize(440, 58)
+        return QSize(440, 54)
 
     def hitButton(self, _point):
         return True

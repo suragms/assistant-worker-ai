@@ -135,23 +135,32 @@ def retheme_all_widgets(old: dict[str, str], new: dict[str, str]) -> None:
             pass
 
 
-_framed = weakref.WeakSet()  # the windows with a title bar
+_framed = weakref.WeakKeyDictionary()  # the windows with a title bar, and how far a question has veiled each, 0 … 1
 
 
-def own_title_bar(window) -> None:
+def veil() -> QColor:
+    """What lies over a window while it asks something."""
+    return QColor(23, 33, 48, 92) if QColor(C.BG).lightnessF() > .5 else QColor(4, 6, 10, 150)
+
+
+def own_title_bar(window, veiled=None) -> None:
     """The title bar in the window's own colours, and empty: its name is the heading right below.
 
     Windows takes its own light or dark colours there, whatever the window looks like.
+    With `veiled` only the colour changes, as that comes with every step of an animation.
     """
-    _framed.add(window)
-    red, green, blue, _ = QColor(C.BG).getRgb()
+    _framed[window] = _framed.get(window, 0.0) if veiled is None else veiled
+    over = veil()
+    part = over.alphaF() * _framed[window]
+    red, green, blue = (round(a + (b - a) * part) for a, b in zip(QColor(C.BG).getRgb()[:3], over.getRgb()[:3]))
     ground = ctypes.c_int(red | green << 8 | blue << 16)
     dark = ctypes.c_int(QColor(C.BG).lightnessF() < .5)
     try:
         handle, dwm = ctypes.c_void_p(int(window.winId())), ctypes.windll.dwmapi
-        dwm.DwmSetWindowAttribute(handle, 20, ctypes.byref(dark), 4)     # DWMWA_USE_IMMERSIVE_DARK_MODE, for its buttons
         dwm.DwmSetWindowAttribute(handle, 35, ctypes.byref(ground), 4)   # DWMWA_CAPTION_COLOR, from Windows 11
-        ctypes.windll.uxtheme.SetWindowThemeAttribute(handle, 1, (ctypes.c_uint * 2)(3, 3), 8)  # no name, no icon
+        if veiled is None:
+            dwm.DwmSetWindowAttribute(handle, 20, ctypes.byref(dark), 4)  # DWMWA_USE_IMMERSIVE_DARK_MODE, for its buttons
+            ctypes.windll.uxtheme.SetWindowThemeAttribute(handle, 1, (ctypes.c_uint * 2)(3, 3), 8)  # no name, no icon
     except (AttributeError, OSError, RuntimeError):
         pass  # not Windows, or the window is gone
 
