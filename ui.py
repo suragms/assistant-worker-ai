@@ -933,6 +933,7 @@ from widgets.stage import Stage
 from widgets.ui_kit import push, set_kind
 
 _AT_WORK = ("THINKING", "PROCESSING", "ACTING", "SPEAKING")  # the user may stop it
+_ON_PHONE = {YOU: "user", ASSISTANT: "assistant", NOTE: "note", PROBLEM: "problem"}
 
 
 _FILE_ICONS = {
@@ -991,7 +992,9 @@ class AssistantWorkerWindow(QMainWindow):
     _video_close_sig = pyqtSignal()
     _video_mute_sig  = pyqtSignal(bool)
     _phone_sig      = pyqtSignal()           # a phone has connected (thread-safe)
-    _phone_ready_sig = pyqtSignal()          # control from the phone has started (thread-safe)
+    _phone_ready_sig = pyqtSignal(object)    # control from the phone has started (thread-safe)
+    _phone_file_sig = pyqtSignal(str)        # a file has come from the phone (thread-safe)
+    _ask_sig        = pyqtSignal(str)        # what the user typed somewhere else (thread-safe)
     _confirm_sig    = pyqtSignal(str, str)   # (title, detail) — irreversible-action gate
     _confirm_hide_sig = pyqtSignal()
     _wake_dl_sig    = pyqtSignal(bool, str)  # wake-word install finished (ok, message)
@@ -1053,6 +1056,8 @@ class AssistantWorkerWindow(QMainWindow):
         self._mode             = ""       # CLOUD, OFFLINE, CONNECTING or RECONNECTING, once known
         self._current_file: str | None = None
         self._phone = None     # the panel that connects a phone, while it is open
+        self._show_on_phone = None  # called with what connected phones show too
+        self._status = dict(state="READY", words="", busy=False)  # the voice state, as phones get it
 
         # Instantiate HUD, but don't add to layout (it's hidden for now)
         self.hud = HudCanvas(face_path, self._assistant_name)
@@ -1174,6 +1179,7 @@ class AssistantWorkerWindow(QMainWindow):
         self._stage.stop.clicked.connect(self._agent_controls.stop)
         self._stage.pause.clicked.connect(self._agent_controls.pause_or_continue)
         self._agent_controls.task_changed.connect(self._stage.show_task)
+        self._agent_controls.task_changed.connect(self._tell_phone_task)
         self._log.textChanged.connect(self._words_arrived)
         self._audio_sig.connect(self._receive_audio)
         self._floating_sig.connect(self._agent_controls.visit)
@@ -1195,7 +1201,9 @@ class AssistantWorkerWindow(QMainWindow):
         self._content_sig.connect(self._show_content)
         self._reconfig_sig.connect(self._key_rejected)
         self._phone_sig.connect(self._phone_connected)
-        self._phone_ready_sig.connect(self._open_remote)
+        self._phone_ready_sig.connect(self._phone_ready)
+        self._phone_file_sig.connect(self._file_from_phone)
+        self._ask_sig.connect(self._ask)
         self._camera_sig.connect(self._show_camera_frame)
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
@@ -2053,12 +2061,15 @@ class AssistantWorkerWindow(QMainWindow):
 
     def _show_caption(self, speaker: str, words: str):
         """Words appear in the conversation and on the live bar while they are being spoken."""
-        self._log.set_live(YOU if speaker == "you" else ASSISTANT, words)
+        who = YOU if speaker == "you" else ASSISTANT
+        self._log.set_live(who, words)
         self._agent_controls.floating.caption(speaker, words)
+        self._tell_phone("caption", speaker=_ON_PHONE[who], text=words)
 
     def _show_final_words(self, who: int, words: str):
         if who in (YOU, ASSISTANT):
             self._agent_controls.floating.caption("you" if who == YOU else "assistant", words)
+        self._tell_phone("log", speaker=_ON_PHONE[who], text=words)
 
     def _apply_mode(self, mode: object):
         """Where the voice comes from, and whether the cloud can be reached."""
@@ -2420,8 +2431,39 @@ class AssistantWorkerWindow(QMainWindow):
             threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
 
     def _phone_connected(self):
+        self._note_here("A phone is connected and can control the assistant.")
         if self._phone is not None:
             self._phone.show_connected()
+
+    def _phone_ready(self, show):
+        """Phones see the conversation so far, and from now on what happens here."""
+        self._show_on_phone = show
+        for who, words, live in self._log.messages():
+            if who in (YOU, ASSISTANT):
+                self._tell_phone("caption" if live else "log", speaker=_ON_PHONE[who], text=words)
+        self._tell_phone("status", **self._status)
+        self._tell_phone_task(self._agent_controls._task)
+        self._open_remote()
+
+    def _note_here(self, words):
+        """About the phone, which knows it already."""
+        show, self._show_on_phone = self._show_on_phone, None
+        self._log.add(NOTE, words)
+        self._show_on_phone = show
+
+    def _tell_phone(self, kind, **about):
+        if self._show_on_phone:
+            self._show_on_phone(dict(type=kind, **about))
+
+    def _tell_phone_task(self, task):
+        self._tell_phone("task", **(task or dict(words="", step=0, total=0, paused=False)))
+
+    def _file_from_phone(self, path):
+        """It may be one of many holiday pictures, so the assistant waits for a word about it."""
+        self._current_file = path
+        file = Path(path)
+        self._note_here(f"{file.name}, {_fmt_size(file.stat().st_size)}, has come from your phone. "
+                        "Say what to do with it.")
 
     def _open_remote(self):
         """Show the code that connects a phone. If that has to start first, it comes up by itself then."""
@@ -2693,6 +2735,7 @@ class AssistantWorkerWindow(QMainWindow):
         self._confirm_overlay = question.open()
         self._confirm_over.start()
         self._agent_controls.ask(title, detail)
+        self._tell_phone("question", text=title)  # it can only be answered here
 
     def _confirm_expired(self):
         """Nobody answered. The action can no longer run, so the question must not stay."""
@@ -2705,6 +2748,7 @@ class AssistantWorkerWindow(QMainWindow):
         question, self._confirm_overlay = self._confirm_overlay, None
         if question is not None:
             question.dismiss()
+            self._tell_phone("question", text="")
 
     def _on_confirm_answered(self, accepted: bool):
         # Tear the banner down first: core.confirm.resolve() may be about to
@@ -2814,18 +2858,22 @@ class AssistantWorkerWindow(QMainWindow):
         if st in ("READY", "LISTENING", "SLEEPING", "MUTED"):
             self._resting_state = st
         connecting = self._mode in ("CONNECTING", "RECONNECTING") and st in ("THINKING", "SLEEPING")
+        busy = st in _AT_WORK and not connecting
+        there = words  # a phone also has a connection of its own, so it is told which one this is about
         if connecting:
-            words = words or self._mode.capitalize()
-        elif st == "SLEEPING":
+            words, there = words or self._mode.capitalize(), words or f"{self._mode.capitalize()} to Gemini"
+        self._status = dict(state=st, words=there, busy=busy)
+        self._tell_phone("status", **self._status)
+        if st == "SLEEPING":
             words = words or self._resting_words()
         self._assistant_state = st
         self._agent_controls.voice_state(st, words)
         self.hud.state    = st
         self.hud.speaking = (st == "SPEAKING")
-        self._stage.show_state(st, words, busy=st in _AT_WORK and not connecting)
+        self._stage.show_state(st, words, busy=busy)
         self._voice_state_label.setText(
             words or ("Muted" if st == "MUTED" else state_words(self._voice_orb.state())))
-        stops = st == "LISTENING" or st in _AT_WORK and not connecting
+        stops = st == "LISTENING" or busy
         self._talk_btn.setText("Stop" if stops else "Talk")
         self._talk_btn.setAccessibleName(self._talk_btn.text())
         set_kind(self._talk_btn, "" if stops else "primary")
@@ -3158,9 +3206,23 @@ class AssistantWorkerUI:
     def notify_phone_connected(self) -> None:
         self._win._phone_sig.emit()
 
-    def phone_control_ready(self) -> None:
-        """Thread-safe: control from the phone has started, so its code can be shown."""
-        self._win._phone_ready_sig.emit()
+    def phone_control_ready(self, show) -> None:
+        """Thread-safe: control from the phone has started, so its code can be shown.
+        From now on `show(message)` gets what connected phones show too."""
+        self._win._phone_ready_sig.emit(show)
+
+    def home_words(self) -> dict:
+        """Greeting and outlook for this moment, as the phone shows them too."""
+        from widgets.stage import greeting, outlook
+        return dict(greeting=greeting(self._win._stage.name), outlook=outlook())
+
+    def ask(self, text: str) -> None:
+        """Thread-safe: words from the phone, as if they were typed in the window."""
+        self._win._ask_sig.emit(text)
+
+    def file_from_phone(self, path: str) -> None:
+        """Thread-safe: a file has arrived. Requests about "this file" mean it from now on."""
+        self._win._phone_file_sig.emit(path)
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)

@@ -1,559 +1,609 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Assistant Worker Dashboard</title>
-  <script src="/static/crypto.js"></script>
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    :root {
-      --bg:      #07090f;
-      --surface: rgba(255,255,255,0.04);
-      --border:  rgba(255,255,255,0.07);
-      --accent:  #6366f1;
-      --adim:    rgba(99,102,241,0.14);
-      --text:    #dde3ed;
-      --muted:   #5e6a7e;
-      --green:   #22c55e;
-      --gdim:    rgba(34,197,94,0.14);
-    }
-    html, body {
-      height: 100%; background: var(--bg); color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      display: flex; flex-direction: column; overflow: hidden;
-    }
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111318">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f9">
+<title>Assistant Worker</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="apple-touch-icon" href="/static/icon.png">
+<link rel="stylesheet" href="/static/look.css">
+<style>
+  /* Everything lines up in one column, also on a tablet. */
+  header, #talk > *, #task, .composer { width: 100%; max-width: 720px; margin-inline: auto; }
 
-    /* ── HEADER ── */
-    header {
-      flex-shrink: 0; display: flex; align-items: center; gap: 10px;
-      padding: 12px 16px; border-bottom: 1px solid var(--border);
-      background: rgba(7,9,15,0.95);
-    }
-    .logo { font-size: 15px; font-weight: 700; letter-spacing: 6px; }
-    .logo em { color: var(--accent); font-style: normal; }
-    .pill {
-      display: flex; align-items: center; gap: 6px; padding: 4px 11px;
-      border-radius: 99px; background: var(--surface); border: 1px solid var(--border);
-      font-size: 10px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;
-      color: var(--muted); transition: all 0.3s;
-    }
-    .pill.on { background: var(--gdim); border-color: rgba(34,197,94,0.3); color: var(--green); }
-    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); transition: background 0.3s; }
-    .pill.on .dot { background: var(--green); animation: blink 2s infinite; }
-    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
-    .spacer { flex: 1; }
-    .enc-badge {
-      font-size: 9px; font-weight: 700; letter-spacing: 1.5px; padding: 3px 8px;
-      border-radius: 4px; display: none;
-    }
-    .enc-badge.on  { display: block; background: rgba(34,197,94,0.1); border: 1px solid rgba(34,197,94,0.25); color: var(--green); }
-    .enc-badge.off { display: block; background: rgba(255,100,100,0.08); border: 1px solid rgba(255,100,100,0.2); color: #f87171; }
-    .url { font-size: 10px; font-family: monospace; color: var(--muted); padding: 4px 9px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+  header { flex: none; padding: max(14px, env(safe-area-inset-top)) 20px 4px; }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  header p { margin: 2px 0 0; font-size: 14px; color: var(--dim); }
 
-    /* ── FEED ── */
-    main { flex: 1; overflow-y: auto; padding: 14px 16px 8px; display: flex; flex-direction: column; gap: 10px; }
-    main::-webkit-scrollbar { width: 3px; }
-    main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
-    .msg { max-width: 82%; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.55; animation: pop 0.18s ease; }
-    @keyframes pop { from { opacity:0; transform:translateY(4px); } }
-    .msg-j   { align-self:flex-start; background:var(--adim);   border:1px solid rgba(99,102,241,0.18); border-bottom-left-radius:4px; }
-    .msg-u   { align-self:flex-end;   background:var(--surface); border:1px solid var(--border);        border-bottom-right-radius:4px; }
-    .msg-sys { align-self:center; font-size:11px; color:var(--muted); padding:2px 0; background:transparent; border:none; letter-spacing:0.3px; }
-    .lbl { font-size:9px; font-weight:700; letter-spacing:2px; text-transform:uppercase; opacity:0.45; margin-bottom:4px; }
-    .msg-j .lbl { color:var(--accent); }
-    .msg-u .lbl { color:var(--muted); text-align:right; }
+  /* The conversation: the user's words in a bubble on the right, the assistant's plain on the left. */
+  main {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    padding: 28px 20px 8px;
+    -webkit-mask-image: linear-gradient(transparent, #000 28px);
+    mask-image: linear-gradient(transparent, #000 28px);
+  }
+  main:focus-visible { outline-offset: -4px; }
+  #said { margin-top: auto !important; }
+  #said, #live { flex: none; display: flex; flex-direction: column; }
+  #said > *, #live > * {
+    margin: 0 0 12px;
+    max-width: 88%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .user, .file { align-self: flex-end; background: var(--cool-soft); border-radius: 20px; padding: 9px 16px; }
+  .assistant { align-self: flex-start; }
+  .note, .problem { font-size: 15px; color: var(--dim); }
+  .problem { color: var(--red); }
+  #live > * { color: var(--dim); }
+  .aside { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-    /* ── FILE CARD ── */
-    .msg-file {
-      align-self: flex-end;
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; border-bottom-right-radius: 4px;
-      padding: 11px 14px; display: flex; align-items: center; gap: 12px;
-      max-width: 82%; animation: pop 0.18s ease;
-    }
-    .fc-icon { font-size: 26px; flex-shrink: 0; }
-    .fc-meta { flex: 1; min-width: 0; }
-    .fc-lbl  { font-size:9px; font-weight:700; letter-spacing:2px; text-transform:uppercase; opacity:0.45; color:var(--muted); margin-bottom:4px; }
-    .fc-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .fc-size { font-size: 11px; color: var(--muted); margin-top: 2px; }
-    .fc-bar-wrap { height: 3px; background: var(--border); border-radius: 2px; margin-top: 7px; overflow: hidden; }
-    .fc-bar { height: 100%; width: 0%; background: var(--accent); border-radius: 2px; transition: width 0.12s linear; }
-    .fc-status { font-size: 10px; font-weight: 700; letter-spacing: 1px; flex-shrink: 0; color: var(--muted); }
-    .fc-status.done { color: var(--green); }
-    .fc-status.err  { color: #f87171; }
-    .fc-dl { display:block; margin-top:6px; font-size:11px; color:var(--accent); text-decoration:none; font-weight:600; }
-    .fc-dl:hover { opacity: 0.8; }
+  .file { display: grid; grid-template-columns: 24px 1fr; gap: 0 12px; align-items: center; min-width: 200px; }
+  .file svg { grid-row: span 2; }
+  .file b { font-weight: 500; }
+  .file small { font-size: 14px; color: var(--dim); }
+  .file a, .file button { color: var(--cool); text-decoration: underline; text-underline-offset: 3px; padding: 11px 0; margin: -11px 0 -11px 8px; }
+  .file progress { grid-column: 1 / -1; width: 100%; height: 3px; margin: 8px 0 2px; border: 0; appearance: none; -webkit-appearance: none; background: var(--edge); }
+  .file progress::-webkit-progress-bar { background: var(--edge); }
+  .file progress::-webkit-progress-value { background: var(--cool); }
+  .file progress::-moz-progress-bar { background: var(--cool); }
 
-    /* ── FOOTER ── */
-    footer { flex-shrink:0; padding:10px 14px; border-top:1px solid var(--border); background:rgba(7,9,15,0.95); display:flex; gap:8px; align-items:center; }
-    #inp { flex:1; padding:11px 14px; background:var(--surface); border:1.5px solid var(--border); border-radius:12px; color:var(--text); font-size:14px; outline:none; transition:border-color 0.15s; }
-    #inp:focus { border-color: var(--accent); }
-    #inp::placeholder { color: var(--muted); }
-    .btn { padding:11px 15px; border:none; border-radius:12px; font-size:11px; font-weight:700; letter-spacing:1.5px; cursor:pointer; transition:opacity 0.15s,transform 0.1s; }
-    .btn:active { transform: scale(0.96); }
-    .btn:hover  { opacity: 0.82; }
-    .btn-send { background: var(--accent); color: #fff; }
-    .btn-wake { background:var(--surface); border:1px solid var(--border); color:var(--muted); display:none; }
-    .btn-wake.show { display:block; color:var(--green); border-color:rgba(34,197,94,0.35); }
-    .btn-attach {
-      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-      padding: 11px 13px; font-size: 16px; line-height: 1; border-radius: 12px;
-      cursor: pointer; transition: opacity 0.15s, transform 0.1s; display: flex;
-      align-items: center; justify-content: center; flex-shrink: 0;
-    }
-    .btn-attach:hover  { opacity: 0.82; border-color: var(--accent); color: var(--accent); }
-    .btn-attach:active { transform: scale(0.96); }
+  /* Before the first word: the same greeting as on the computer. */
+  #home { margin: auto; padding-bottom: 12px; text-align: center; }
+  #greeting { margin: 0; font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+  #outlook { margin: 10px 0 24px; color: var(--dim); text-wrap: balance; }
+  #ideas { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+  #ideas button { min-height: 44px; padding: 0 18px; border: 1px solid var(--edge); border-radius: 22px; }
+  #ideas button:active { background: var(--raised); }
+  @media (prefers-reduced-motion: no-preference) {  /* it comes in behind the line */
+    #home { animation: come .5s .2s both; }
+    @keyframes come { from { opacity: 0; } }
+  }
 
-    /* ── MIC BUTTON ── */
-    #mic-btn {
-      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-      padding: 11px 13px; font-size: 16px; line-height: 1; border-radius: 12px;
-      cursor: pointer; transition: opacity 0.15s, transform 0.1s, background 0.2s, border-color 0.2s;
-      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-    }
-    #mic-btn:hover  { opacity: 0.82; border-color: var(--accent); color: var(--accent); }
-    #mic-btn:active { transform: scale(0.96); }
-    #mic-btn.recording {
-      background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.45); color: #ef4444;
-      animation: mic-pulse 1s ease-in-out infinite;
-    }
-    #mic-btn.unsupported { opacity: 0.3; cursor: not-allowed; }
-    @keyframes mic-pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.65;transform:scale(0.97)} }
+  /* What the assistant is doing, step by step. */
+  #task { flex: none; padding: 8px 20px 0; }
+  #task p { margin: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  #task p + p { color: var(--dim); }
+  #steps { display: flex; gap: 4px; margin-top: 8px; }
+  #steps i { flex: 1; height: 3px; border-radius: 2px; background: var(--edge); }
+  #steps .done { background: var(--warm); }
+  #steps .now { background: linear-gradient(90deg, var(--warm) 50%, var(--edge) 50%); }
 
-    /* ── TOAST ── */
-    #toast {
-      position:fixed; top:66px; left:50%; transform:translateX(-50%) translateY(-8px);
-      background:rgba(34,197,94,0.16); border:1px solid rgba(34,197,94,0.4);
-      color:var(--green); font-size:12px; font-weight:700; letter-spacing:1px;
-      padding:7px 18px; border-radius:99px;
-      opacity:0; transition:opacity 0.22s,transform 0.22s;
-      pointer-events:none; white-space:nowrap;
-    }
-    #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
-  </style>
+  /* The line; its orb is the button that turns the phone's microphone on and off. */
+  #orb { position: absolute; top: 50%; left: 50%; width: 76px; height: 76px; translate: -50% -50%; border-radius: 50%; display: grid; place-items: center; color: #fff; }
+  #orb svg { width: 28px; height: 28px; transition: opacity .2s; }
+  #orb.lit svg { opacity: 0; }
+  #orb:disabled { color: var(--dim); }
+  .round { position: absolute; top: 50%; translate: 0 -50%; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--ground); border: 1.5px solid var(--edge); }
+  .round:active { background: var(--raised); }
+  #pause { left: max(20px, calc(50% - 340px)); }
+  #pause.held { border-color: var(--warm); color: var(--warm); }
+  #stop { right: max(20px, calc(50% - 340px)); border-color: var(--red); color: var(--red); }
+  #words { flex: none; margin: 0; min-height: 26px; padding: 0 20px; text-align: center; color: var(--dim); text-wrap: balance; }
+  #words.bad { color: var(--red); }
+
+  .composer { flex: none; padding: 10px 12px max(12px, env(safe-area-inset-bottom)); }
+  .composer form { display: flex; align-items: flex-end; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--edge); border-radius: 27px; }
+  .composer form:focus-within { border-color: var(--cool); }
+  .composer button, .composer label { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+  .composer label { color: var(--dim); position: relative; }
+  .composer label:focus-within { outline: 2px solid var(--cool); outline-offset: -2px; }
+  .composer input { position: absolute; inset: 0; opacity: 0; font-size: 0; cursor: pointer; }
+  textarea { flex: 1; min-width: 0; height: 44px; max-height: 142px; padding: 10px 4px; border: 0; background: none; resize: none; }
+  textarea:focus-visible { outline: none; }  /* the frame around it shows the focus */
+  textarea::placeholder { color: var(--dim); opacity: 1; }
+  textarea:placeholder-shown { white-space: nowrap; overflow: hidden; }
+  .composer button { background: var(--cool); color: var(--on-cool); }
+  .composer button:disabled { background: var(--raised); color: var(--dim); }
+
+  /* The keyboard leaves little room: the words of the conversation come first. */
+  .short header, .short #words, .short #outlook, .short #steps { display: none; }
+  .short #task p { -webkit-line-clamp: 1; }
+  .short #line { height: 56px; }
+  .short #orb { width: 48px; height: 48px; }
+  .short #orb svg { width: 20px; height: 20px; }
+  .short #greeting { font-size: 20px; margin-bottom: 12px; }
+  .short .composer { padding-block: 4px 8px; }
+</style>
 </head>
 <body>
-  <div id="toast"></div>
-  <header>
-    <div class="logo"><em>J</em>ARVIS</div>
-    <div class="pill" id="pill"><span class="dot"></span><span id="st">Connecting</span></div>
-    <div class="enc-badge" id="enc">AES-256</div>
-    <div class="spacer"></div>
-    <div class="url">__IP__:__PORT__</div>
-  </header>
-  <main id="feed"></main>
-  <footer>
-    <input id="inp" placeholder="Send a command to Assistant Worker…" autocomplete="off">
-    <label class="btn-attach" for="file-inp" title="Send file">📎</label>
-    <input type="file" id="file-inp" multiple accept="*/*" style="display:none">
-    <button id="mic-btn" onclick="doMic()" title="Voice command">🎤</button>
-    <button class="btn btn-wake" id="wake" onclick="doWake()">WAKE</button>
-    <button class="btn btn-send" onclick="doSend()">SEND</button>
-  </footer>
+<svg hidden>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+  <symbol id="hold" viewBox="0 0 24 24"><path d="M9 6.5v11M15 6.5v11"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M8.5 6 18 12l-9.5 6z"/></symbol>
+  <symbol id="end" viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="1.4" fill="currentColor"/></symbol>
+  <symbol id="clip" viewBox="0 0 24 24"><path d="M18.5 11.5l-6.9 6.9C7.6 22.2 2.2 16.6 6 12.8l7.4-7.4C16 2.9 19.6 6.5 17.1 9.1L10.2 16C8.8 17.3 7 15.4 8.3 14.1l5.9-5.9"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5"/></symbol>
+  <symbol id="paper" viewBox="0 0 24 24"><path d="M14 3.5H7.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8zM14 3.5V8h4.5"/></symbol>
+</svg>
 
-  <script>
-    // ── Auth — bearer token ───────────────────────────────────────────────────
-    const _authToken  = sessionStorage.getItem('jarvis_token');
-    const _sessionKey = sessionStorage.getItem('jarvis_key');
+<header>
+  <h1 id="name">Assistant Worker</h1>
+  <p id="unsafe" hidden>This connection is not encrypted. Others in your network could read along.</p>
+</header>
 
-    if (!_authToken) {
-      location.replace('/login');
+<main id="talk" tabindex="0" aria-label="Conversation">
+  <section id="home" hidden>
+    <p id="greeting"></p>
+    <p id="outlook"></p>
+    <div id="ideas"></div>
+  </section>
+  <div id="said" role="log"></div>
+  <div id="live" aria-hidden="true"></div>
+</main>
+
+<section id="task" hidden>
+  <p id="doing"></p>
+  <p id="more"></p>
+  <div id="steps" aria-hidden="true"></div>
+</section>
+<div id="line">
+  <canvas aria-hidden="true"></canvas>
+  <button id="pause" class="round" type="button" hidden><svg aria-hidden="true"><use href="#hold"/></svg></button>
+  <button id="orb" type="button" aria-label="Talk" aria-pressed="false" disabled><svg aria-hidden="true"><use href="#mic"/></svg></button>
+  <button id="stop" class="round" type="button" aria-label="Stop" hidden><svg aria-hidden="true"><use href="#end"/></svg></button>
+</div>
+<p id="words" role="status">Connecting to your computer</p>
+
+<div class="composer">
+  <form id="composer">
+    <label title="Send files to the computer"><svg aria-hidden="true"><use href="#clip"/></svg>
+      <input id="files" type="file" multiple aria-label="Send files to the computer"></label>
+    <textarea id="box" rows="1" placeholder="Message" aria-label="Message" enterkeyhint="send" autocomplete="off"></textarea>
+    <button id="send" aria-label="Send" disabled><svg aria-hidden="true"><use href="#up"/></svg></button>
+  </form>
+</div>
+
+<script src="/static/line.js"></script>
+<script>
+'use strict';
+const token = sessionStorage.getItem('jarvis_token');
+if (!token) location.replace('/login');  // that page also lets a phone in that was here before
+const at = id => document.getElementById(id);
+const flat = words => words.replace(/\s+/g, ' ').trim();
+const pause = ms => new Promise(done => setTimeout(done, ms));
+
+function make(tag, kind, words) {
+  const part = document.createElement(tag);
+  if (kind) part.className = kind;
+  if (words) part.textContent = words;
+  return part;
+}
+
+function icon(name) {
+  const picture = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#${name}`);
+  picture.setAttribute('aria-hidden', 'true');
+  picture.append(use);
+  return picture;
+}
+
+async function post(address, body, type = 'application/json') {
+  const answer = await fetch(address, {
+    method: 'POST', body, headers: { Authorization: `Bearer ${token}`, 'Content-Type': type } });
+  if (answer.status === 401) location.replace('/login');
+  if (!answer.ok) throw new Error(answer.status);
+}
+
+
+/* ── What the computer shows ─────────────────────────────────────────────── */
+
+const line = new LitLine(document.querySelector('canvas'), 34);
+const now = {};        // the latest status, task and question
+let there = false;     // the computer answers
+let tries = 0;         // since it answered last
+let microphone = null; // while it is on
+let largest = 500;     // megabytes that one file may have
+
+const LOOK = { THINKING: 'thinking', PROCESSING: 'thinking', UNDERSTANDING: 'thinking', ACTING: 'acting', SPEAKING: 'speaking', ERROR: 'error' };
+const WORDS = { thinking: 'Thinking', acting: 'Working', speaking: 'Speaking', error: 'Something went wrong' };
+
+function show() {
+  const { state = 'READY', words = '', busy = false } = now.status || {};
+  const task = there && now.task?.words ? now.task : null, question = there && now.question?.text;
+  let look = LOOK[state] || (microphone ? 'listening' : 'idle');
+  let say = words || WORDS[look] || (microphone ? 'Listening. Tap to turn off.' : 'Tap to talk');
+  if (task?.paused) say = 'Paused';
+  if (!there) {
+    look = 'off';
+    say = tries < 2 ? 'Connecting to your computer'
+      : `Your computer cannot be reached. Trying again.${tries > 4 ? ' Is it on, and in the same network as your phone?' : ''}`;
+  }
+  at('words').textContent = say;
+  at('words').classList.toggle('bad', look === 'error' || !there && tries > 1);
+  at('orb').disabled = !there;
+  at('orb').classList.toggle('lit', look !== 'off' && look !== 'idle');
+  at('orb').setAttribute('aria-pressed', String(!!microphone));
+
+  at('task').hidden = !task && !question;
+  at('doing').textContent = question || (task?.total ? `Step ${task.step} of ${task.total}: ${task.words}` : task?.words);
+  at('more').textContent = question ? 'Waiting for your answer on the computer.' : '';
+  at('steps').replaceChildren(...Array.from({ length: question || !task ? 0 : task.total },
+    (_, step) => make('i', step + 1 < task.step ? 'done' : step + 1 === task.step ? 'now' : '')));
+  at('stop').hidden = !(there && busy || task);
+  at('pause').hidden = !task;
+  at('pause').classList.toggle('held', !!task?.paused);
+  at('pause').setAttribute('aria-label', task?.paused ? 'Continue' : 'Pause');
+  at('pause').querySelector('use').setAttribute('href', task?.paused ? '#play' : '#hold');
+  line.show(look, { connected: there, held: !!task?.paused, inset: at('stop').hidden ? 0 : 76 });
+
+  at('home').hidden = !there || !!at('said').children.length || !!at('live').children.length;
+  at('send').disabled = !there || !flat(at('box').value);
+}
+
+
+/* ── The conversation ────────────────────────────────────────────────────── */
+
+const SPEAKERS = { user: 'You: ', assistant: 'Assistant: ' };
+const live = new Map();  // words that are not final: being spoken, or typed here and still on their way
+
+function message(who, words) {
+  const entry = make('p', who);
+  if (SPEAKERS[who]) entry.append(make('span', 'aside', SPEAKERS[who]));
+  entry.append(words);
+  return entry;
+}
+
+function add(entry) {
+  at('said').append(entry);
+  show();
+}
+
+function speak(key, who, words) {
+  let entry = live.get(key);
+  if (!words) {
+    entry?.remove();
+    live.delete(key);
+  } else if (entry) entry.lastChild.data = words;
+  else {
+    entry = message(who, words);
+    live.set(key, entry);
+    at('live').append(entry);
+  }
+  show();
+}
+
+function fileCard(name, size) {
+  const card = make('div', 'file'), about = make('small');
+  about.append(size < 1024 ? `${size} B` : size < 1024 ** 2 ? `${(size / 1024).toFixed(0)} KB` : `${(size / 1024 ** 2).toFixed(1)} MB`);
+  card.append(icon('paper'), make('b', '', name), about);
+  return card;
+}
+
+function said(entry) {
+  if (entry.type === 'log') return message(entry.speaker, entry.text);
+  const card = fileCard(entry.name, entry.size), link = make('a', '', 'Download');
+  link.href = `/uploads/${encodeURIComponent(entry.name)}?token=${encodeURIComponent(token)}`;
+  link.download = entry.name;
+  link.setAttribute('aria-label', `Download ${entry.name}`);
+  card.querySelector('small').append(' ', link);
+  return card;
+}
+
+const TAKE = {
+  hello({ name, greeting, outlook, said: all, max_mb }) {
+    document.title = at('name').textContent = name;
+    at('box').placeholder = `Message ${name}`;
+    if (at('box').scrollWidth > at('box').clientWidth) at('box').placeholder = 'Message';
+    at('greeting').textContent = greeting || 'What should we do first?';
+    at('outlook').textContent = outlook || '';
+    largest = max_mb;
+    for (const kind in now) delete now[kind];
+    for (const key of ['user', 'assistant']) speak(key);
+    for (const entry of all) if (entry.speaker === 'user') speak(`typed ${flat(entry.text)}`);
+    at('said').setAttribute('aria-live', 'off');  // or the whole conversation would be read out
+    at('said').replaceChildren(...all.map(said));
+    setTimeout(() => at('said').setAttribute('aria-live', 'polite'), 500);
+    there = true;
+    tries = 0;
+  },
+  log(entry) {
+    speak(entry.speaker);
+    if (entry.speaker === 'user') speak(`typed ${flat(entry.text)}`);
+    add(said(entry));
+  },
+  file_received(entry) { add(said(entry)); },
+  caption({ speaker, text }) { speak(speaker, speaker, text); },
+  status(message) { now.status = message; },
+  task(message) { now.task = message; },
+  question(message) { now.question = message; },
+};
+
+const talk = at('talk');
+const room = () => `${talk.scrollHeight} ${talk.clientHeight}`;
+let following = true;    // the newest words stay in view until the user scrolls back
+let settled = '';
+const follow = () => {
+  if (following) talk.scrollTop = talk.scrollHeight;
+  settled = room();
+};
+talk.addEventListener('scroll', () => {
+  if (room() !== settled) return;        // it was the words that moved, not the reader
+  following = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 48;
+}, { passive: true });
+const grown = new ResizeObserver(follow);
+for (const part of [talk, at('said'), at('live')]) grown.observe(part);
+
+
+/* ── The connection ──────────────────────────────────────────────────────── */
+
+at('unsafe').hidden = location.protocol === 'https:';
+let heard = 0, hangUp = null, goOn = null;
+
+async function listen() {
+  const call = new AbortController(), decoder = new TextDecoder();
+  hangUp = () => call.abort();
+  heard = Date.now();
+  const watch = setInterval(() => { if (Date.now() - heard > 25000) hangUp(); }, 2000);
+  try {
+    const answer = await fetch('/api/events', {
+      signal: call.signal, cache: 'no-store', headers: { Authorization: `Bearer ${token}` } });
+    if (answer.status === 401) return location.replace('/login');
+    const reader = answer.body.getReader();
+    for (let rest = ''; ;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      heard = Date.now();
+      const lines = (rest + decoder.decode(value, { stream: true })).split('\n');
+      rest = lines.pop();
+      for (const text of lines) {
+        if (!text) continue;             // it only says that the computer is still there
+        const news = JSON.parse(text);
+        TAKE[news.type]?.(news);
+      }
+      show();
     }
+  } catch {} finally {                   // lost; the loop below calls again
+    clearInterval(watch);
+    call.abort();
+  }
+}
 
-    function _authHeader() { return { 'Authorization': `Bearer ${_authToken}` }; }
-    function _authFetch(url, opts = {}) {
-      opts.headers = Object.assign({}, opts.headers, _authHeader());
-      return fetch(url, opts);
+async function stayConnected() {
+  for (;;) {
+    await listen();
+    there = false;
+    tries++;
+    if (tries > 1) quiet();
+    show();
+    await Promise.race([pause(Math.min(5000, 250 * 2 ** tries)), new Promise(done => { goOn = done; })]);
+  }
+}
+
+function lookAgain() {                   // after the phone was locked, a connection can be dead without a sign
+  if (Date.now() - heard > 12000) hangUp?.();
+  goOn?.();
+}
+addEventListener('online', lookAgain);
+addEventListener('pageshow', lookAgain);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) quiet();
+  else lookAgain();
+});
+
+
+/* ── Typing ──────────────────────────────────────────────────────────────── */
+
+async function tell(words) {
+  const key = `typed ${flat(words)}`;
+  following = true;
+  speak(key, 'user', words);
+  try {
+    await post('/api/command', JSON.stringify({ text: words }));
+    setTimeout(() => speak(key), 15000);  // the window repeats it much sooner
+  } catch {
+    speak(key);
+    add(message('problem', 'This was not sent, because your computer cannot be reached.'));
+    if (!at('box').value) write(words);
+  }
+}
+
+function write(words) {
+  at('box').value = words;
+  grow();
+}
+
+function grow() {
+  at('box').style.height = '';
+  at('box').style.height = `${at('box').scrollHeight}px`;
+  show();
+}
+
+at('box').addEventListener('input', grow);
+at('box').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    at('composer').requestSubmit();
+  }
+});
+at('composer').addEventListener('submit', event => {
+  event.preventDefault();
+  const words = at('box').value.trim();
+  if (!words || !there) return;
+  write('');
+  tell(words);
+});
+
+for (const [name, words, whole] of [
+  ['What’s my day?', 'What\'s my day?', true], ['Remind me to…', 'Remind me to ', false], ['Open an app…', 'Open ', false]]) {
+  const idea = make('button', '', name);
+  idea.type = 'button';
+  idea.addEventListener('click', () => {
+    if (whole) return tell(words);
+    write(words);
+    at('box').focus();
+  });
+  at('ideas').append(idea);
+}
+
+const order = word => post('/api/control', JSON.stringify({ do: word })).catch(() =>
+  add(message('problem', 'Your computer did not get that, because it cannot be reached.')));
+at('stop').addEventListener('click', () => order('stop'));
+at('pause').addEventListener('click', () => order(now.task.paused ? 'continue' : 'pause'));
+
+
+/* ── Talking ─────────────────────────────────────────────────────────────── */
+
+/* Runs beside the page: brings the sound to 16,000 samples a second. Each new sample is the mean
+   of the old ones that it covers, so nothing too high for the new rate folds back into the speech. */
+const WORKLET = `registerProcessor('phone', class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.span = this.room = sampleRate / 16000;
+    this.sum = this.filled = 0;
+    this.piece = new Int16Array(1024);
+  }
+  process([[sound]]) {
+    if (sound) for (const sample of sound) {
+      let left = 1;
+      for (; this.room <= left; this.room = this.span, this.sum = 0) {
+        left -= this.room;
+        this.put((this.sum + sample * this.room) / this.span);
+      }
+      this.sum += sample * left;
+      this.room -= left;
     }
+    return true;
+  }
+  put(sample) {
+    this.piece[this.filled++] = Math.max(-1, Math.min(1, sample)) * 32767;
+    if (this.filled < this.piece.length) return;
+    this.port.postMessage(this.piece);
+    this.filled = 0;
+  }
+});`;
 
-    // ── AES-256-CBC encryption (CryptoJS) ────────────────────────────────────
-    const _AES_SALT = 'JARVIS-DASHBOARD-v1';
-    let _aesKey = null;
+async function speakUp() {
+  const context = new AudioContext();    // made during the tap, or an iPhone keeps it silent
+  const mine = microphone = { context, waiting: [], sending: false };
+  context.resume();
+  show();
+  try {
+    mine.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    await context.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
+  } catch (error) {
+    quiet(mine);
+    return add(message('problem', error.name === 'NotAllowedError'
+      ? 'This page may not use the microphone. Allow it in your browser’s settings for this page, then tap the orb again.'
+      : 'The microphone could not be started. Close other apps that use it, then tap the orb again.'));
+  }
+  if (microphone !== mine) return quiet(mine);  // turned off again in the meantime
+  const source = context.createMediaStreamSource(mine.stream), ear = new AudioWorkletNode(context, 'phone');
+  source.connect(ear).connect(context.destination);  // it adds no sound; without an end it would not run
+  ear.port.onmessage = ({ data }) => { if (microphone === mine) heardHere(mine, data); };
+  mine.stream.getAudioTracks()[0].addEventListener('ended', () => quiet(mine));
+  mine.lock = await navigator.wakeLock?.request('screen').catch(() => null);
+  if (microphone !== mine) mine.lock?.release();
+}
 
-    function _initCrypto(key) {
-      if (typeof CryptoJS === 'undefined') return false;
-      _aesKey = CryptoJS.SHA256(key + _AES_SALT);
-      return true;
-    }
+function heardHere(mine, piece) {
+  const loud = Math.sqrt(piece.reduce((sum, sample) => sum + sample * sample, 0) / piece.length);
+  line.level = Math.max(0, Math.min(1, (loud - 60) / 2540));  // as loud as on the computer
+  mine.waiting.push(piece);
+  if (mine.waiting.length > 50) mine.waiting.shift();         // words from three seconds ago come too late
+  if (!mine.sending) deliver(mine);
+}
 
-    function _encrypt(plaintext) {
-      if (!_aesKey || typeof CryptoJS === 'undefined') return null;
-      try {
-        const iv  = CryptoJS.lib.WordArray.random(16);
-        const enc = CryptoJS.AES.encrypt(
-          CryptoJS.enc.Utf8.parse(plaintext), _aesKey,
-          { iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 }
-        );
-        const ivHex = iv.toString(CryptoJS.enc.Hex);
-        const ctHex = enc.ciphertext.toString(CryptoJS.enc.Hex);
-        const hex   = ivHex + ctHex;
-        const bytes = new Uint8Array(hex.length / 2);
-        for (let i = 0; i < bytes.length; i++)
-          bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
-        return btoa(String.fromCharCode(...bytes));
-      } catch { return null; }
-    }
+async function deliver(mine) {
+  mine.sending = true;
+  while (mine.waiting.length && microphone === mine) {        // one request at a time keeps them in order
+    await post('/api/voice', new Blob(mine.waiting.splice(0)), 'application/octet-stream').catch(() => pause(300));
+  }
+  mine.sending = false;
+}
 
-    const _encReady = _sessionKey ? _initCrypto(_sessionKey) : false;
-    const encBadge  = document.getElementById('enc');
-    if (_encReady) { encBadge.className = 'enc-badge on'; }
-    else           { encBadge.className = 'enc-badge off'; encBadge.textContent = 'NO ENC'; }
+function quiet(which = microphone) {
+  if (!which) return;
+  which.stream?.getTracks().forEach(track => track.stop());
+  if (which.context.state !== 'closed') which.context.close();
+  which.lock?.release();
+  if (which === microphone) {
+    microphone = null;
+    line.level = 0;
+    show();
+  }
+}
 
-    // ── WebSocket ─────────────────────────────────────────────────────────────
-    const feed  = document.getElementById('feed');
-    const pill  = document.getElementById('pill');
-    const stTxt = document.getElementById('st');
-    const wake  = document.getElementById('wake');
+at('orb').addEventListener('click', () => {
+  if (microphone) return quiet();
+  if (!navigator.mediaDevices || !window.AudioWorkletNode) {
+    return add(message('problem', 'Talking needs an encrypted connection. Your computer makes one as soon as '
+      + 'the package “cryptography” is installed there. Until then you can type.'));
+  }
+  if (now.status?.state === 'SPEAKING') order('stop');        // who wants to talk does not wait for the end
+  speakUp();
+});
 
-    const _wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const _wsUrl   = `${_wsProto}://${location.host}/ws?token=${encodeURIComponent(_authToken)}`;
-    const ws       = new WebSocket(_wsUrl);
 
-    ws.onopen    = () => { sys('Remote session active.'); toast('Connected to Assistant Worker'); };
-    ws.onclose   = () => sys('Connection lost — refresh to reconnect.');
-    ws.onerror   = () => sys('Connection error.');
-    ws.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      if (m.type === 'log')           append(m.speaker, m.text);
-      if (m.type === 'status')        setStatus(m.state);
-      if (m.type === 'wake')          sys('Wake word detected — connecting…');
-      if (m.type === 'sys')           sys(m.text);
-      if (m.type === 'file_received') _onFileReceived(m);
+/* ── Files ───────────────────────────────────────────────────────────────── */
+
+let sending = Promise.resolve();         // one after the other, so that words get through in between
+
+function sendFile(file, card = fileCard(file.name, file.size)) {
+  const bar = make('progress'), about = card.querySelector('small'), size = about.firstChild.data;
+  bar.max = 1;
+  bar.value = 0;
+  bar.setAttribute('aria-label', `Sending ${file.name}`);
+  card.append(bar);
+  if (!card.isConnected) at('live').append(card);
+  following = true;
+  show();
+  const failed = (why, again) => {
+    bar.remove();
+    about.replaceChildren(size, `. Not sent. ${why}`);
+    if (!again) return;
+    const button = make('button', '', 'Try again');
+    button.addEventListener('click', () => { about.replaceChildren(size); sendFile(file, card); });
+    about.append(button);
+  };
+  if (file.size > largest * 1024 ** 2) return failed(`Files can have up to ${largest} MB.`);
+  sending = sending.then(() => new Promise(done => {
+    const request = new XMLHttpRequest();  // fetch cannot say how far it is
+    request.open('POST', `/api/upload?name=${encodeURIComponent(file.name)}`);
+    request.setRequestHeader('Authorization', `Bearer ${token}`);
+    request.upload.onprogress = event => { bar.value = event.loaded / event.total; };
+    request.onload = () => {
+      if (request.status === 200) card.remove();  // it comes back as part of the conversation
+      else failed('The computer did not take it.', true);
     };
+    request.onerror = () => failed('The connection was lost.', true);
+    request.onloadend = () => { show(); done(); };
+    request.send(file);
+  }));
+}
 
-    function setStatus(s) {
-      if (s === 'active') {
-        pill.className = 'pill on'; stTxt.textContent = 'Active'; wake.classList.remove('show');
-      } else {
-        pill.className = 'pill'; stTxt.textContent = 'Sleeping'; wake.classList.add('show');
-      }
-    }
+at('files').addEventListener('change', event => {
+  for (const file of event.target.files) sendFile(file);
+  event.target.value = '';               // the same file can be sent again
+});
 
-    function append(speaker, text) {
-      const d = document.createElement('div');
-      if (speaker === 'jarvis') {
-        d.className = 'msg msg-j';
-        d.innerHTML = `<div class="lbl">Assistant Worker</div>${esc(text)}`;
-      } else {
-        d.className = 'msg msg-u';
-        d.innerHTML = `<div class="lbl">You</div>${esc(text)}`;
-      }
-      feed.appendChild(d);
-      feed.scrollTop = feed.scrollHeight;
-    }
 
-    function sys(text) {
-      const d = document.createElement('div');
-      d.className = 'msg msg-sys'; d.textContent = text;
-      feed.appendChild(d); feed.scrollTop = feed.scrollHeight;
-    }
+/* ── Room on the screen ──────────────────────────────────────────────────── */
 
-    function esc(s) {
-      return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    }
-
-    // ── File helpers ──────────────────────────────────────────────────────────
-    function _fileIcon(name) {
-      const ext = (name.split('.').pop() || '').toLowerCase();
-      if (['jpg','jpeg','png','gif','webp','heic','heif','avif','bmp','svg'].includes(ext)) return '🖼️';
-      if (['mp4','mov','avi','mkv','webm','m4v','3gp'].includes(ext))                       return '🎬';
-      if (['mp3','m4a','wav','flac','aac','ogg','opus'].includes(ext))                      return '🎵';
-      if (['pdf'].includes(ext))                                                             return '📋';
-      if (['doc','docx','txt','md','rtf','odt'].includes(ext))                              return '📝';
-      if (['xls','xlsx','csv','ods'].includes(ext))                                         return '📊';
-      if (['ppt','pptx','odp'].includes(ext))                                               return '📑';
-      if (['zip','rar','7z','tar','gz','bz2','xz'].includes(ext))                          return '📦';
-      if (['apk','exe','dmg','deb','rpm','msi'].includes(ext))                              return '⚙️';
-      return '📎';
-    }
-
-    function _fmtSize(bytes) {
-      if (bytes < 1024)             return bytes + ' B';
-      if (bytes < 1024 * 1024)     return (bytes / 1024).toFixed(1) + ' KB';
-      if (bytes < 1024 ** 3)       return (bytes / 1024 / 1024).toFixed(1) + ' MB';
-      return (bytes / 1024 ** 3).toFixed(2) + ' GB';
-    }
-
-    // ── File upload (phone → computer) ────────────────────────────────────────
-    function _uploadFile(file) {
-      const id = 'fc_' + Date.now() + '_' + Math.random().toString(36).slice(2);
-
-      // Create file card in feed
-      const card = document.createElement('div');
-      card.className = 'msg-file';
-      card.id = id;
-      card.innerHTML = `
-        <div class="fc-icon">${_fileIcon(file.name)}</div>
-        <div class="fc-meta">
-          <div class="fc-lbl">Sending</div>
-          <div class="fc-name">${esc(file.name)}</div>
-          <div class="fc-size">${_fmtSize(file.size)}</div>
-          <div class="fc-bar-wrap"><div class="fc-bar" id="${id}_bar"></div></div>
-        </div>
-        <div class="fc-status" id="${id}_st">0%</div>
-      `;
-      feed.appendChild(card);
-      feed.scrollTop = feed.scrollHeight;
-
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/upload');
-      xhr.setRequestHeader('Authorization', `Bearer ${_authToken}`);
-
-      xhr.upload.onprogress = (e) => {
-        if (!e.lengthComputable) return;
-        const pct = Math.round(e.loaded / e.total * 100);
-        const bar = document.getElementById(`${id}_bar`);
-        const st  = document.getElementById(`${id}_st`);
-        if (bar) bar.style.width = pct + '%';
-        if (st)  st.textContent  = pct + '%';
-      };
-
-      xhr.onload = () => {
-        const bar  = document.getElementById(`${id}_bar`);
-        const st   = document.getElementById(`${id}_st`);
-        const meta = card.querySelector('.fc-meta');
-        const lbl  = card.querySelector('.fc-lbl');
-        if (xhr.status === 200) {
-          let savedName = file.name;
-          try { savedName = JSON.parse(xhr.responseText).name || file.name; } catch {}
-          const dlUrl = `/uploads/${encodeURIComponent(savedName)}?token=${encodeURIComponent(_authToken)}`;
-          if (bar)  { bar.style.width = '100%'; bar.style.background = 'var(--green)'; }
-          if (st)   { st.textContent = '✓'; st.className = 'fc-status done'; }
-          if (lbl)  lbl.textContent = 'Sent';
-          if (meta) meta.insertAdjacentHTML('beforeend',
-            `<a class="fc-dl" href="${dlUrl}" download="${esc(savedName)}">⬇ Download back</a>`);
-          toast('File sent!');
-        } else {
-          let errMsg = 'Upload failed';
-          try { errMsg = JSON.parse(xhr.responseText).error || errMsg; } catch {}
-          if (bar) bar.style.background = '#f87171';
-          if (st)  { st.textContent = 'ERR'; st.className = 'fc-status err'; }
-          if (lbl) lbl.textContent = errMsg;
-        }
-      };
-
-      xhr.onerror = () => {
-        const st  = document.getElementById(`${id}_st`);
-        const lbl = card.querySelector('.fc-lbl');
-        if (st)  { st.textContent = 'ERR'; st.className = 'fc-status err'; }
-        if (lbl) lbl.textContent = 'Connection error';
-      };
-
-      const fd = new FormData();
-      fd.append('file', file);
-      xhr.send(fd);
-    }
-
-    // File received by another WebSocket client (e.g., second open tab)
-    function _onFileReceived(m) {
-      const dlUrl = `/uploads/${encodeURIComponent(m.name)}?token=${encodeURIComponent(_authToken)}`;
-      const card  = document.createElement('div');
-      card.className = 'msg-file';
-      card.innerHTML = `
-        <div class="fc-icon">${_fileIcon(m.name)}</div>
-        <div class="fc-meta">
-          <div class="fc-lbl">Received</div>
-          <div class="fc-name">${esc(m.name)}</div>
-          <div class="fc-size">${_fmtSize(m.size)}</div>
-          <a class="fc-dl" href="${dlUrl}" download="${esc(m.name)}">⬇ Download</a>
-        </div>
-        <div class="fc-status done">✓</div>
-      `;
-      feed.appendChild(card);
-      feed.scrollTop = feed.scrollHeight;
-      toast('File received on computer!');
-    }
-
-    // File input change handler
-    document.getElementById('file-inp').addEventListener('change', function () {
-      Array.from(this.files).forEach(_uploadFile);
-      this.value = ''; // reset so the same file can be re-sent
-    });
-
-    // ── Commands ──────────────────────────────────────────────────────────────
-    function doSend() {
-      const inp = document.getElementById('inp');
-      const txt = inp.value.trim();
-      if (!txt) return;
-      inp.value = '';
-      append('user', txt);
-      const enc  = _encrypt(txt);
-      const body = enc ? { enc } : { text: txt };
-      _authFetch('/api/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-    }
-
-    function doWake() {
-      sys('Sending wake signal…');
-      _authFetch('/api/wake', { method: 'POST' });
-    }
-
-    document.getElementById('inp').addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
-    });
-
-    // ── Toast ─────────────────────────────────────────────────────────────────
-    let _toastTimer;
-    function toast(msg) {
-      const t = document.getElementById('toast');
-      t.textContent = msg; t.classList.add('show');
-      clearTimeout(_toastTimer);
-      _toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
-    }
-
-    // ── Real-time Voice — PCM16 WebSocket → Gemini Live ──────────────────────
-    const micBtn  = document.getElementById('mic-btn');
-    let _voiceWs  = null;
-    let _audioCtx = null;
-    let _micStm   = null;
-    let _audioNd  = null;
-
-    function _micIdle() {
-      micBtn.innerHTML = '🎤';
-      micBtn.title     = 'Voice — tap to speak';
-      micBtn.classList.remove('recording');
-    }
-
-    // Float32 PCM → resample to 16 kHz + convert to Int16
-    function _f32toPcm16(f32, srcRate) {
-      let s = f32;
-      if (srcRate !== 16000) {
-        const ratio = srcRate / 16000;
-        const len   = Math.round(f32.length / ratio);
-        s = new Float32Array(len);
-        for (let i = 0; i < len; i++)
-          s[i] = f32[Math.min(Math.round(i * ratio), f32.length - 1)];
-      }
-      const out = new Int16Array(s.length);
-      for (let i = 0; i < s.length; i++)
-        out[i] = Math.max(-32768, Math.min(32767, Math.round(s[i] * 32768)));
-      return out.buffer;
-    }
-
-    function _showVoiceSetup() {
-      if (document.getElementById('voice-setup')) return; // show once
-      const origin = location.origin;
-      const card = document.createElement('div');
-      card.id = 'voice-setup';
-      card.style.cssText = [
-        'align-self:stretch', 'background:rgba(99,102,241,0.07)',
-        'border:1px solid rgba(99,102,241,0.22)', 'border-radius:14px',
-        'padding:16px 18px', 'font-size:13px', 'line-height:1.8',
-        'animation:pop 0.18s ease'
-      ].join(';');
-      card.innerHTML =
-        '<div style="font-weight:700;color:#818cf8;letter-spacing:.5px;margin-bottom:10px">🎤 One-time voice setup</div>' +
-        '<ol style="padding-left:18px;color:#8899aa;margin:0;display:flex;flex-direction:column;gap:4px">' +
-        '<li>Open a new tab → go to <span style="background:rgba(255,255,255,0.07);padding:1px 6px;border-radius:4px;font-family:monospace;font-size:12px">chrome://flags</span></li>' +
-        '<li>Search: <strong style="color:#dde3ed">Insecure origins treated as secure</strong></li>' +
-        '<li>Paste this URL into the box:<br><span id="flags-url" style="background:rgba(255,255,255,0.07);padding:2px 8px;border-radius:4px;font-family:monospace;font-size:11px;user-select:all;cursor:pointer">' + esc(origin) + '</span></li>' +
-        '<li>Set to <strong style="color:#22c55e">Enabled</strong> → tap <strong style="color:#dde3ed">Relaunch</strong></li>' +
-        '<li>Return here and tap 🎤</li>' +
-        '</ol>';
-      feed.appendChild(card);
-      feed.scrollTop = feed.scrollHeight;
-      // tap to copy
-      card.querySelector('#flags-url').addEventListener('click', () => {
-        navigator.clipboard?.writeText(origin).then(() => toast('URL copied!')).catch(() => {});
-      });
-    }
-
-    async function doMic() {
-      if (_voiceWs) { _stopVoice(); return; }
-
-      if (!navigator.mediaDevices?.getUserMedia) {
-        _showVoiceSetup();
-        return;
-      }
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-        });
-      } catch (e) {
-        sys(e.name === 'NotAllowedError'
-          ? 'Microphone denied — tap the address bar lock and allow microphone.'
-          : 'Mic error: ' + e.message);
-        return;
-      }
-
-      // 16 kHz context (fall back to native rate — _f32toPcm16 resamples)
-      let ctx;
-      try { ctx = new AudioContext({ sampleRate: 16000 }); }
-      catch (_) { ctx = new AudioContext(); }
-      if (ctx.state === 'suspended') await ctx.resume();
-
-      const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(
-        `${wsProto}://${location.host}/ws/phone-audio?token=${encodeURIComponent(_authToken)}`
-      );
-      ws.binaryType = 'arraybuffer';
-
-      ws.onopen = async () => {
-        const rate = ctx.sampleRate;
-        const src  = ctx.createMediaStreamSource(stream);
-
-        // AudioWorklet (modern) — runs in dedicated audio thread
-        const wCode = `class J extends AudioWorkletProcessor{process(i){const c=i[0]?.[0];if(c)this.port.postMessage(c.slice());return true;}}registerProcessor('j',J);`;
-        try {
-          const burl = URL.createObjectURL(new Blob([wCode], { type: 'application/javascript' }));
-          await ctx.audioWorklet.addModule(burl);
-          URL.revokeObjectURL(burl);
-          const nd = new AudioWorkletNode(ctx, 'j');
-          // Buffer to 1024 samples (64 ms at 16 kHz) before sending —
-          // matches PC mic chunk size, prevents queue flooding on the server.
-          let _pbuf = [], _plen = 0;
-          nd.port.onmessage = e => {
-            const chunk = new Int16Array(_f32toPcm16(e.data, rate));
-            _pbuf.push(chunk); _plen += chunk.length;
-            if (_plen >= 1024) {
-              const out = new Int16Array(_plen); let off = 0;
-              for (const c of _pbuf) { out.set(c, off); off += c.length; }
-              if (ws.readyState === 1) ws.send(out.buffer);
-              _pbuf = []; _plen = 0;
-            }
-          };
-          src.connect(nd);
-          _audioNd = nd;
-        } catch (_) {
-          // ScriptProcessor fallback (deprecated, still works everywhere)
-          const sp = ctx.createScriptProcessor(4096, 1, 1);
-          sp.onaudioprocess = e => {
-            if (ws.readyState === 1) ws.send(_f32toPcm16(e.inputBuffer.getChannelData(0), rate));
-          };
-          src.connect(sp); sp.connect(ctx.destination);
-          _audioNd = sp;
-        }
-
-        micBtn.innerHTML = '⏹';
-        micBtn.title     = 'Tap to stop';
-        micBtn.classList.add('recording');
-        sys('Voice live — speak now');
-        toast('🎤 Live');
-      };
-
-      ws.onclose = () => { _stopVoice(); };
-      ws.onerror = () => { sys('Voice connection failed.'); _stopVoice(); };
-
-      _voiceWs  = ws;
-      _audioCtx = ctx;
-      _micStm   = stream;
-    }
-
-    function _stopVoice() {
-      if (_audioNd)  { try { _audioNd.disconnect(); }  catch (_) {}; _audioNd  = null; }
-      if (_audioCtx) { try { _audioCtx.close(); }      catch (_) {}; _audioCtx = null; }
-      if (_micStm)   { _micStm.getTracks().forEach(t => t.stop()); _micStm = null; }
-      if (_voiceWs)  {
-        const w = _voiceWs; _voiceWs = null;
-        if (w.readyState < 2) w.close();
-      }
-      _micIdle();
-    }
-  </script>
+function fit() {                         // the keyboard covers a part of the page on an iPhone
+  const view = window.visualViewport;
+  if (!view || view.scale > 1.01) return;
+  const short = view.height < 460;
+  document.documentElement.style.setProperty('--tall', `${view.height}px`);
+  document.body.classList.toggle('short', short);
+  line.radius = short ? 21 : 34;
+  line.measure();
+  scrollTo(0, 0);
+}
+window.visualViewport?.addEventListener('resize', fit);
+window.visualViewport?.addEventListener('scroll', fit);
+fit();
+if (token) stayConnected();
+</script>
 </body>
 </html>

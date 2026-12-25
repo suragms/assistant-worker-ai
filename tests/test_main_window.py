@@ -21,13 +21,6 @@ def press(widget, key, modifiers=Qt.KeyboardModifier.NoModifier, text=""):
         QApplication.sendEvent(widget, QKeyEvent(kind, key, modifiers, text))
 
 
-@pytest.fixture
-def window(ui, app):
-    ui._win.show()
-    app.processEvents()
-    return ui._win
-
-
 # ── Opening and home ─────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -224,6 +217,7 @@ def test_connecting_says_so_and_offers_nothing_to_stop(window):
     window._apply_state("THINKING")
     assert window._stage.state.text() == "Connecting" and not window._stage.stop.isVisible()
     assert window._talk_btn.text() == "Talk"
+    assert window._status["words"] == "Connecting to Gemini", "a phone has a connection of its own"
     window._apply_mode("CLOUD")
     window._apply_state("LISTENING")
     assert window._stage.state.text() == "Listening"

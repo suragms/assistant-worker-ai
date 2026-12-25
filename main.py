@@ -62,6 +62,7 @@ for _stream in ("stdout", "stderr"):
 # ─────────────────────────────────────────────────────────────────────────────
 
 import asyncio
+import contextlib
 import re
 import threading
 import time
@@ -133,6 +134,8 @@ from core.wake_word            import (
 # again (wake-word mode only).
 WAKE_SLEEP_TIMEOUT = 120.0   # seconds (2 minutes)
 _ASLEEP = f"I am asleep. Say “{WAKE_PHRASE}” or press Talk to wake me up."
+_NOT_CONNECTED = ("I am not connected to Gemini, so I cannot answer that yet. Simple things already work: "
+                  "reminders, tasks, notes, opening an app and the volume.")
 
 from core.paths import (
     get_bundle_dir, resource_path, PROMPT_PATH, CONFIG_FILE as API_CONFIG_PATH,
@@ -955,7 +958,7 @@ class AssistantWorkerLive:
         key    = self._dashboard.new_key()
         url    = self._dashboard.get_url()
         manual = self._dashboard.get_manual_url()
-        return url, key, f"{url}/auto-login?key={key}", manual
+        return url, key, f"{url}/login#{key}", manual  # what stands behind the # stays on the phone
 
     def _tool_declarations(self) -> list:
         return (TOOL_DECLARATIONS
@@ -996,6 +999,7 @@ class AssistantWorkerLive:
                     vol = int(getattr(self, "_target_volume", 1.0) * 100)
                     self._offline_voice.speak(resp, vol)
                     return
+            self.ui.write_log(_NOT_CONNECTED)
             return
         # Respect wake-word sleep: a typed command must not be answered while
         # asleep either (the sleep gate is not just for the mic). Wake first with
@@ -1828,12 +1832,6 @@ class AssistantWorkerLive:
                                     self.ui.set_transcript(f"You: {full_in}")
                                 self._session_log.append(f"User: {full_in}")
                                 self._compact_session_history()
-                                if self._dashboard:
-                                    asyncio.create_task(self._dashboard.broadcast({
-                                        "type": "log", "speaker": "user",
-                                        "text": full_in,
-                                        "ts": datetime.now().isoformat(),
-                                    }))
                             in_buf = []
 
                             full_out = " ".join(out_buf).strip()
@@ -1850,12 +1848,6 @@ class AssistantWorkerLive:
                                     self.ui.set_transcript(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
                                 self._compact_session_history()
-                                if self._dashboard:
-                                    asyncio.create_task(self._dashboard.broadcast({
-                                        "type": "log", "speaker": "Assistant Worker",
-                                        "text": full_out,
-                                        "ts": datetime.now().isoformat(),
-                                    }))
                             self._caption("assistant", "")  # a repeat that was not logged
                             out_buf = []
 
@@ -2365,60 +2357,57 @@ class AssistantWorkerLive:
     # ── Phone audio relay ────────────────────────────────────────────────────────
 
     async def _relay_phone_audio(self) -> None:
-        """Forward phone mic PCM chunks from dashboard queue into the Gemini Live session."""
+        """What the phone's microphone hears goes the way of the computer's own, which rests meanwhile."""
         q = self._dashboard._phone_audio_queue
         while True:
             try:
-                chunk = await asyncio.wait_for(q.get(), timeout=1.0)
+                sound = await asyncio.wait_for(q.get(), timeout=1.0)
             except asyncio.TimeoutError:
-                # No audio for 1 s → phone mic inactive, give PC mic back
-                self._phone_active = False
+                self._phone_active = False  # nothing for a second: the phone's microphone is off
                 continue
-            self._phone_active = True   # phone is streaming — silence PC mic
+            if not self._phone_active:
+                self._phone_active = True
+                self.wake(reason="the phone")
             with self._speaking_lock:
                 speaking = self._is_speaking
-            if not speaking and not self.ui.muted:
-                try:
-                    self.out_queue.put_nowait(chunk)
-                except asyncio.QueueFull:
-                    pass
+            if speaking or self._tail_active():
+                continue  # the phone would only hear the answer from the speakers
+            for start in range(0, len(sound), CHUNK_SIZE * 2):  # in the pieces that a microphone here gives
+                piece = sound[start:start + CHUNK_SIZE * 2]
+                if self._offline_active:
+                    self._offline_voice.hear(piece)
+                else:
+                    self._enqueue_microphone({"data": piece, "mime_type": "audio/pcm"})
+            self.ui.set_audio_level(_pcm_level(np.frombuffer(sound, dtype=np.int16)))
 
     def _on_phone_connected(self) -> None:
-        self.ui.write_log("A phone is connected and can control the assistant.")
         self.ui.notify_phone_connected()
+
+    def _tell_phones(self, message: dict) -> None:
+        """From the window's thread: connected phones show it too."""
+        loop, server = self._loop, self._dashboard
+        if loop is not None and server is not None:
+            with contextlib.suppress(RuntimeError):  # the loop has just ended
+                loop.call_soon_threadsafe(server.show, message)
 
     # ── dashboard command relay ─────────────────────────────────────────────
 
     async def _process_dashboard_commands(self) -> None:
+        """What is typed on the phone counts as typed here, and it also wakes the assistant."""
         while True:
+            text = await self._dashboard._command_queue.get()
             try:
-                text = await asyncio.wait_for(
-                    self._dashboard._command_queue.get(), timeout=0.5
-                )
-                if not text:
+                if self._agent_control_command(text):  # "stop" does not wait for a connection
+                    self.ui.write_log(f"You: {text}")
                     continue
-                # Wait up to 8s for session to become ready after a wake
-                for _ in range(80):
-                    if self.session:
+                for _ in range(80):  # it may just be connecting
+                    if self.session or self._offline_active:
                         break
                     await asyncio.sleep(0.1)
-                if self.session:
-                    # A remote command is deliberate control and the phone user
-                    # has no desktop WAKE button — so it wakes Assistant Worker if asleep.
-                    if self._wake_enabled and not self._awake:
-                        self.wake(reason="remote command")
-                    await self.session.send_client_content(
-                        turns={"role": "user", "parts": [{"text": text}]},
-                        turn_complete=True,
-                    )
-                    self.ui.write_log(f"You: {text}")  # typed on the phone
-                else:
-                    print(f"[Dashboard] Dropped command (no session): {text}")
-            except asyncio.TimeoutError:
-                pass
+                self.wake(reason="the phone")
+                self.ui.ask(text)
             except Exception as e:
-                print(f"[Dashboard] Command error: {e}")
-                await asyncio.sleep(0.5)
+                self.ui.write_log(f"ERR: What came from the phone could not be passed on. {e}")
 
     # ── main loop ───────────────────────────────────────────────────────────
 
@@ -2468,8 +2457,11 @@ class AssistantWorkerLive:
         self._dashboard_starting = True
         try:
             from dashboard.server import DashboardServer
-            server = DashboardServer()
-            server.set_connect_callback(self._on_phone_connected)
+            server = DashboardServer(self._asst_name)
+            server.home = self.ui.home_words
+            server.on_connect = self._on_phone_connected
+            server.on_control = self._agent_control_command
+            server.on_file = self.ui.file_from_phone
             serving = asyncio.create_task(server.serve())
             self._dashboard_tasks = [serving]
             while not server.running():  # until then neither its address nor its certificate is certain
@@ -2477,8 +2469,9 @@ class AssistantWorkerLive:
                     raise serving.exception() or RuntimeError("It ended right after the start.")
                 await asyncio.sleep(.05)
             self._dashboard = server
-            self._dashboard_tasks.append(asyncio.create_task(self._process_dashboard_commands()))
-            self.ui.phone_control_ready()
+            self._dashboard_tasks += [asyncio.create_task(self._process_dashboard_commands()),
+                                      asyncio.create_task(self._relay_phone_audio())]
+            self.ui.phone_control_ready(self._tell_phones)
         except ImportError as exc:
             self._dashboard = None
             print(f"[Dashboard] {exc}")
@@ -2645,9 +2638,6 @@ class AssistantWorkerLive:
                         self.ui.set_state("LISTENING")
                         self.ui.write_log(f"SYS: {self._asst_name} online.")
 
-                    if self._dashboard:
-                        await self._dashboard.broadcast({"type": "status", "state": "active"})
-
                     self._reconnect_event.clear()  # ignore requests from before this session
                     tg.create_task(self._watch_reconnect())
                     tg.create_task(self._send_realtime())
@@ -2659,8 +2649,6 @@ class AssistantWorkerLive:
                     tg.create_task(self._run_background_monitor())
                     tg.create_task(self._run_proactive_mode())
                     tg.create_task(self._run_sleep_watch())
-                    if self._dashboard:
-                        tg.create_task(self._relay_phone_audio())
 
                     # Morning briefing — fires once per process launch (if enabled).
                     # Skipped in wake-word mode: it comes up asleep, and a briefing
@@ -2832,9 +2820,6 @@ class AssistantWorkerLive:
             while getattr(self, "_is_speaking", False) or self._tail_active():
                 await asyncio.sleep(0.1)
             self.ui.set_state("SLEEPING")
-
-            if self._dashboard:
-                await self._dashboard.broadcast({"type": "status", "state": "sleeping"})
 
             delay = getattr(self, "_conn_backoff", 5)
             self.ui.set_cloud_mode("RECONNECTING")

@@ -81,6 +81,13 @@ def ui(app, stored, monkeypatch):
 
 
 @pytest.fixture
+def window(ui, app):
+    ui._win.show()
+    app.processEvents()
+    return ui._win
+
+
+@pytest.fixture
 def desktop(app, monkeypatch):
     """One unscaled monitor and one window, as Windows would describe them."""
     from types import SimpleNamespace

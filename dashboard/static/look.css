@@ -1,0 +1,83 @@
+/* What both phone pages share. The colours are those of the main window (theme.py). */
+
+:root {
+  color-scheme: dark light;
+  --ground: #111318;
+  --panel: #181b22;
+  --raised: #20242d;
+  --edge: #485366;
+  --cool: #93a8f6;
+  --cool-soft: #272e43;
+  --on-cool: #111318;
+  --warm: #d9ab6b;
+  --text: #e1e5ed;
+  --dim: #a0a9b9;
+  --red: #ff5a75;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --ground: #f3f5f9;
+    --panel: #ffffff;
+    --raised: #e9edf4;
+    --edge: #aab5c8;
+    --cool: #405cb0;
+    --cool-soft: #dfe6fa;
+    --on-cool: #ffffff;
+    --warm: #8d6122;
+    --text: #222b3a;
+    --dim: #56637a;
+    --red: #b92f4b;
+  }
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html { height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  height: 100vh;
+  height: var(--tall, 100dvh);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--text);
+  font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, input, textarea { font: inherit; color: inherit; }
+
+button {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:disabled { cursor: default; }
+
+:focus-visible { outline: 2px solid var(--cool); outline-offset: 2px; }
+
+svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#line {
+  position: relative;
+  flex: none;
+  height: 104px;
+}
+
+#line canvas { position: absolute; inset: 0; width: 100%; height: 100%; }

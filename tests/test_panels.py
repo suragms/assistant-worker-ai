@@ -390,15 +390,16 @@ def test_plugins_are_switched_filled_in_and_tested(window, settings, wait_for):
 
 def test_phone_panel_opens_when_ready_and_sees_the_phone_arrive(window, ui, monkeypatch, wait_for):
     import widgets.phone_sheet as phone
-    keys = iter([None, *[("https://10.0.0.5:8000", key, f"https://10.0.0.5:8000/auto-login?key={key}",
-                          "10.0.0.5:8001") for key in ("ABC234", "DEF567")]])
+    keys = iter([None, *[(f"{how}://10.0.0.5:8000", key, f"{how}://10.0.0.5:8000/login#{key}", "10.0.0.5:8001")
+                         for how, key in (("https", "ABC234"), ("http", "DEF567"))]])
     window.on_remote_clicked = lambda: next(keys)
     window._open_remote()
     assert window._phone is None and not open_sheets(window.centralWidget())
-    ui.phone_control_ready()
+    ui.phone_control_ready(lambda message: None)
     assert wait_for(lambda: window._phone is not None)
     sheet = window._phone
     assert sheet.key.text() == "ABC234" and "10.0.0.5:8001" in sheet.address.text()
+    assert "warns you once" in sheet.how.text() and sheet.unsafe.isHidden()
     now = phone.time.monotonic()
     monkeypatch.setattr(phone.time, "monotonic", lambda: now + 601)
     sheet._tick()
@@ -406,6 +407,7 @@ def test_phone_panel_opens_when_ready_and_sees_the_phone_arrive(window, ui, monk
     monkeypatch.undo()
     button(sheet, "New key").click()
     assert sheet.key.text() == "DEF567" and "10:00" in sheet.left.text()
+    assert "warns" not in sheet.how.text() and not sheet.unsafe.isHidden(), "without a certificate there is no warning"
     threading.Thread(target=ui.notify_phone_connected).start()  # it comes from the web server's thread
     assert wait_for(lambda: sheet.code.done) and sheet.key.isHidden()
     window._escape()

@@ -24,6 +24,7 @@ class OfflineVoiceService:
         self.recognizer = None
         self._speaking = False
         self._quiet_until = 0.
+        self._elsewhere_until = 0.  # until then another microphone is in use
         self._input_generation = object()
 
     def start(self):
@@ -66,10 +67,22 @@ class OfflineVoiceService:
         if self._stop.is_set():
             return
         self.on_audio(indata)
-        if self._speaking or time.monotonic() < self._quiet_until or not self.can_listen():
+        if not self._elsewhere() and self.can_listen():
+            self._take(bytes(indata))
+
+    def hear(self, pcm):
+        """Sound from another microphone, such as a phone's. The computer's own rests meanwhile."""
+        self._elsewhere_until = time.monotonic() + 1
+        self._take(pcm)
+
+    def _elsewhere(self):
+        return time.monotonic() < self._elsewhere_until
+
+    def _take(self, pcm):
+        if self._speaking or time.monotonic() < self._quiet_until:
             return
         try:
-            self.audio.put_nowait(bytes(indata))
+            self.audio.put_nowait(pcm)
         except queue.Full:
             pass  # Bounded latency under overload; no callback blocking.
 
@@ -122,7 +135,7 @@ class OfflineVoiceService:
                     pcm = self.audio.get(timeout=.1)
                 except queue.Empty:
                     continue
-                if not self.can_listen() or generation is not self._input_generation:
+                if not (self._elsewhere() or self.can_listen()) or generation is not self._input_generation:
                     chunks, silent_blocks, voiced = [], 0, False
                     self._clear_audio()
                     continue

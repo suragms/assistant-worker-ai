@@ -78,6 +78,10 @@ class PhoneSheet(Sheet):
         self.key.setFont(font)
         self.key.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.body.addWidget(self.key)
+        self.unsafe = label("The connection is not encrypted: others in your network could read along, and the "
+                            "phone's microphone cannot be used. The package “cryptography” on this computer "
+                            "changes that.", "hint")
+        self.body.addWidget(self.unsafe)
         self.left = label("", "hint")
         self.footer.addWidget(self.left, stretch=1)
         self.again = push("New key", self._renew)
@@ -87,19 +91,23 @@ class PhoneSheet(Sheet):
         self._show(keys)
 
     def sizeHint(self):
-        return QSize(400, 500)
+        return QSize(400, 520)
 
     def _show(self, keys):
         address, key, whole, typed = (*keys, "", "")[:4]
         self.code.picture = _code(whole or address)
         self.code.setVisible(self.code.picture is not None)
         self.code.update()
+        encrypted = address.startswith("https:")
         self.how.setText(
-            "Scan this with your phone's camera. The phone has to be in the same network."
-            if self.code.picture is not None else "Open this address on your phone and enter the key.")
+            ("Scan this with your phone's camera." if self.code.picture is not None else
+             "Open this address on your phone and enter the key.") + " The phone has to be in the same network."
+            + (" It warns you once, because it does not know this computer yet: open the details there and continue."
+               if encrypted else ""))
         self.address.setText(("Or open this address and enter the key:\n" if self.code.picture is not None else "")
                              + (typed or address))
         self.key.setText(key)
+        self.unsafe.setHidden(encrypted)
         self._until = time.monotonic() + _LASTS
         self._clock.start(1000)
         self._tick()
@@ -121,6 +129,6 @@ class PhoneSheet(Sheet):
         self.code.show()
         self.code.update()
         self.how.setText("Your phone is connected. What you type or say there reaches the assistant.")
-        for part in (self.address, self.key, self.again):
+        for part in (self.address, self.key, self.unsafe, self.again):
             part.hide()
         self.left.setText("You can close this.")

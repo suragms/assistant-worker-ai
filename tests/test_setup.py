@@ -67,11 +67,12 @@ class Assistant:
 
     def __init__(self):
         from unittest.mock import Mock
-        self.ui, self._dashboard, self._dashboard_tasks = Mock(), None, []
-        self._on_phone_connected = lambda: None
+        self.ui, self._dashboard, self._dashboard_tasks, self._asst_name = Mock(), None, [], "Robin"
+        self._on_phone_connected = self._agent_control_command = self._tell_phones = lambda *_: None
 
     async def _process_dashboard_commands(self):
         await asyncio.sleep(60)
+    _relay_phone_audio = _process_dashboard_commands
 
     async def start(self):
         import main
@@ -83,7 +84,7 @@ class Assistant:
 def test_the_code_for_the_phone_comes_up_when_the_phone_can_really_connect(phone):
     assistant, seen = Assistant(), []
 
-    def ready():
+    def ready(_show):
         with socket.create_connection(("127.0.0.1", phone.PORT), timeout=2):
             seen.append(assistant._dashboard.get_url())
     assistant.ui.phone_control_ready.side_effect = ready
