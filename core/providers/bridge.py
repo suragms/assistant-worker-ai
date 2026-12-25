@@ -22,7 +22,7 @@ class ProviderBridge:
     def __init__(self, app):
         self.app = app  # a weak proxy in the app, so this adds no reference cycle
         self._generation = None
-        self.agent = ChatAgent(self._run_tool, self._cancelled)
+        self.agent = ChatAgent(self._run_tool, self._cancelled, self._note)
 
     def submit(self, text: str) -> None:
         """Thread-safe entry point for typed or locally recognised text."""
@@ -38,6 +38,7 @@ class ProviderBridge:
             return
         if not self.agent.busy:
             self._generation = getattr(self.app, "_tool_generation", 0)
+        trouble = ""  # with the service itself, shown in the header until it answers again
         try:
             config = load_api_keys()
             provider = build_provider(config)
@@ -50,11 +51,15 @@ class ProviderBridge:
                                          max_turns=policy.history_turns,
                                          context=context.build(config, await asyncio.to_thread(load_memory)))
         except asyncio.CancelledError:
-            reply = "Stopped."
+            reply, trouble = "Stopped.", None
         except ProviderError as exc:
             reply = str(exc)
+            if exc.kind != "reply":
+                trouble = reply
         except Exception as exc:  # never lose the run loop to one bad request
             reply = f"That request failed ({type(exc).__name__})."
+        if trouble is not None:
+            self.app.ui.set_provider_problem(trouble)
         self._say(reply or "Done.")
         late = self.agent.take_notes()  # said after the last step: a request of its own
         if late and not self._cancelled():
@@ -76,6 +81,9 @@ class ProviderBridge:
         response = await self.app._execute_tool(SimpleNamespace(id=call.id, name=call.name, args=call.args))
         data = response.response or {}
         return data.get("result", data), data.get("status") in ("failed", "stopped")
+
+    def _note(self, words: str) -> None:
+        self.app.ui.write_log(f"SYS: {words}")
 
     def _cancelled(self) -> bool:
         return getattr(self.app, "_tool_generation", 0) != self._generation

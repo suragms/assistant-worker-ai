@@ -13,6 +13,10 @@ from core.providers.base import ProviderError
 
 MAX_ROUNDS = 12
 MAX_RESULT_CHARS = 8000
+TRIES = 3             # for a service that is busy or cannot be reached
+BACKOFF = (1.0, 4.0)  # seconds before the second and the third try
+MAX_WAIT = 30.0       # a service that asks for longer is not waited for
+STOP_POLL = 0.2       # how soon "stop" is heard while a request is on its way
 
 SYSTEM = """You are {name}, an assistant that operates this Windows PC for its user through tools.
 Do what the user asks, using tools when they are needed, and answer briefly in the user's language.
@@ -24,9 +28,10 @@ the user. Never claim an action succeeded unless its result says so."""
 
 
 class ChatAgent:
-    def __init__(self, run_tool, cancelled=lambda: False):
+    def __init__(self, run_tool, cancelled=lambda: False, notify=lambda words: None):
         self.run_tool = run_tool          # async (ToolCall) -> (text, failed)
         self.cancelled = cancelled
+        self.notify = notify              # what the user should know while a request runs
         self.busy = False
         self.messages: list = []
         self._signature = None
@@ -87,10 +92,14 @@ class ChatAgent:
         system = SYSTEM.format(name=name) + (f"\n\n{context}" if context else "")
         offered = {t["name"] for t in tools}
         self.messages.append(provider.user_message(text, image))
+        told = ""
         for _ in range(MAX_ROUNDS):
+            reply = await self._complete(provider, system, tools)
             self._stop_check()
-            reply = await asyncio.to_thread(provider.complete, system, self.messages, tools)
-            self._stop_check()
+            note = getattr(reply, "note", "")
+            if note and note != told:
+                told = note
+                self.notify(note)
             if not reply.calls:
                 return reply.text
             results = []
@@ -110,6 +119,41 @@ class ChatAgent:
                 results[-1] = (call, f"{output}\n\n[NEW INSTRUCTION FROM THE USER, follow it now] {notes}", failed)
             provider.add_results(self.messages, results)
         raise ProviderError("Stopped after too many steps. Ask for a smaller task.")
+
+    async def _complete(self, provider, system, tools):
+        """One call to the model: tried again when that can help, given up at once on Stop."""
+        for attempt in range(TRIES):
+            self._stop_check()
+            messages = list(self.messages)  # a request that is given up must not write into the history later
+            try:
+                reply = await self._unless_stopped(asyncio.to_thread(provider.complete, system, messages, tools))
+            except ProviderError as error:
+                wait = BACKOFF[min(attempt, len(BACKOFF) - 1)] if error.retry_after is None else error.retry_after
+                if not error.retryable or attempt == TRIES - 1:
+                    raise
+                if wait > MAX_WAIT:
+                    minutes = max(1, round(wait / 60))
+                    raise ProviderError(f"{error} It asks to wait about {minutes} "
+                                        f"{'minute' if minutes == 1 else 'minutes'}.", error.kind) from None
+                self.notify(f"{error} Trying again in {wait:.0f} seconds." if wait >= 1
+                            else f"{error} Trying again.")
+                await self._unless_stopped(asyncio.sleep(wait))
+            else:
+                self.messages += messages[len(self.messages):]
+                return reply
+
+    async def _unless_stopped(self, waiting):
+        """What it returns, or CancelledError as soon as the user says stop. A request already
+        sent cannot be called back; its answer is thrown away."""
+        task = asyncio.ensure_future(waiting)
+        try:
+            while not task.done():
+                self._stop_check()
+                await asyncio.wait({task}, timeout=STOP_POLL)
+        finally:
+            if not task.done():
+                task.cancel()
+        return task.result()
 
     def _stop_check(self) -> None:
         if self.cancelled():

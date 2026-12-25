@@ -2778,7 +2778,7 @@ class AssistantWorkerLive:
                     nxt = _gemini.live_model()
                     self.ui.write_log(
                         f"SYS: Switching to {nxt.split('/')[-1]} — the previous "
-                        f"model is out of quota."
+                        f"model is out of quota or not available to your key."
                         if nxt != live_model else
                         "ERR: The Gemini limit of your key is used up for now. I keep trying.")
                     self._conn_backoff = 0 if nxt != live_model else 15

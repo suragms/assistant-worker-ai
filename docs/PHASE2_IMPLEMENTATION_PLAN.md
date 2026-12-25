@@ -206,7 +206,7 @@ Add: error kinds, bounded retry with backoff for rate limits and server errors
 (never for a rejected key), configurable timeout, a connection check, the active
 provider shown, no silent change of model or provider.
 
-- [ ] Failing tests with a fake transport; implement; commit.
+- [x] Failing tests with a fake transport; implement; commit.
 
 ### Task 12: Tasks and recovery
 
