@@ -287,6 +287,55 @@ def test_trouble_with_the_service_is_shown_and_goes_when_it_answers(monkeypatch)
     assert log[-1] == "Iris: hello"
 
 
+def test_the_outcome_of_an_allowed_action_is_not_taken_for_the_users_words(monkeypatch):
+    """The user presses Allow while the request that asked is still running."""
+    from core import untrusted
+    from core.providers import history
+
+    class Stepping(Service):
+        def complete(self, system, messages, tools):
+            reply = self.outcomes.pop(0)
+            self.seen.append(messages[-1]["content"])
+            messages.append({"role": "assistant", "content": reply.text})
+            return reply
+
+        def add_results(self, messages, results):
+            self.results += [output for _, output, _ in results]
+            messages.append({"role": "user", "content": "results"})
+
+    steps = [base.ToolCall("1", "one", {}), base.ToolCall("2", "two", {})]
+    service = Stepping(base.Reply("", steps), base.Reply("Both done."), base.Reply("It is deleted."))
+    service.seen, service.results, ran = [], [], []
+    monkeypatch.setattr(bridge, "build_provider", lambda config: service)
+    monkeypatch.setattr(bridge, "load_api_keys", lambda: {})
+    monkeypatch.setattr(bridge, "load_memory", lambda: {})
+    screen = SimpleNamespace(set_state=lambda *_: None, write_log=lambda *_: None,
+                             set_transcript=lambda *_: None, set_provider_problem=lambda *_: None)
+    program = SimpleNamespace(ui=screen, _asst_name="Iris", _offline_active=False, _tool_generation=0,
+                              _tool_declarations=lambda: [{"name": "one"}, {"name": "two"}])
+    link = bridge.ProviderBridge(program)
+    monkeypatch.setattr(link, "_screen_picture", lambda: None)
+    note = untrusted.approved_action("Files: delete", "what the action printed")
+
+    async def run_tool(call):
+        ran.append(call.name)
+        if call.name == "one":
+            link.report(note)  # the Allow button
+            await asyncio.sleep(0.02)
+        return "ok", False
+
+    async def request():
+        program._loop = asyncio.get_running_loop()
+        link.agent.run_tool = run_tool
+        await link.handle("delete it, then open the folder")
+
+    asyncio.run(request())
+    assert ran == ["one", "two"] and service.results == ["ok", "ok"]  # nothing was skipped or redirected
+    assert service.seen[-1] == note  # told afterwards, in a request of its own
+    kept = history.HISTORY_FILE.read_text(encoding="utf-8")
+    assert "Files: delete" in kept and "what the action printed" not in kept  # no tool results are kept
+
+
 def test_the_header_names_who_answers_and_shows_trouble(window, monkeypatch):
     import ui as interface
     config = {"ai_provider": "claude", "anthropic_api_key": "k"}

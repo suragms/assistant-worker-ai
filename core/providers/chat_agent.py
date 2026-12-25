@@ -60,7 +60,8 @@ class ChatAgent:
         self._turns = len(self._spoken)
 
     async def ask(self, provider, text: str, tools: list, *, name="Assistant",
-                  image: bytes | None = None, max_turns: int = 40, context: str = "") -> str:
+                  image: bytes | None = None, max_turns: int = 40, context: str = "",
+                  keep: str | None = None) -> str:
         if self.busy:
             raise ProviderError("Still working on the last request. Say \"stop\" to cancel it.")
         self.busy = True
@@ -79,7 +80,8 @@ class ChatAgent:
                 del self.messages[start:]  # never keep a tool call without its result
                 raise
             self._turns += 1
-            self._spoken = [*self._spoken, [text, reply or "Done."]][-history.MAX_TURNS:]
+            # `keep` is saved in place of a message that carries more than what was said.
+            self._spoken = [*self._spoken, [keep or text, reply or "Done."]][-history.MAX_TURNS:]
             try:
                 history.save(history.key_of(provider), self._spoken, self._epoch)
             except OSError:

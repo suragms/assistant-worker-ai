@@ -1211,7 +1211,7 @@ class AssistantWorkerLive:
         """An allowed action runs after the model has moved on, so tell it what came of it."""
         note = untrusted.approved_action(title, result)
         if uses_other_provider():
-            self._providers.submit(note)
+            self._providers.report(note)
         else:
             self._send_turn(note)
 
