@@ -487,6 +487,13 @@ def test_bar_opens_out_of_the_orb_and_folds_back(bar, app):
 
 # ── The main window ──────────────────────────────────────────────────────────
 
+@pytest.mark.parametrize("accent", ["#405cb0", "#8d6122", "#b92f4b", "#93a8f6", "#222222"])
+def test_the_light_in_the_dark_glass_is_bright_in_every_theme(accent):
+    from widgets.voice_orb import _lit
+    colour, lit = QColor(accent), _lit(QColor(accent))
+    assert lit.lightnessF() > .69 and abs(lit.hslHue() - colour.hslHue()) <= 1
+
+
 def test_orb_stays_only_while_the_assistant_can_hear_or_see(ui, app):
     window, floating = ui._win, ui._win._agent_controls.floating
     window._apply_state("LISTENING")

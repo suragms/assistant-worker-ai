@@ -61,6 +61,12 @@ def _alpha(colour: QColor, alpha: float) -> QColor:
     return result
 
 
+def _lit(colour: QColor) -> QColor:
+    """The glass is dark in every theme, so the light in it is bright even where the accent is dark."""
+    hue, saturation, lightness, _ = colour.getHslF()
+    return QColor.fromHslF(max(0.0, hue), saturation, max(.7, lightness))
+
+
 class VoiceOrbWidget(QWidget):
     """Voice state indicator; see the module text for what each state looks like."""
     _policy_changed = pyqtSignal()
@@ -347,7 +353,7 @@ class VoiceOrbWidget(QWidget):
         return path
 
     def _draw_horizon(self, painter, radius, tint, level):
-        look = self._look
+        look, tint = self._look, _lit(tint)
         height = look["still"] if not self._timer.isActive() else look["height"] + look["react"] * level
         inner = radius * .95
         painter.save()
