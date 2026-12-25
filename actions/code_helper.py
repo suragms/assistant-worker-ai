@@ -60,7 +60,11 @@ def _resolve_save_path(output_path: str, language: str) -> Path:
         p = Path(output_path)
         return p if p.is_absolute() else DESKTOP / p
     ext = ext_map.get((language or "python").lower(), ".py")
-    return DESKTOP / f"jarvis_code{ext}"
+    path, number = DESKTOP / f"jarvis_code{ext}", 1
+    while path.exists():  # an unnamed new file never replaces an earlier one
+        number += 1
+        path = DESKTOP / f"jarvis_code_{number}{ext}"
+    return path
 
 
 def _read_file(file_path: str) -> tuple[str, str]:
@@ -522,6 +526,17 @@ Be specific and actionable. If you see an error message, quote it exactly."""
         return f"Screen analysis failed: {e}"
 
 
+def resolve_action(params: dict) -> str:
+    """What a call asks for, settled once for the permission gate and the handler."""
+    action = str(params.get("action") or "").strip().lower()
+    if action in ("", "auto"):
+        action = _detect_intent(str(params.get("description") or "").strip(),
+                                str(params.get("file_path") or "").strip(),
+                                str(params.get("code") or "").strip())
+        print(f"[Code] 🤖 Auto-detected: {action}")
+    return action
+
+
 def code_helper(
     parameters: dict,
     response=None,
@@ -543,7 +558,7 @@ def code_helper(
         timeout     : Execution timeout in seconds (default: 30)
     """
     p           = parameters or {}
-    action      = p.get("action", "auto").lower().strip()
+    action      = resolve_action(p)
     description = p.get("description", "").strip()
     language    = p.get("language", "python").strip()
     output_path = p.get("output_path", "").strip()
@@ -551,10 +566,6 @@ def code_helper(
     code        = p.get("code", "").strip()
     args        = p.get("args", [])
     timeout     = int(p.get("timeout", 30))
-
-    if action == "auto":
-        action = _detect_intent(description, file_path, code)
-        print(f"[Code] 🤖 Auto-detected: {action}")
 
     if action == "write":
         return _write_action(description, language, output_path, player)

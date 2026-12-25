@@ -947,6 +947,11 @@ def _get_schedule_status() -> str:
         return "No scheduled game update found."
 
 
+def wants_shutdown(parameters: dict) -> bool:
+    """Whether this call would shut the computer down; the permission gate asks then."""
+    return str(parameters.get("shutdown_when_done", "false")).lower() == "true"
+
+
 def game_updater(parameters: dict, player=None, speak=None) -> str:
     p         = parameters or {}
     action    = p.get("action",    "update").lower().strip()
@@ -955,7 +960,7 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
     app_id    = (p.get("app_id")    or "").strip() or None
     hour      = int(p.get("hour",   3))
     minute    = int(p.get("minute", 0))
-    shutdown  = str(p.get("shutdown_when_done", "false")).lower() == "true"
+    shutdown  = wants_shutdown(p)
 
     results = []
 

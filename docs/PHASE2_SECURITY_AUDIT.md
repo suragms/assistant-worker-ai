@@ -18,17 +18,20 @@ reading the code, it says so.
 
 ## Findings
 
+The status column describes the Phase 2 branch. `main` still has every finding
+until that branch is merged.
+
 | ID | Severity | Finding | Status |
 |----|----------|---------|--------|
 | SEC-01 | Critical | The voice model is told to obey instructions found in tool results | Open |
-| SEC-02 | Critical | A space after an action name skips the confirmation | Open |
-| SEC-03 | Critical | Typing and Enter through `computer_settings` need no confirmation | Open |
-| SEC-04 | Critical | `code_helper` and `file_processor` run code without confirmation | Open |
-| SEC-05 | Critical | Scripts and programs can be created and launched without confirmation | Open |
-| SEC-06 | Critical | `left_click` and `drag` click blind, unconfirmed | Open |
+| SEC-02 | Critical | A space after an action name skips the confirmation | Fixed |
+| SEC-03 | Critical | Typing and Enter through `computer_settings` need no confirmation | Partly fixed |
+| SEC-04 | Critical | `code_helper` and `file_processor` run code without confirmation | Partly fixed |
+| SEC-05 | Critical | Scripts and programs can be created and launched without confirmation | Partly fixed |
+| SEC-06 | Critical | `left_click` and `drag` click blind, unconfirmed | Fixed |
 | SEC-07 | High | Secret files, including the API keys, can be read into the model | Open |
 | SEC-08 | High | Rename can move a file anywhere | Open |
-| SEC-09 | High | A game update can shut the PC down without confirmation | Open |
+| SEC-09 | High | A game update can shut the PC down without confirmation | Fixed |
 | SEC-10 | High | Extracting an archive can write outside the chosen folder | Open |
 | SEC-11 | High | The developer agent installs packages and writes outside its project | Open |
 | SEC-12 | High | Phone control switches Public networks to Private and opens the app to all inbound traffic | Open |
@@ -36,12 +39,12 @@ reading the code, it says so.
 | SEC-14 | High | Anthropic and OpenAI project keys are not redacted from logs | Open |
 | SEC-15 | High | The model saves passwords and card numbers to long-term memory | Open |
 | SEC-25 | High | Screen debugging takes a screenshot past the privacy rules and can overwrite a file | Open |
-| SEC-26 | High | Move and copy replace existing files without asking, with no way back | Open |
-| SEC-27 | High | Scheduling game updates tries to create a task that runs as SYSTEM, without asking | Open |
+| SEC-26 | High | Move and copy replace existing files without asking, with no way back | Fixed |
+| SEC-27 | High | Scheduling game updates tries to create a task that runs as SYSTEM, without asking | Partly fixed |
 | SEC-16 | Medium | Signing phones out does not end their access | Open |
 | SEC-17 | Medium | Phone control falls back to unencrypted HTTP | Open |
 | SEC-18 | Medium | Web headlines and tool narration reach the model as the user's words | Open |
-| SEC-19 | Medium | Plugin actions skip the approval gate | Open |
+| SEC-19 | Medium | Plugin actions skip the approval gate | Fixed |
 | SEC-20 | Medium | `desktop_control` still contains an `exec` of generated code | Open |
 | SEC-21 | Medium | Wallpaper download accepts any address, including local files | Open |
 | SEC-22 | Medium | The camera can be used on the model's request | Accepted for now |
@@ -88,6 +91,8 @@ reading the code, it says so.
   Allow the keys of `computer_control` would go to that window, not to the one
   the user was in (read from the code; not tried on Windows). Approved keys must
   go back to the window they were meant for, or not be sent.
+- **Still open:** the last point. Typing, key presses, Enter, pasting and closing
+  an app now ask.
 
 ### SEC-04 Code runs without confirmation
 
@@ -99,6 +104,8 @@ reading the code, it says so.
 - **Evidence:** `code_helper` run reproduced at the gate; the rest by reading.
 - **Fix:** running code always asks, showing the file. `build` writes and then
   asks once; no unattended rerun of rewritten code.
+- **Still open:** the question does not show the file, and one approval of
+  `build` still covers reruns of rewritten code.
 
 ### SEC-05 Scripts and programs can be created and launched without confirmation
 
@@ -111,6 +118,8 @@ reading the code, it says so.
 - **Fix:** `open_app` launches application names only unless the user approves;
   the browser accepts `http` and `https`; the video player accepts media files;
   creating, renaming or copying to a runnable file type asks.
+- **Still open:** `open_app`, the video player and browser addresses. The file
+  operations now ask.
 
 ### SEC-06 Blind clicks under other names
 
@@ -228,6 +237,8 @@ reading the code, it says so.
   user can write to, as SYSTEM every day. No question is asked.
 - **Evidence:** reading the code.
 - **Fix:** ask first; create the task for the signed-in user only.
+- **Still open:** the task is still attempted as SYSTEM first. Scheduling now
+  asks.
 
 ### SEC-16 Signing out phones
 

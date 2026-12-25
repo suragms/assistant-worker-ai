@@ -810,6 +810,20 @@ def _suggest(description: str) -> str:
     return (f"I could not match '{description}' to a computer action. "
             f"Call computer_settings again with an exact `action` from: {hint}.")
 
+def resolve_action(params: dict) -> tuple[str, object]:
+    """The action a call means and its value, worked out in one place so that the
+    permission gate and the handler can never read a call differently."""
+    raw         = str(params.get("action") or "").strip()
+    description = str(params.get("description") or "").strip()
+    value       = params.get("value", None)
+    if not raw and description:
+        detected = _detect_action(description)
+        raw      = detected.get("action", "")
+        if value is None:
+            value = detected.get("value")
+    return _normalise(raw), value
+
+
 def computer_settings(
     parameters: dict = None,
     response=None,
@@ -819,18 +833,10 @@ def computer_settings(
     if not _PYAUTOGUI:
         return "pyautogui is not installed. Run: pip install pyautogui"
 
-    params      = parameters or {}
-    raw_action  = params.get("action", "").strip()
-    description = params.get("description", "").strip()
-    value       = params.get("value", None)
-
-    if not raw_action and description:
-        detected   = _detect_action(description)
-        raw_action = detected.get("action", "")
-        if value is None:
-            value = detected.get("value")
-
-    action = raw_action.lower().strip().replace(" ", "_").replace("-", "_")
+    params        = parameters or {}
+    description   = str(params.get("description") or "").strip()
+    action, value = resolve_action(params)
+    raw_action    = str(params.get("action") or "").strip() or action
 
     if not action:
         return _suggest(description or raw_action)

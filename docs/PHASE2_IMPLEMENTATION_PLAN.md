@@ -58,14 +58,14 @@ second runtime, no new service, no new dependency.
 Rules: a tool and operation not listed as safe asks. Blind coordinate actions
 are refused. Restart, shutdown and Wi-Fi keep their own question.
 
-- [ ] Failing tests: `test_padded_or_upper_action_still_asks`,
+- [x] Failing tests: `test_padded_or_upper_action_still_asks`,
   `test_computer_settings_typing_asks_even_from_a_description`,
   `test_left_click_and_drag_are_refused`, `test_unknown_tool_asks`,
   `test_shutdown_after_update_asks`, `test_replacing_a_file_asks`,
   `test_writing_into_startup_asks`, `test_plugin_asks_unless_it_opts_out`,
   `test_every_computer_setting_is_classified`, and the table
   `test_everyday_requests_run_at_once` (Review Focus 1).
-- [ ] Implement; run `pytest tests/test_action_policy.py`; commit.
+- [x] Implement; run `pytest tests/test_action_policy.py`; commit.
 
 ### Task 2: After Allow (SEC-03)
 

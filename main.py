@@ -1484,9 +1484,13 @@ class AssistantWorkerLive:
 
             else:
                 if self._plugin_registry.has(name):
+                    from core.legacy_policy import guarded_plugin
                     r = await loop.run_in_executor(
                         None,
-                        lambda: self._plugin_registry.run(name, args, player=self.ui, session_memory=None)
+                        lambda: guarded_plugin(
+                            name, args,
+                            lambda: self._plugin_registry.run(name, args, player=self.ui, session_memory=None),
+                            self._plugin_registry.asks_first(name))
                     )
                     result = r or "Done."
                 else:

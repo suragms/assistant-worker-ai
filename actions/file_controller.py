@@ -226,6 +226,22 @@ def list_files(path: str = "desktop", show_hidden: bool = False) -> str:
         return f"Error listing files: {e}"
 
 
+def destination_of(action: str, params: dict) -> Path | None:
+    """The file that create_file, move, copy or rename would produce, worked out
+    as the handlers do, so the permission gate can judge it beforehand."""
+    base = _resolve_path(params.get("path", "desktop"))
+    name = params.get("name", "")
+    source = (base / name) if name else base
+    if action == "create_file":
+        return source
+    if action == "rename":
+        return source.parent / params["new_name"] if params.get("new_name") else None
+    if not params.get("destination"):
+        return None
+    destination = _resolve_path(params["destination"])
+    return destination / source.name if destination.is_dir() else destination
+
+
 def create_file(path: str, name: str = "", content: str = "") -> str:
     try:
         base   = _resolve_path(path)

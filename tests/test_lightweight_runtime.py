@@ -76,8 +76,11 @@ def test_policy_reads_do_not_probe_os(monkeypatch):
     gov.get_pressure()
 
 
-def test_literal_action_discovery_never_executes_until_run(tmp_path):
+def test_literal_action_discovery_never_executes_until_run(tmp_path, monkeypatch):
     from core.action_loader import discover_actions
+    # This test is about loading. The permission gate, which asks before a tool it
+    # does not know, has its own tests in test_action_policy.py.
+    monkeypatch.setattr("core.legacy_policy.guarded_call", lambda name, parameters, run: run())
     path = tmp_path / "lightweight_fixture.py"
     path.write_text("raise RuntimeError('on demand only')\n"
                     "def act(parameters): return 'ok'\n"
