@@ -10,6 +10,7 @@ try:
 except ImportError:
     _SEND2TRASH = False
 
+from core import file_safety
 from core.undo import push_undo
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -226,6 +227,22 @@ def list_files(path: str = "desktop", show_hidden: bool = False) -> str:
         return f"Error listing files: {e}"
 
 
+def destination_of(action: str, params: dict) -> Path | None:
+    """The file that create_file, move, copy or rename would produce, worked out
+    as the handlers do, so the permission gate can judge it beforehand."""
+    base = _resolve_path(params.get("path", "desktop"))
+    name = params.get("name", "")
+    source = (base / name) if name else base
+    if action == "create_file":
+        return source
+    if action == "rename":
+        return source.parent / params["new_name"] if params.get("new_name") else None
+    if not params.get("destination"):
+        return None
+    destination = _resolve_path(params["destination"])
+    return destination / source.name if destination.is_dir() else destination
+
+
 def create_file(path: str, name: str = "", content: str = "") -> str:
     try:
         base   = _resolve_path(path)
@@ -302,6 +319,8 @@ def move_file(path: str, name: str = "", destination: str = "") -> str:
         src    = (base / name) if name else base
         dst    = _resolve_path(destination) if destination else None
 
+        if file_safety.is_secret(src):
+            return file_safety.SECRET_REFUSAL
         if not src.exists():
             return f"Source not found: {src.name}"
         if dst is None:
@@ -331,6 +350,8 @@ def copy_file(path: str, name: str = "", destination: str = "") -> str:
         src  = (base / name) if name else base
         dst  = _resolve_path(destination) if destination else None
 
+        if file_safety.is_secret(src):
+            return file_safety.SECRET_REFUSAL
         if not src.exists():
             return f"Source not found: {src.name}"
         if dst is None:
@@ -374,10 +395,14 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
         target   = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        if file_safety.is_secret(target):
+            return file_safety.SECRET_REFUSAL
         if not target.exists():
             return f"Not found: {target.name}"
         if not new_name:
             return "No new name provided."
+        if not file_safety.is_plain_name(new_name):
+            return "The new name must be a plain file name, without folders."
 
         new_path = target.parent / new_name
         if new_path.exists():
@@ -399,6 +424,8 @@ def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
         target = (base / name) if name else base
         if not _is_safe_path(target):
             return f"Access denied: {target}"
+        if file_safety.is_secret(target):
+            return file_safety.SECRET_REFUSAL
         if not target.exists():
             return f"File not found: {target.name}"
         if not target.is_file():

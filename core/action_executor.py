@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 from core.agent_actions import (
     AgentAction, ActionType, ActionTarget, ActionResult, RiskLevel, TaskControl, classify_risk, in_words)
-from core.screen_context import ScreenContext, ScreenContextEngine, Element, resolve_reference
+from core.screen_context import ScreenContext, ScreenContextEngine, Element, TargetNotFound, resolve_reference
 
 logger = logging.getLogger("assistant.agent")
 
@@ -62,6 +62,7 @@ class ActionExecutor:
         kind = action.type.value
         strategy = ExecutionStrategy.BUILTIN
         element = None
+        attempted = False
         result = ActionResult(action.action_id, "failed", "Action did not complete.")
         try:
             deadline = started + action.timeout
@@ -101,6 +102,7 @@ class ActionExecutor:
             self.control.checkpoint(deadline)
             self._notify({"state": "Acting", "action": kind, "reason": action.reason,
                           "bounds": element.bounds if element else None})
+            attempted = True
             if self.adapter and hasattr(self.adapter, "perform"):
                 receipt = self.adapter.perform(action, context, element)
             else:
@@ -116,6 +118,10 @@ class ActionExecutor:
                     after = self.screen.observe(force=True) if context else None
                     if self.adapter.verify(action, context, after, element, receipt):
                         result = ActionResult(action.action_id, "completed", str(receipt or "Verified."), True)
+                        if hasattr(self.adapter, "held_before") and self.adapter.held_before(action, context):
+                            result.verified = False
+                            result.message = ("Done, but not confirmed: what was expected was already on screen "
+                                              "before the action.")
                         return result
                     if self.control.cancelled.wait(.15):
                         self.control.checkpoint(deadline)
@@ -125,9 +131,11 @@ class ActionExecutor:
             return result
         except Exception as exc:
             status = "stopped" if isinstance(exc, InterruptedError) else "failed"
-            result = ActionResult(action.action_id, status, str(exc), error=str(exc))
+            result = ActionResult(action.action_id, status, str(exc), error=str(exc),
+                                  retryable=not attempted and isinstance(exc, TargetNotFound))
             return result
         finally:
+            result.attempted = attempted
             result.duration = time.monotonic() - started
             result.execution_strategy = strategy.value
             result.resolved_target = element

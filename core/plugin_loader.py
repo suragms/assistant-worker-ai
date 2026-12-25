@@ -46,6 +46,7 @@ class PluginRecord:
     settings: Optional[dict] = None   # optional PLUGIN_SETTINGS schema (config fields)
     behavior: Optional[str] = None    # None = the API's default (blocking)
     scheduling: Optional[str] = None  # None = the API's default (WHEN_IDLE)
+    confirm: bool = True              # False: PLUGIN says it may run without asking
 
 
 class PluginRegistry:
@@ -80,6 +81,11 @@ class PluginRegistry:
 
     def names(self) -> list[str]:
         return list(self._plugins.keys())
+
+    def asks_first(self, name: str) -> bool:
+        """Whether the user is asked before the model runs this plugin."""
+        rec = self._plugins.get(name)
+        return rec.confirm if rec else True
 
     def scheduling(self, name: str) -> Optional[str]:
         """How this plugin's result should re-enter the conversation, if it said."""
@@ -192,7 +198,8 @@ def _validate(module, filename: str) -> PluginRecord:
     return PluginRecord(name=name, description=description.strip(), parameters=parameters,
                          run=run_fn, file=filename, valid=True, error="", settings=settings,
                          behavior=_opt_upper(plugin_meta.get("behavior"), _BEHAVIORS),
-                         scheduling=_opt_upper(plugin_meta.get("scheduling"), _SCHEDULING))
+                         scheduling=_opt_upper(plugin_meta.get("scheduling"), _SCHEDULING),
+                         confirm=plugin_meta.get("confirm", True) is not False)
 
 
 def _load_error(path: Path, plugins_dir: Path, exc: Exception) -> str:

@@ -1,6 +1,7 @@
 #youtube_video.py
 from core.genai_provider import get_genai, get_genai_types
 import json
+import os
 import re
 import sys
 import time
@@ -70,7 +71,7 @@ def _open_url(url: str) -> None:
         elif is_linux():
             subprocess.Popen(["xdg-open", url])
         else:
-            subprocess.Popen(["cmd", "/c", "start", "", url], shell=False)
+            os.startfile(url)  # not through cmd, which reads "&" in an address as a second command
     except Exception as e:
         print(f"[YouTube] ⚠️ open_url failed: {e}")
 

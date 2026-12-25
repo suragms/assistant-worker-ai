@@ -14,7 +14,7 @@ import weakref
 from pathlib import Path
 
 import psutil
-from core import confirm
+from core import confirm, safe_store, secret_store
 from core.runtime_environment import configure_native_threads
 configure_native_threads()
 
@@ -1007,6 +1007,7 @@ class AssistantWorkerWindow(QMainWindow):
     _audio_sig      = pyqtSignal(float)
     _floating_sig   = pyqtSignal()
     _mode_sig       = pyqtSignal(object)               # online/offline/connecting/reconnecting mode badge (thread-safe)
+    _provider_problem_sig = pyqtSignal(str)            # why the chosen AI service is not answering, or ""
     _sample_sig     = pyqtSignal(bool)                 # the voice sample ended (whether it could be played)
 
     def __init__(self, face_path: str):
@@ -1120,7 +1121,9 @@ class AssistantWorkerWindow(QMainWindow):
         root.setSpacing(0)
 
         # 1. Header (Top)
+        self._provider_problem = ""
         root.addWidget(self._build_header())
+        self._show_provider()
 
         # 2. The conversation, and the voice pane that opens on its right
         self._splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1214,6 +1217,7 @@ class AssistantWorkerWindow(QMainWindow):
         self._transcript_sig.connect(self._apply_transcript)
         self._caption_sig.connect(self._show_caption)
         self._mode_sig.connect(self._apply_mode)
+        self._provider_problem_sig.connect(self._show_provider_problem)
         self._sample_sig.connect(self._on_sample_over)
         self._cam_stop = threading.Event()
 
@@ -1364,7 +1368,7 @@ class AssistantWorkerWindow(QMainWindow):
             cam_idx = 0
             try:
                 import json as _j
-                cfg = _j.loads((CONFIG_DIR / "api_keys.json").read_text())
+                cfg = _j.loads((CONFIG_DIR / "api_keys.json").read_text(encoding="utf-8"))
                 cam_idx = int(cfg.get("camera_index", 0))
             except Exception:
                 pass
@@ -2094,11 +2098,41 @@ class AssistantWorkerWindow(QMainWindow):
         self._voice_indicator_dot.setText(words)
         self._voice_indicator_dot.setToolTip(more)
         self._tray.setToolTip(f"{self._assistant_name}: {place}")
-        self._connection_lbl.setText("Offline")
-        self._connection_lbl.setToolTip("Gemini cannot be reached or is switched off. Simple commands still work.")
-        self._connection_lbl.setVisible(self._mode == "OFFLINE" and not elsewhere)
+        self._show_provider()
         if self._mode in ("CONNECTING", "RECONNECTING"):
             self._apply_state(self._assistant_state)  # says so instead of "Thinking"
+
+    def _show_provider(self):
+        """Who answers, in the header. Another one starts without the last one's trouble."""
+        from core.providers import describe
+        name, more = describe(_read_full_config())
+        if (name, more) != (self._provider_btn.text(), self._provider_btn.toolTip()):
+            self._provider_problem = ""
+            self._provider_btn.setText(name)
+            self._provider_btn.setToolTip(more)
+            self._provider_btn.setAccessibleName(f"AI provider: {name}. Change")
+            self._provider_btn.updateGeometry()
+        self._show_connection()
+
+    def _show_provider_problem(self, words: str):
+        self._provider_problem = words
+        self._show_connection()
+
+    def _show_connection(self):
+        """Says something beside the name only when whoever should answer cannot."""
+        from core.providers.bridge import uses_other_provider
+        offline = getattr(self, "_mode", "") == "OFFLINE" and not uses_other_provider()
+        words, more = (("Not answering", self._provider_problem) if self._provider_problem else
+                       ("Offline", "Gemini cannot be reached or is switched off. Simple commands still work."))
+        self._connection_lbl.setText(words)
+        self._connection_lbl.setToolTip(more)
+        self._connection_lbl.setVisible(bool(self._provider_problem) or offline)
+        self._header.make_room()
+
+    def _open_provider(self):
+        from widgets.ai_provider_dialog import open_ai_provider_dialog
+        if open_ai_provider_dialog(self, getattr(self, "on_ai_provider_changed", None)):
+            self._show_provider()
 
     def set_audio_level(self, level: float) -> None:
         try:
@@ -2656,13 +2690,14 @@ class AssistantWorkerWindow(QMainWindow):
                 save_voice(voice)
                 voice_changed = True
 
-        try:
-            data = _read_full_config()
+        def change(data):
             data["assistant_name"] = self._assistant_name
             data["user_name"] = user_name.strip()
             if ui_color:
                 data["ui_color"] = ui_color.strip().lower()
-            API_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+
+        try:
+            safe_store.update_json(API_FILE, change)
             self._log.append_log(f"SYS: Identity updated — {self._assistant_name}")
             if color_changed:
                 self._log.append_log(f"SYS: UI colour applied — {ui_color}")
@@ -2888,7 +2923,8 @@ class AssistantWorkerWindow(QMainWindow):
             d = json.loads(API_FILE.read_text(encoding="utf-8"))
             other_provider = d.get("ai_provider") in ("openai", "claude", "ollama")
             return bool(d.get("os_system")) and (
-                d.get("voice_mode") == "offline" or other_provider or bool(d.get("gemini_api_key")))
+                d.get("voice_mode") == "offline" or other_provider
+                or bool(secret_store.reveal(d.get("gemini_api_key"))))
         except Exception:
             return False
 
@@ -2925,25 +2961,19 @@ class AssistantWorkerWindow(QMainWindow):
 
     def _save_setup_config(self, os_name, key=None, offline=False, name=""):
         """Merge setup/recovery choices without resetting the user's preferences."""
-        import tempfile
-        temporary = None
         try:
-            config = json.loads(API_FILE.read_text(encoding="utf-8")) if API_FILE.exists() else {}
-            if not isinstance(config, dict):
-                raise ValueError("Invalid settings document")
-            config["os_system"] = os_name
-            if key is not None:
-                config["gemini_api_key"] = key
-            if offline:
-                config["voice_mode"] = "offline"
-            if name:
-                config["user_name"] = name
-            API_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=API_FILE.parent,
-                    prefix=".assistant-worker-config-", suffix=".tmp", delete=False) as stream:
-                temporary = Path(stream.name)
-                json.dump(config, stream, indent=4)
-            temporary.replace(API_FILE)
+            with safe_store.lock:  # nothing else may change the settings between the read and the write
+                config = json.loads(API_FILE.read_text(encoding="utf-8")) if API_FILE.exists() else {}
+                if not isinstance(config, dict):
+                    raise ValueError("Invalid settings document")
+                config["os_system"] = os_name
+                if key is not None:
+                    config["gemini_api_key"] = secret_store.protect(key)
+                if offline:
+                    config["voice_mode"] = "offline"
+                if name:
+                    config["user_name"] = name
+                safe_store.write_json(API_FILE, config)
             return True
         except (OSError, ValueError):
             problem = f"Setup could not save the settings. Nothing was changed. Check that this file can be written: {API_FILE}"
@@ -2952,12 +2982,6 @@ class AssistantWorkerWindow(QMainWindow):
             if self._overlay is not None:
                 self._overlay.show_problem(problem)
             return False
-        finally:
-            if temporary is not None:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
     def _finish_setup(self, os_name):
         self._ready = True
@@ -3155,6 +3179,10 @@ class AssistantWorkerUI:
     def set_caption(self, speaker: str, words: str) -> None:
         """Thread-safe: words so far from "you" or the "assistant"; empty words drop the line."""
         self._win._caption_sig.emit(str(speaker), str(words))
+
+    def set_provider_problem(self, words: str) -> None:
+        """Thread-safe: why the chosen AI service is not answering; "" when it does."""
+        self._win._provider_problem_sig.emit(str(words))
 
     def set_cloud_mode(self, mode: bool | str, detail: str = "") -> None:
         """Thread-safe: update cloud/offline mode indicator badge."""

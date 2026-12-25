@@ -19,14 +19,14 @@ Supported types:
 import os
 import re
 import json
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from datetime import datetime
 
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
-from core import gemini
+from core import file_safety, gemini
+from core.runtime_environment import python_command
 
 def _get_api_key() -> str:
     config_path = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
@@ -80,10 +80,15 @@ def _file_size_str(path: Path) -> str:
     if size < 1024**3:     return f"{size/1024**2:.1f} MB"
     return f"{size/1024**3:.1f} GB"
 
-def _output_path(src: Path, suffix: str, new_ext: str = None) -> Path:
+def _output_path(src: Path, suffix: str, new_ext: str = None, *, replace: bool = False) -> Path:
+    """Beside the source. A name already in use gets a number, so an earlier file is kept;
+    `replace` is for the one save the user is asked about (see core/legacy_policy.py)."""
     ext  = new_ext or src.suffix
-    name = f"{src.stem}_{suffix}{ext}"
-    return src.parent / name
+    out, number = src.parent / f"{src.stem}_{suffix}{ext}", 1
+    while not replace and out.exists():
+        number += 1
+        out = src.parent / f"{src.stem}_{suffix}_{number}{ext}"
+    return out
 
 def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     try:
@@ -465,8 +470,11 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
     if action == "run":
         if ext == "py":
             try:
+                python = python_command()
+                if not python:
+                    return "Python is not installed on this computer, so the file was not run."
                 result = subprocess.run(
-                    ["python", str(path)],
+                    python + [str(path)],
                     capture_output=True, text=True, timeout=30
                 )
                 out = result.stdout or result.stderr
@@ -506,7 +514,7 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
         result   = response.text.strip()
 
         if action in ("fix", "optimize", "document") and params.get("save", True):
-            out = _output_path(path, action)
+            out = _output_path(path, action, replace=True)
             code_match = re.search(r"```(?:\w+)?\n(.*?)```", result, re.DOTALL)
             code_to_save = code_match.group(1) if code_match else result
             out.write_text(code_to_save, encoding="utf-8")
@@ -737,15 +745,53 @@ def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
             return f"List failed: {e}"
 
     if action == "extract":
-        dest = Path(params.get("destination", str(path.parent / path.stem)))
-        dest.mkdir(parents=True, exist_ok=True)
+        dest = Path(params.get("destination") or path.parent / path.stem)
         try:
-            shutil.unpack_archive(path, dest)
-            return f"Extracted to: {dest}"
+            return _extract(path, dest)
         except Exception as e:
             return f"Extract failed: {e}"
 
     return f"Unknown archive action: '{action}'. Try: list, extract"
+
+
+def _extract(archive: Path, dest: Path) -> str:
+    """All of an archive or none of it: nothing may land outside the folder or replace what is there."""
+    import tarfile
+    import zipfile
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as opened:
+            problem = _problem_with(dest, opened.namelist())
+            if not problem:
+                dest.mkdir(parents=True, exist_ok=True)
+                opened.extractall(dest)
+    elif tarfile.is_tarfile(archive):
+        with tarfile.open(archive) as opened:
+            members = opened.getmembers()
+            if any(not (member.isfile() or member.isdir()) for member in members):
+                problem = "it contains links, which can lead outside the folder"
+            else:
+                problem = _problem_with(dest, [member.name for member in members])
+            if not problem:
+                dest.mkdir(parents=True, exist_ok=True)
+                # Python's own checks as well, where this version has them.
+                opened.extractall(dest, members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+    else:
+        return f"Unsupported archive format: {archive.suffix}"
+    return f"Nothing was extracted: {problem}." if problem else f"Extracted to: {dest}"
+
+
+def _problem_with(dest: Path, names: list) -> str:
+    """'' when every member may be written where it asks to be."""
+    root = dest.resolve()
+    for name in names:
+        target = (root / name).resolve()
+        if not target.is_relative_to(root):
+            return f"'{name}' would be written outside the folder"
+        if file_safety.is_startup(target) or file_safety.is_secret(target):
+            return f"'{name}' would land where keys are kept or programs start by themselves"
+        if target.is_file():
+            return f"'{name}' is already in that folder, and extracting would replace it"
+    return ""
 
 def _process_pptx(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "summarize"
@@ -787,6 +833,8 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
         return "No file path provided."
 
     path = Path(file_path_str)
+    if file_safety.is_secret(path):
+        return file_safety.SECRET_REFUSAL
     if not path.exists():
         return f"File not found: {file_path_str}"
     if not path.is_file():

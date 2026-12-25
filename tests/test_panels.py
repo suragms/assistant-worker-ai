@@ -10,7 +10,7 @@ from PyQt6.QtGui import QColor, QKeyEvent, QMouseEvent
 from PyQt6.QtWidgets import QApplication, QPushButton
 
 import theme
-from core import confirm
+from core import confirm, secret_store
 from widgets.conversation_log import YOU
 from widgets.sheet import open_sheets
 
@@ -107,7 +107,9 @@ def test_first_start_asks_for_a_key_and_then_opens_with_the_name(first_start, se
     assert sheet.problem.isHidden() and sheet.key.text() == "k"
     press(sheet.key, Qt.Key.Key_Return)
     assert window._ready and window._overlay is None and not open_sheets(window.centralWidget())
-    assert settings.read()["gemini_api_key"] == "k" and settings.read()["user_name"] == "Sam"
+    stored = settings.read()["gemini_api_key"]  # encrypted on Windows
+    assert secret_store.reveal(stored) == "k" and settings.read()["user_name"] == "Sam"
+    assert stored.startswith(secret_store.PREFIX) == secret_store.AVAILABLE
     assert window._stage._opened == 1 and "Sam" in window._stage.greeting.accessibleName()
     assert window._stage.state.accessibleName() == "Connecting"
 
@@ -144,7 +146,7 @@ def test_a_rejected_key_is_asked_for_again_without_starting_over(window, ui, app
     assert QApplication.focusWidget() is sheet.key
     sheet.key.setText("second-key")
     button(sheet, "Start").click()
-    assert window._ready and settings.read()["gemini_api_key"] == "second-key"
+    assert window._ready and secret_store.reveal(settings.read()["gemini_api_key"]) == "second-key"
 
 
 # ── The question before something that cannot be undone ──────────────────────
@@ -496,7 +498,7 @@ def test_gemini_key_can_be_changed_but_not_be_missing(settings, app):
     dialog = ProviderDialog()
     dialog.fields["gemini_api_key"].setText("other-key")
     dialog.save()
-    assert settings.read()["gemini_api_key"] == "other-key"
+    assert secret_store.reveal(settings.read()["gemini_api_key"]) == "other-key"
     settings.path.write_text(json.dumps({"os_system": "windows", "ai_provider": "claude"}))
     dialog = ProviderDialog()
     assert dialog.focusWidget() is dialog.rows["claude"], "only the chosen one is highlighted"

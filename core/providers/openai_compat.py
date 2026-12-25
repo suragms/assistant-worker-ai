@@ -5,7 +5,7 @@ import base64
 import json
 import uuid
 
-from core.providers.base import (ProviderError, Reply, ToolCall, is_local_url,
+from core.providers.base import (REPLY_SECONDS, ProviderError, Reply, ToolCall, is_local_url,
                                  parameters_of, post_json)
 
 OPENAI_URL = "https://api.openai.com"
@@ -29,16 +29,17 @@ def _arguments(raw):
 
 
 class OpenAI:
-    def __init__(self, key: str, model: str, url: str = ""):
+    def __init__(self, key: str, model: str, url: str = "", timeout: float = REPLY_SECONDS):
         self.url = (url or OPENAI_URL).rstrip("/").removesuffix("/v1")
         local = is_local_url(self.url)
         if not key and not local:
-            raise ProviderError("Add your OpenAI API key in Screen settings → AI provider.")
+            raise ProviderError("Add your OpenAI API key in Settings → AI provider.", "setup")
         if not self.url.startswith("https://") and not local:
-            raise ProviderError("The server address must start with https:// so your key is not sent in the clear.")
+            raise ProviderError("The server address must start with https:// so your key is not sent in the clear.",
+                                "setup")
         if not model:
-            raise ProviderError("Enter the model name in Screen settings → AI provider.")
-        self.key, self.model = key, model
+            raise ProviderError("Enter the model name in Settings → AI provider.", "setup")
+        self.key, self.model, self.timeout = key, model, timeout
 
     def user_message(self, text: str, image: bytes | None) -> dict:
         if not image:
@@ -52,7 +53,7 @@ class OpenAI:
         data = post_json(f"{self.url}/v1/chat/completions",
                          {"model": self.model, "tools": _functions(tools),
                           "messages": [{"role": "system", "content": system}, *messages]},
-                         {"Authorization": f"Bearer {self.key}"} if self.key else {}, timeout=600)
+                         {"Authorization": f"Bearer {self.key}"} if self.key else {}, timeout=self.timeout)
         try:
             choice = data["choices"][0]
             message = choice["message"]
@@ -75,11 +76,11 @@ class OpenAI:
 
 
 class Ollama:
-    def __init__(self, model: str, url: str = ""):
+    def __init__(self, model: str, url: str = "", timeout: float = REPLY_SECONDS):
         self.url = (url or OLLAMA_URL).rstrip("/")
         if not model:
-            raise ProviderError("Enter the Ollama model name in Screen settings → AI provider.")
-        self.model = model
+            raise ProviderError("Enter the Ollama model name in Settings → AI provider.", "setup")
+        self.model, self.timeout = model, timeout
 
     def user_message(self, text: str, image: bytes | None) -> dict:
         message = {"role": "user", "content": text}
@@ -91,7 +92,7 @@ class Ollama:
         data = post_json(f"{self.url}/api/chat",
                          {"model": self.model, "stream": False, "tools": _functions(tools),
                           "messages": [{"role": "system", "content": system}, *messages]},
-                         timeout=600)
+                         timeout=self.timeout)
         message = data.get("message")
         if not isinstance(message, dict):
             raise ProviderError("Ollama's reply had no message.")

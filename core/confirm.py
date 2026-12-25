@@ -35,6 +35,7 @@ WHAT BELONGS HERE AND WHAT DOES NOT
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass
@@ -53,6 +54,8 @@ class _Pending:
     detail:  str
     run:     Callable[[], str]
     at:      float
+    allowed:  Optional[Callable[[], None]] = None
+    declined: Optional[Callable[[], None]] = None
 
 
 _pending: Optional[_Pending] = None
@@ -63,12 +66,15 @@ _lock = threading.Lock()
 _show_cb: Optional[Callable[[str, str], None]] = None
 _hide_cb: Optional[Callable[[], None]] = None
 _log_cb:  Optional[Callable[[str], None]] = None
+_done_cb: Optional[Callable[[str, str], None]] = None
 
 
-def bind(show, hide, log=None) -> None:
-    """Wire this module to the HUD. Called once from main.py at startup."""
-    global _show_cb, _hide_cb, _log_cb
-    _show_cb, _hide_cb, _log_cb = show, hide, log
+def bind(show, hide, log=None, done=None) -> None:
+    """Wire this module to the HUD. Called once from main.py at startup.
+
+    `done(title, result)` hears what came of an allowed action."""
+    global _show_cb, _hide_cb, _log_cb, _done_cb
+    _show_cb, _hide_cb, _log_cb, _done_cb = show, hide, log, done
 
 
 def _log(msg: str) -> None:
@@ -79,6 +85,38 @@ def _log(msg: str) -> None:
             pass
 
 
+def _tell(callback) -> None:
+    if callback:
+        try:
+            callback()
+        except Exception as e:
+            _log(f"ERR: Could not record the answer — {e}")
+
+
+def watch(key: str, allowed=None, declined=None) -> bool:
+    """Hear what becomes of the question waiting under `key`: `allowed` just before its
+    action runs, `declined` when it is cancelled, runs out or is replaced."""
+    with _lock:
+        if _pending is None or _pending.key != key:
+            return False
+        _pending.allowed, _pending.declined = allowed, declined
+        return True
+
+
+def _record(what: str, title: str) -> None:
+    """The lasting history of questions and answers, in the log file. The title only: the
+    details of a question and the result of an action can quote the user's content."""
+    logging.getLogger("assistant.audit").info("%s: %s", what, " ".join(str(title).split()))
+
+
+def withdraw(key: str) -> None:
+    """Take a question off the screen when what it asks about is no longer wanted."""
+    with _lock:
+        mine = _pending is not None and _pending.key == key
+    if mine:
+        resolve(False)
+
+
 def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     """Park an irreversible action behind the on-screen gate.
 
@@ -87,6 +125,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     rather than reading an English string verbatim."""
     global _pending
 
+    title = " ".join(str(title).split())[:120]  # one line: it is shown to the user and repeated to the model
     if _show_cb is None:
         # No interface bound (headless, or a very early call). Refuse rather
         # than silently performing something irreversible.
@@ -96,8 +135,11 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     with _lock:
         if _pending is not None and time.monotonic() - _pending.at <= TIMEOUT_SECONDS:
             return "A confirmation is already waiting. Allow or cancel it before requesting another action."
-        _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic())
+        old, _pending = _pending, _Pending(key=key, title=title, detail=detail,
+                                           run=run, at=time.monotonic())
+    if old:
+        _record("expired", old.title)
+        _tell(old.declined)  # it ran out without an answer
 
     try:
         _show_cb(title, detail)
@@ -106,6 +148,7 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
             _pending = None
         return f"Could not ask for confirmation: {e}. Nothing was done."
 
+    _record("asked", title)
     _log(f"SYS: Awaiting confirmation — {title}")
     return (
         f"[CONFIRMATION_PENDING] I have put a confirmation on screen for: {title}. "
@@ -135,19 +178,33 @@ def resolve(accepted: bool) -> None:
         return
 
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
+        _record("expired", p.title)
         _log(f"SYS: Confirmation expired — {p.title}")
+        _tell(p.declined)
         return
 
     if not accepted:
+        _record("cancelled", p.title)
         _log(f"SYS: Cancelled — {p.title}")
+        _tell(p.declined)
         return
 
+    _record("allowed", p.title)
+
     def _worker():
+        _tell(p.allowed)
         try:
-            result = p.run() or "Done."
+            result = str(p.run() or "Done.")
             _log(f"SYS: Confirmed — {p.title}. {result}")
         except Exception as e:
+            result = f"It failed: {e}"
+            _record("failed", p.title)
             _log(f"ERR: {p.title} failed — {e}")
+        if _done_cb:
+            try:
+                _done_cb(p.title, result)
+            except Exception as e:
+                _log(f"ERR: The assistant could not be told how {p.title} went — {e}")
 
     threading.Thread(target=_worker, daemon=True,
                      name=f"confirm-{p.key}").start()

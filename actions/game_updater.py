@@ -9,6 +9,9 @@ import threading
 from pathlib import Path
 from datetime import datetime
 
+if __name__ == "__main__":  # the scheduled task starts this file by itself
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from config import get_os, is_windows, is_mac, is_linux
 
 _CNW: dict = (
@@ -804,6 +807,8 @@ def _update_epic_games(epic_exe: Path, game_name: str = None) -> str:
             return f"Epic launch failed: {e}"
 
 def _schedule_daily_update(hour: int = 3, minute: int = 0) -> str:
+    if getattr(sys, "frozen", False):  # the scheduler would open the app, not run the update
+        return "The installed app cannot run game updates on a schedule yet, so nothing was scheduled."
     if is_windows(): return _schedule_windows(hour, minute)
     if is_mac():     return _schedule_mac(hour, minute)
     return _schedule_linux(hour, minute)
@@ -814,13 +819,13 @@ def _schedule_windows(hour: int, minute: int) -> str:
     script_path = Path(__file__).resolve()
     subprocess.run(["schtasks", "/Delete", "/TN", "JARVIS_GameUpdater", "/F"], capture_output=True, **_CNW)
     subprocess.run(["schtasks", "/Delete", "/TN", task_name, "/F"], capture_output=True, **_CNW)
-    for extra in (["/RL", "HIGHEST", "/RU", "SYSTEM"], []):
-        cmd    = ["schtasks", "/Create", "/TN", task_name,
-                  "/TR", f'"{sys.executable}" "{script_path}" --scheduled',
-                  "/SC", "DAILY", "/ST", f"{hour:02d}:{minute:02d}", "/F", *extra]
-        result = subprocess.run(cmd, capture_output=True, text=True, **_CNW)
-        if result.returncode == 0:
-            return f"Daily game update scheduled at {hour:02d}:{minute:02d}."
+    # For the signed-in user only: never as SYSTEM, which would run a user-writable file with full rights.
+    cmd    = ["schtasks", "/Create", "/TN", task_name,
+              "/TR", f'"{sys.executable}" "{script_path}" --scheduled',
+              "/SC", "DAILY", "/ST", f"{hour:02d}:{minute:02d}", "/F"]
+    result = subprocess.run(cmd, capture_output=True, text=True, **_CNW)
+    if result.returncode == 0:
+        return f"Daily game update scheduled at {hour:02d}:{minute:02d}."
     return f"Scheduling failed: {result.stderr.strip()}"
 
 
@@ -947,6 +952,11 @@ def _get_schedule_status() -> str:
         return "No scheduled game update found."
 
 
+def wants_shutdown(parameters: dict) -> bool:
+    """Whether this call would shut the computer down; the permission gate asks then."""
+    return str(parameters.get("shutdown_when_done", "false")).lower() == "true"
+
+
 def game_updater(parameters: dict, player=None, speak=None) -> str:
     p         = parameters or {}
     action    = p.get("action",    "update").lower().strip()
@@ -955,7 +965,7 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
     app_id    = (p.get("app_id")    or "").strip() or None
     hour      = int(p.get("hour",   3))
     minute    = int(p.get("minute", 0))
-    shutdown  = str(p.get("shutdown_when_done", "false")).lower() == "true"
+    shutdown  = wants_shutdown(p)
 
     results = []
 

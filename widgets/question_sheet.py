@@ -5,7 +5,7 @@ from PyQt6.QtCore import pyqtSignal
 
 from theme import C
 from widgets.sheet import Sheet
-from widgets.ui_kit import label, push
+from widgets.ui_kit import label, push, readable
 
 
 class QuestionSheet(Sheet):
@@ -13,7 +13,7 @@ class QuestionSheet(Sheet):
     answered = pyqtSignal(bool)
 
     def __init__(self, parent, title, detail=""):
-        title = title.strip()
+        title, detail = readable(title.strip()), readable(detail)
         super().__init__(parent, title if title.endswith(("?", ".", "!")) else f"{title}?", width=420,
                          closable=False, edge=C.ACC)
         if detail:

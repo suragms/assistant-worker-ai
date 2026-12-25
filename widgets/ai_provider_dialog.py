@@ -1,7 +1,9 @@
 """Pick the AI provider, its model and key."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+import threading
+
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (QButtonGroup, QDialog, QLineEdit, QRadioButton, QStackedWidget,
                              QVBoxLayout, QWidget)
@@ -75,6 +77,8 @@ class ProviderRow(QRadioButton):
 
 
 class ProviderDialog(Dialog):
+    tested = pyqtSignal(bool, str)  # from the thread that tried the connection
+
     def __init__(self, parent=None, on_change=None):
         super().__init__(parent)
         self.on_change = on_change
@@ -102,12 +106,16 @@ class ProviderDialog(Dialog):
         layout.addSpacing(4)
         layout.addWidget(self.pages)
         layout.addStretch()
-        self.error = label("", "error")
+        self.error, self.note = label("", "error"), label("", "hint")
         self.error.hide()
-        self.add_footer(row(self.error))  # beside the buttons, where it is seen without scrolling
+        self.note.hide()
+        self.add_footer(row(self.error, self.note))  # beside the buttons, where it is seen without scrolling
         save = push("Save", self.save, "primary")
         save.setDefault(True)
-        self.buttons = row(push("Cancel", self.reject), save, stretch_first=True)
+        self.checker = push("Test connection", self.test)
+        self.tested.connect(self._tested)
+        self.buttons = row(self.checker, push("Cancel", self.reject), save)
+        self.buttons.insertStretch(1)
         self.add_footer(self.buttons)
         chosen = self.rows[current_provider(config)]
         chosen.setChecked(True)
@@ -143,27 +151,62 @@ class ProviderDialog(Dialog):
             child.ensurePolished()
         self.pages.setMinimumHeight(max(self.pages.widget(number).sizeHint().height()
                                         for number in range(self.pages.count())))
-        self.fit(500, self.page.heightForWidth(500) + 28 + self.buttons.sizeHint().height())
+        self._fit()
         super().showEvent(event)
+
+    def _fit(self):
+        said = sum(words.heightForWidth(452) + 14 for words in (self.note, self.error) if not words.isHidden())
+        self.fit(500, self.page.heightForWidth(500) + 28 + self.buttons.sizeHint().height() + said)
 
     def _choose(self, number, on):
         if on:
             self.pages.setCurrentIndex(number)
-            self.error.hide()
+            self._say()
 
     def provider(self):
         return list(NAMES)[self.group.checkedId()]
 
-    def _fail(self, message):
-        self.error.setText(message)
-        self.error.show()
+    def _say(self, note="", error=""):
+        for widget, words in ((self.note, note), (self.error, error)):
+            widget.setText(words)
+            widget.setVisible(bool(words))
+        if self.isVisible():
+            self._fit()
 
-    def save(self):
+    def _fail(self, message):
+        self._say(error=message)
+
+    def _values(self):
+        """What is typed in, without the keys that were left empty (the stored ones stay)."""
         values = {name: edit.text().strip() for name, edit in self.fields.items()}
         values["ai_provider"] = self.provider()
         for name in ("gemini_api_key", "openai_api_key", "anthropic_api_key"):
             if not values[name]:
-                del values[name]  # keep the stored key
+                del values[name]
+        return values
+
+    def test(self):
+        """Tries the key and model as typed, before anything is saved."""
+        from core.providers import health
+        config = {**load_api_keys(), **self._values()}
+        self.checker.setEnabled(False)
+        self._say(note="Checking…")
+
+        def run():
+            ok, words = health.check(config)
+            try:
+                self.tested.emit(ok, words)
+            except RuntimeError:
+                pass  # the dialog is gone
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _tested(self, ok, words):
+        self.checker.setEnabled(True)
+        self._say(note=words) if ok else self._say(error=words)
+
+    def save(self):
+        values = self._values()
         if values["ai_provider"] == "gemini" and not (self.has_gemini or "gemini_api_key" in values):
             self._fail("Paste a Gemini key first.")
             return

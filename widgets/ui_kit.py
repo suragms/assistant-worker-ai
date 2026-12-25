@@ -1,6 +1,9 @@
 """Small shared pieces for the assistant's floating surfaces and dialogs."""
 from __future__ import annotations
 
+import re
+import unicodedata
+
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (
@@ -16,6 +19,31 @@ def ink_on(background: str) -> str:
     colour = QColor(background)
     bright = .299 * colour.red() + .587 * colour.green() + .114 * colour.blue()
     return "#14171d" if bright > 140 else "#ffffff"
+
+
+# Characters that reorder what is written around them, so code can read as something else.
+_REORDERING = frozenset(map(chr, (0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A))))
+_WIDEST_WORD = 40
+
+
+def readable(text: str) -> str:
+    """Text to be agreed to, as it will be read: nothing hidden or reordered, and no word too wide to wrap.
+
+    A label cuts off a word wider than itself, so long words are given places to break, after the
+    separators of a path or an address first.
+    """
+    text = str(text).replace("\r\n", "\n").replace("\t", "    ")
+    text = "".join(f"<U+{ord(c):04X}>" if c != "\n" and (c in _REORDERING or unicodedata.category(c) == "Cc")
+                   else c for c in text)
+
+    def room_to_wrap(word):
+        word = word.group()
+        if len(word) <= _WIDEST_WORD:
+            return word
+        word = re.sub(r"([\\/&?=,;])(?=.)", "\\1\u200b", word)
+        return re.sub(f"[^\u200b]{{{_WIDEST_WORD}}}(?=[^\u200b])", "\\g<0>\u200b", word)
+
+    return re.sub(r"\S+", room_to_wrap, text)
 
 
 def sheet() -> str:

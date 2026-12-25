@@ -6,8 +6,9 @@ migration adds structured screen context, explicit action verification and
 visible privacy controls while retaining the existing voice and tray facade.
 
 **Status:** an incremental implementation, not completion of every workflow in
-the product brief. See [delivery status and limitations](docs/performance-optimization-report.md)
-and the [repository audit / migration plan](docs/architecture-upgrade.md).
+the product brief. See the [Phase 2 completion report](docs/PHASE2_COMPLETION_REPORT.md)
+for what is done, what is not and what has not been tried, and the
+[architecture notes](docs/architecture-upgrade.md).
 
 ![The main window in a conversation](docs/screenshots/main-interface.png)
 
@@ -38,6 +39,12 @@ and the [repository audit / migration plan](docs/architecture-upgrade.md).
 - Verified key presses, shortcuts, double/right clicks, copy and paste.
 - Planner: tasks, notes and repeating reminders, by voice, typing or its own screen,
   with a daily briefing ("What's my day?").
+- Plans of several steps are recorded and can be checked, resumed or cancelled, also
+  after a restart.
+- Memory you can read, export and wipe. It does not store passwords, keys, PINs or
+  card numbers that it recognises.
+- Gemini, OpenAI, Claude or Ollama, with a connection test and the name of who
+  answers on screen.
 - Existing cloud voice, local intent routing, memory, tray, reminders and plugins
   remain available subject to their installed providers and the migration guard.
 
@@ -68,7 +75,8 @@ python main.py
 For an existing checkout, run the installation commands from its root. Keep
 credentials out of source control. The normal setup dialog and existing
 configuration manager store preferences under
-`%LOCALAPPDATA%\AssistantWorker\config\api_keys.json`.
+`%LOCALAPPDATA%\AssistantWorker\config\api_keys.json`. API keys in it are encrypted for your
+Windows account.
 
 ## Configuration
 
@@ -82,6 +90,15 @@ process/window glob patterns, choose private-window exclusions, reduced motion,
 Dark/Light/System appearance, and optional action highlights. New UI preferences
 and the place of the live bar use Qt QSettings under AssistantWorker/DesktopAgent;
 existing voice/API preferences keep their original storage.
+
+**Test connection** in the same panel checks the key and the model before you save,
+without sending anything you said. The header names who answers and shows trouble with
+that service. The assistant does not move to another provider by itself.
+
+OpenAI, Claude and Ollama are tried up to three times when they are busy or cannot be
+reached; a rejected key is not retried. Their replies are waited for up to 10 minutes;
+`ai_timeout_seconds` (10 to 1800) in `api_keys.json` changes that. It has no switch on
+screen. Gemini voice sessions reconnect on their own schedule.
 
 Sharing always starts **off**. Enable it deliberately, then focus the application
 of interest. Once an external window has been observed, opening the assistant to
@@ -135,6 +152,42 @@ conservative. Legacy blind coordinate clicks and unrestricted generated desktop
 code are disabled at the dispatcher boundary; use `desktop_agent` instead.
 Legacy and third-party plugins are not all migrated to this verifier.
 
+A check proves something only if it was not already true. When what an action was
+meant to bring about was there beforehand, the result is reported as done but not
+confirmed; in the browser such a click is not made.
+
+The other tools pass one gate. An operation that is not listed as safe to run at once
+is asked about on screen first: typing, Enter and keys you name, closing apps, deleting,
+sending messages, running code, installing code packages, replacing a file, and plugin
+actions unless the plugin says it may run without asking. Familiar shortcuts such as
+copy, save or new tab run at once. Places that hold keys and passwords
+(SSH and cloud credentials, `.env` and key files, browser password and cookie stores,
+the app's own settings) are not read, copied, moved or sent. That goes by name and
+place, so a password kept in an ordinary file is not recognised.
+
+What web pages, files and tools return reaches the model marked as data that it is told
+never to obey. This lowers the risk of prompt injection and cannot rule it out, so the
+question on screen is the protection that does not depend on the model.
+
+## Tasks
+
+A plan of several steps, or a saved routine, is recorded as a task with one result per
+step. Say or type:
+
+| Words | What happens |
+|---|---|
+| "task status" | What was done, what was checked and what is left |
+| "resume task" | Carries on a task left unfinished in the last 7 days. A step that may already have happened is asked about first |
+| "skip that step" | Leaves the step out, says so, and carries on |
+| "cancel task" | Ends the task |
+| "clear task history" | Removes the records |
+
+A step is tried again only when nothing was attempted, for example because a control had
+not appeared yet. After a restart an unfinished task is shown as interrupted; nothing runs
+until you say so. Records are kept in `%LOCALAPPDATA%\AssistantWorker\config\tasks.json`
+(the last 30 tasks, up to 30 days), without typed text. Single actions are not recorded as
+tasks. One plan runs at a time.
+
 ## Cloud and offline behavior
 
 Gemini Live remains the cloud voice provider. Existing Automatic, Cloud Only and
@@ -142,6 +195,11 @@ Offline Only modes and connection badges are retained. Local app launch, volume,
 time/date and other deterministic intents remain in the offline router. Local
 STT/TTS requires its optional engines/models. Tasks, notes and reminders also work
 offline with plain English phrases; an unclear time gets a question, not a guess.
+
+In cloud voice, a microphone that stops responding is reopened once and then reported;
+typing keeps working. A speaker that stops is replaced by the standard one, and the
+answers stay on screen. After unplugging a device you may have to restart the assistant before it finds
+the new one.
 
 ## Live control
 
@@ -171,7 +229,8 @@ open the address and enter the key. Both have to be in the same network. The pho
 same conversation as the computer. You can talk, type, send files, and pause or stop a task.
 
 - **The warning on the first visit** is expected: the computer made its own certificate, which
-  the phone does not know yet. Open the details there and continue. The connection is encrypted.
+  the phone does not know yet. Open the details there and continue. The connection is encrypted;
+  if it cannot be, phone control does not start.
 - **A key** lasts ten minutes, works once, and is worth nothing after 20 wrong ones. The phone
   stays signed in until you quit the assistant.
 - **Risky actions** still ask on the computer. The phone only shows that a question is waiting.
@@ -179,6 +238,11 @@ same conversation as the computer. You can talk, type, send files, and pause or 
 
 The assistant serves the page itself on ports 8000 and 8001, and only once you open this panel.
 Nothing goes through a server in between. If another program uses port 8000, the panel says so.
+
+Windows may ask once to let phones reach those two ports. The rule admits only your local
+network, and only where Windows treats the network as private or work. The assistant does not
+change that setting; if your own Wi-Fi is set to Public, change it in Windows Settings >
+Network & internet.
 
 ## Planner, reminders and memory
 
@@ -192,6 +256,11 @@ are not listed.
 OpenAI, Claude and Ollama receive the date, your name and your saved facts, and resume
 the last ten exchanges after a restart, only with the same provider, server and model.
 Say "clear conversation history" or use the button in **Memory** to forget them.
+
+**Memory** lists what is stored about you, forgets one fact or everything, and saves a
+copy to your Documents folder. You can ask the same by voice. A fact with a last day
+(an appointment, a holiday) is not used after it. Recall matches words and a short list
+of related words; it does not understand meaning.
 
 The briefing's weather sends your saved city to [Open-Meteo](https://open-meteo.com)
 (CC BY 4.0 data; its free service is for non-commercial use). Offline, or without a
@@ -329,11 +398,15 @@ connection: the windows on Windows, the phone page in Chromium at the size of a 
 - **Windows integration skipped:** Windows may deny foreground activation in a
   noninteractive test session. Run the marked test on an interactive desktop.
 - **Diagnostics:** Settings → Developer logs; persistent logs remain under
-  `%LOCALAPPDATA%\AssistantWorker\logs`.
+  `%LOCALAPPDATA%\AssistantWorker\logs`. The log file also records which tools the AI used
+  and how each question on screen was answered, by name only, and failures of tools, sound
+  devices and the voice connection.
 
 ## Migration
 
-No user-memory or API-config migration is required. Existing imports from `ui`
+Existing memory and settings files keep loading. API keys that were saved readable are
+encrypted for your Windows account at the next start; an older version of the app cannot
+read them and asks for the key again. Existing imports from `ui`
 remain compatible. Theme, header, conversation renderer and voice panel have
 moved into modules; the voice surface is upgraded in place. The old hidden HUD
 remains for camera/video compatibility and its idle animation timer is stopped.

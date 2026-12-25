@@ -4,10 +4,10 @@ from __future__ import annotations
 from datetime import datetime
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from core.providers import history
-from memory import memory_manager
+from memory import commands, memory_manager
 from widgets.icons import IconButton
 from widgets.sheet import Sheet
 from widgets.ui_kit import label, push
@@ -21,12 +21,22 @@ def _day(stored):
     return f"{date.day} {date:%B}" + (f" {date.year}" if date.year != datetime.now().year else "")
 
 
+def _about(fact):
+    """What is special about a fact, in words."""
+    said = ["Kept as important."] if fact["important"] else []
+    if fact["expired"]:
+        said.append(f"No longer used: it was only until {_day(fact['expires'])}.")
+    elif fact["expires"]:
+        said.append(f"Only until {_day(fact['expires'])}.")
+    return " ".join(said)
+
+
 class _Fact(QWidget):
     """One stored fact. Forgetting it can be taken back until the panel is closed."""
 
     def __init__(self, fact):
         super().__init__()
-        self.fact = fact
+        self.fact, self.removed = fact, None
         name = fact["key"].replace("_", " ")
         self._name = name[:1].upper() + name[1:]
         layout, line = QVBoxLayout(self), QHBoxLayout()
@@ -50,20 +60,33 @@ class _Fact(QWidget):
         self.value.setWordWrap(True)
         self.value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.value)
+        self.about = label(_about(fact), "hint")
+        self.about.setVisible(bool(self.about.text()))
+        layout.addWidget(self.about)
 
     def _show(self, kept):
         for part in (self.value, self.date, self.drop):
             part.setVisible(kept)
+        self.about.setVisible(kept and bool(self.about.text()))
         self.back.setVisible(not kept)
         self.title.setText(self._name if kept else f"{self._name} is forgotten.")
         (self.drop if kept else self.back).setFocus()
 
     def _forget(self):
-        memory_manager.forget(self.fact["key"], self.fact["category"])
+        try:
+            self.removed = memory_manager.take(self.fact["category"], self.fact["key"])
+        except OSError:
+            self.title.setText(f"{self._name} could not be forgotten.")
+            return
         self._show(False)
 
     def _remember(self):
-        memory_manager.remember(self.fact["key"], self.fact["value"], self.fact["category"])
+        if self.removed is not None:
+            try:
+                memory_manager.put_back(self.fact["category"], self.fact["key"], self.removed)
+            except OSError:
+                self.title.setText(f"{self._name} could not be brought back.")
+                return
         self._show(True)
 
 
@@ -81,11 +104,65 @@ class MemorySheet(Sheet):
             self.body.addSpacing(4)
             self.facts.append(_Fact(fact))
             self.body.addWidget(self.facts[-1])
-        self.said = QLabel()
-        self.footer.addWidget(push("Clear the last conversation", self._clear))
-        self.footer.addWidget(self.said, stretch=1)
-        self.said.setToolTip("The last chat with OpenAI, Claude or Ollama. Memory, tasks and notes are kept.")
+
+        self.said = label("", "hint")  # what came of a button, above the buttons
+        self.said.hide()
+        self.clear = push("Clear the last conversation", self._clear)
+        self.clear.setToolTip("The last chat with OpenAI, Claude or Ollama. Memory, tasks and notes are kept.")
+        self.wipe = push("Forget everything", self._wipe)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        buttons.addWidget(self.clear)
+        buttons.addStretch()
+        buttons.addWidget(push("Save a copy", self._export))
+        buttons.addWidget(self.wipe)
+        column = QVBoxLayout()
+        column.setSpacing(8)
+        column.addWidget(self.said)
+        column.addLayout(buttons)
+        self.footer.addLayout(column)
+        self._calm = QTimer(self)  # an unanswered "forget everything" is taken back
+        self._calm.setSingleShot(True)
+        self._calm.timeout.connect(self._stand_down)
+
+    def _say(self, text):
+        self.said.setText(text)
+        self.said.setVisible(bool(text))
+        if self.isVisible():
+            self._place()
 
     def _clear(self):
-        self.said.setText(history.clear().split(". ")[0].rstrip(".") + ".")
-        QTimer.singleShot(4000, self.said.clear)
+        self._say(history.clear().split(". ")[0].rstrip(".") + ".")
+
+    def _export(self):
+        try:
+            self._say(f"Saved to {memory_manager.export_memory()}")
+        except OSError as error:
+            self._say(f"The copy could not be saved. {error}")
+
+    def _wipe(self):
+        """Asks once more, on the button itself, before anything is removed."""
+        if not self._calm.isActive():
+            self.clear.hide()  # one question at a time, and room for it
+            self.wipe.setText("Yes, forget everything")
+            self.wipe.setAccessibleName(self.wipe.text())
+            self._calm.start(10_000)
+            self._say("Every fact, my notes on past sessions and the last conversation will be removed. "
+                      "This cannot be undone.")
+            return
+        self._stand_down()
+        try:
+            done = commands.forget_everything()
+        except OSError as error:
+            self._say(f"Nothing was removed. {error}")
+            return
+        for fact in self.facts:
+            fact.hide()
+        self._say(done)
+
+    def _stand_down(self):
+        self._calm.stop()
+        self.clear.show()
+        self.wipe.setText("Forget everything")
+        self.wipe.setAccessibleName(self.wipe.text())
+        self._say("")

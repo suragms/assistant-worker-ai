@@ -7,7 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- One gate judges every tool the AI can call: an operation not listed as safe is asked about on screen
+  first. A space after an action name, typing through computer settings, running code and blind clicks
+  no longer get past it
+- Text from web pages, files and tools reaches the model marked as data it must not obey
+- Keys, passwords and the app's settings cannot be read, copied or moved by the file tools; renaming and
+  unpacking archives stay inside their folder
+- API keys are encrypted for your Windows account and taken out of log lines; passwords, PINs and card
+  numbers are not remembered
+- Phone control's firewall rule admits only your local network, the connection is always encrypted and
+  revoking access ends it at once; it no longer changes Windows network settings
+- Scheduled game updates run as you, not as SYSTEM; code written by the model to control the desktop is
+  no longer executed
+- The browser opens only web addresses, and the media player only video and audio files
+
 ### Added
+- Plans of several steps are recorded as tasks: "task status", "resume task", "skip that step",
+  "cancel task", "clear task history". Unfinished ones are offered again after a restart
+- Forget one fact or everything, save a copy of the memory, and facts that expire or are marked important
+- "Test connection" for the AI provider, the name of who answers in the header, and retries for a busy
+  or unreachable service
+- The log file records which tools the AI used and how each question on screen was answered, by name
+  only
 - Live control: one button to share the current window, listen and act, with live pictures for Gemini
 - Correct the assistant while it works, by voice or typing; the remaining steps are dropped
 - The assistant's own pointer with a speed setting, and Ctrl+Alt+F10 to stop from any app
@@ -24,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Home screen with a greeting, the next reminder, open tasks and things to try, and a short opening
 
 ### Changed
+- A result whose check was already true before the action is reported as done but not confirmed, and
+  such a browser click is not made
+- A step is tried again only when nothing was attempted
+- Asking for code to be built writes the program and asks before running it. A failed run is reported,
+  not rewritten and run again on its own
+- The developer agent writes each project to a new folder and starts only Python and Node programs
+- Help with an error on the screen reads only the window you share
 - New main window: conversation, message box and one lit line whose shape shows listening, thinking,
   speaking and acting; the voice pane, settings, memory and all questions open inside the window
 - First start in plain words: enter a Gemini key, choose another provider, or go on without one
@@ -35,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "System" appearance follows Windows at once, and title bars have the colour of their window
 
 ### Fixed
+- Converting, resizing and the other document results no longer replace an earlier file of the same name
 - Phone: answers were shown as your own words, its microphone was never heard, typed requests were lost
   without Gemini, "stop" stopped nothing, and a lost connection stayed lost
 - Phone control works in the installed app. When another program uses its port, the panel says so; before,
@@ -53,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reminder text keeps its apostrophes, ampersands and emoji, and is never run as code
 - Pressing Apply after "Stop sharing" no longer switches screen sharing back on
 - On-screen marks and action highlights now appear on PCs where Qt names the screen after its model
+- A damaged or half-written settings, memory or routines file is kept aside instead of being lost
+- Stop on an answer that had already arrived no longer swallows the next one
+- A microphone or speaker that goes away is reported, and replaced where possible
+- Failures reach the log file in the installed app
 
 ## [1.0.0] - 2026-10-03
 

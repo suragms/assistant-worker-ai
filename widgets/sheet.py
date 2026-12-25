@@ -138,7 +138,8 @@ class Sheet(QWidget):
         page = self.body.heightForWidth(wide) if self.body.hasHeightForWidth() else self.body.sizeHint().height()
         around = self.card.layout()
         head = around.itemAt(0).layout()
-        tall = page + self.footer.sizeHint().height() + (
+        foot = self.footer.heightForWidth(wide) if self.footer.hasHeightForWidth() else self.footer.sizeHint().height()
+        tall = page + foot + (
             head.heightForWidth(wide) if head.hasHeightForWidth() else head.sizeHint().height())
         right, top = self._corner or (0, _EDGE)
         tall = min(tall, self.height() - top - _EDGE)

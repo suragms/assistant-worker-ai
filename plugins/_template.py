@@ -20,6 +20,8 @@ PLUGIN = {
         },
         "required": [],   # omit or leave empty for a zero-argument tool
     },
+    # The user is asked before the assistant runs a plugin. Set "confirm": False
+    # only for a plugin that changes nothing and sends nothing.
 }
 
 def run(parameters: dict, player=None, session_memory=None) -> str:

@@ -76,8 +76,11 @@ def test_policy_reads_do_not_probe_os(monkeypatch):
     gov.get_pressure()
 
 
-def test_literal_action_discovery_never_executes_until_run(tmp_path):
+def test_literal_action_discovery_never_executes_until_run(tmp_path, monkeypatch):
     from core.action_loader import discover_actions
+    # This test is about loading. The permission gate, which asks before a tool it
+    # does not know, has its own tests in test_action_policy.py.
+    monkeypatch.setattr("core.legacy_policy.guarded_call", lambda name, parameters, run: run())
     path = tmp_path / "lightweight_fixture.py"
     path.write_text("raise RuntimeError('on demand only')\n"
                     "def act(parameters): return 'ok'\n"
@@ -630,7 +633,8 @@ def test_first_launch_offline_setup_and_key_recovery_preserve_settings(tmp_path,
         recovered = json.loads(path.read_text())
         assert recovered["tts_volume"] == 42 and recovered["custom"] == {"keep": True}
         assert recovered["voice_mode"] == "offline"
-        assert recovered["gemini_api_key"] == "fixed-fixture-key"
+        from core import secret_store  # the stored form is encrypted on Windows
+        assert secret_store.reveal(recovered["gemini_api_key"]) == "fixed-fixture-key"
     finally:
         window._agent_controls.shutdown()
         window._tray.hide()

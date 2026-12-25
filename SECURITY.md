@@ -16,6 +16,10 @@ If you discover a security vulnerability within Assistant Worker, please report 
 
 ## Credential Handling
 
-- Assistant Worker stores API credentials locally in `%LOCALAPPDATA%\AssistantWorker\config\api_keys.json`.
-- Credentials are never transmitted to third parties other than the authenticated Google Gemini API endpoints.
+- API keys are stored in `%LOCALAPPDATA%\AssistantWorker\config\api_keys.json`, encrypted for your
+  Windows account. That protects them from other accounts and from a copied disk, not from a program
+  that runs as you. A version from before this change cannot read them and will ask for the key again.
+- Each key is sent only to the service it belongs to: Google, OpenAI or Anthropic.
+- Keys and passwords are taken out of log lines. Passwords, keys, PINs and card numbers are not
+  added to memory.
 - Remote control and phone pairing use local network encryption with one-time tokens and device verification.

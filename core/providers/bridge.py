@@ -22,7 +22,9 @@ class ProviderBridge:
     def __init__(self, app):
         self.app = app  # a weak proxy in the app, so this adds no reference cycle
         self._generation = None
-        self.agent = ChatAgent(self._run_tool, self._cancelled)
+        self._working = False  # a request is being prepared or answered
+        self._reports: list = []  # what the app has to tell once that request is done
+        self.agent = ChatAgent(self._run_tool, self._cancelled, self._note)
 
     def submit(self, text: str) -> None:
         """Thread-safe entry point for typed or locally recognised text."""
@@ -32,12 +34,26 @@ class ProviderBridge:
         else:
             self.app.ui.write_log("SYS: Still starting up — try again in a moment.")
 
-    async def handle(self, text: str) -> None:
+    def report(self, note: str) -> None:
+        """Thread-safe: tell the model what came of something, such as an allowed action.
+
+        These are not the user's words. They neither redirect a running request nor enter
+        the saved conversation with what they carry."""
+        loop = getattr(self.app, "_loop", None)
+        if loop:
+            asyncio.run_coroutine_threadsafe(self.handle(note, from_app=True), loop)
+
+    async def handle(self, text: str, from_app: bool = False) -> None:
+        if from_app and self._working:
+            self._reports.append(text)
+            return
         if self.agent.busy and not self._cancelled():
             self.agent.steer(text)  # reaches the AI with the next step's result
             return
         if not self.agent.busy:
             self._generation = getattr(self.app, "_tool_generation", 0)
+        trouble = ""  # with the service itself, shown in the header until it answers again
+        self._working = True
         try:
             config = load_api_keys()
             provider = build_provider(config)
@@ -48,17 +64,28 @@ class ProviderBridge:
             reply = await self.agent.ask(provider, text, tools, name=self.app._asst_name,
                                          image=await asyncio.to_thread(self._screen_picture),
                                          max_turns=policy.history_turns,
-                                         context=context.build(config, await asyncio.to_thread(load_memory)))
+                                         context=context.build(config, await asyncio.to_thread(load_memory)),
+                                         keep=text.partition("\n")[0] if from_app else None)
         except asyncio.CancelledError:
-            reply = "Stopped."
+            reply, trouble = "Stopped.", None
         except ProviderError as exc:
             reply = str(exc)
+            if exc.kind != "reply":
+                trouble = reply
         except Exception as exc:  # never lose the run loop to one bad request
             reply = f"That request failed ({type(exc).__name__})."
+        self._working = False
+        if trouble is not None:
+            self.app.ui.set_provider_problem(trouble)
         self._say(reply or "Done.")
         late = self.agent.take_notes()  # said after the last step: a request of its own
         if late and not self._cancelled():
             await self.handle(late)
+        if self._reports and not self._working:
+            if self._cancelled():
+                self._reports.clear()  # "stop" also means: say no more about it
+            else:
+                await self.handle(self._reports.pop(0), from_app=True)
 
     def _screen_picture(self):
         """The shared window, only when the user opted in to sending pictures."""
@@ -76,6 +103,9 @@ class ProviderBridge:
         response = await self.app._execute_tool(SimpleNamespace(id=call.id, name=call.name, args=call.args))
         data = response.response or {}
         return data.get("result", data), data.get("status") in ("failed", "stopped")
+
+    def _note(self, words: str) -> None:
+        self.app.ui.write_log(f"SYS: {words}")
 
     def _cancelled(self) -> bool:
         return getattr(self.app, "_tool_generation", 0) != self._generation

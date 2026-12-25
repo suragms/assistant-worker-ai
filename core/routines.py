@@ -5,9 +5,8 @@ each step is verified again and risky steps ask for confirmation again.
 """
 from __future__ import annotations
 
-import json
-import os
 
+from core import safe_store
 from core.paths import CONFIG_DIR
 
 ROUTINES_FILE = CONFIG_DIR / "routines.json"
@@ -28,17 +27,9 @@ def _key(name: str) -> str:
 
 def load() -> dict:
     try:
-        data = json.loads(ROUTINES_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return safe_store.read_json(ROUTINES_FILE, {})
+    except OSError:
         return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _store(data: dict) -> None:
-    ROUTINES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temporary = ROUTINES_FILE.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary, ROUTINES_FILE)
 
 
 def save(name: str, steps: list) -> str:
@@ -49,9 +40,7 @@ def save(name: str, steps: list) -> str:
         return "There is no verified task to save yet."
     if any(step["type"] == "ClickPoint" for step in steps):
         return "A task that clicks a screen point cannot be saved; the point would move."
-    data = load()
-    data[name] = steps
-    _store(data)
+    safe_store.update_json(ROUTINES_FILE, lambda data: data.__setitem__(name, steps))
     return f"Saved routine '{name}' with {len(steps)} step(s)."
 
 
@@ -60,10 +49,11 @@ def get(name: str) -> list | None:
 
 
 def delete(name: str) -> str:
-    data = load()
-    if data.pop(_key(name), None) is None:
-        return f"There is no routine called '{name}'."
-    _store(data)
+    with safe_store.lock:
+        data = safe_store.read_json(ROUTINES_FILE, {})
+        if data.pop(_key(name), None) is None:
+            return f"There is no routine called '{name}'."
+        safe_store.write_json(ROUTINES_FILE, data)
     return f"Deleted routine '{_key(name)}'."
 
 

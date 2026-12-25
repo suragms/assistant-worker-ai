@@ -24,12 +24,19 @@ SOUND IS OFF UNTIL ASKED FOR
 """
 from __future__ import annotations
 
+import os
 import re
 import threading
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 _YT = re.compile(r"(youtube\.com/|youtu\.be/)", re.I)
+
+# Local files the player opens. Anything else could be a program, which Windows would run.
+_MEDIA = frozenset({".3gp", ".aac", ".avi", ".flac", ".flv", ".gif", ".m4a", ".m4v", ".mkv", ".mov",
+                    ".mp3", ".mp4", ".mpeg", ".mpg", ".ogg", ".ogv", ".opus", ".wav", ".webm", ".wma", ".wmv"})
 
 # Which open request is the current one. Opening happens on a thread now, so
 # "stop" can arrive while a video is still being resolved — and without this the
@@ -52,7 +59,7 @@ def _still_wanted(token: int) -> bool:
 
 
 def _is_url(text: str) -> bool:
-    return text.lower().startswith(("http://", "https://", "file://"))
+    return text.lower().startswith(("http://", "https://"))
 
 
 def _local_path(text: str) -> str:
@@ -207,14 +214,21 @@ def video_player(parameters: dict = None, response=None, player=None,
     if not source:
         return "What should I play?"
 
+    if source.lower().startswith("file:"):  # judged like any other file
+        address = urlparse(source)
+        source = url2pathname(address.path) if address.netloc in ("", "localhost") else ""
+        if not source:
+            return "I only play files that are on this computer, or web addresses."
+
     local = _local_path(source)
     if local:
+        if Path(local).suffix.lower() not in _MEDIA:
+            return f"{Path(local).name} is not a video or audio file, so I did not open it."
         if hasattr(player, "video_available") and player.video_available():
             player.show_video(local, Path(local).name, muted=True)
             return f"Playing {Path(local).name} on the display, muted."
         else:
             try:
-                import os
                 os.startfile(local)
                 return f"Opening {Path(local).name} in default media player."
             except Exception as e:
@@ -261,7 +275,7 @@ def _play_youtube(player, source: str, token: int) -> None:
 
     # Embedded playback not available or stream resolution failed:
     # Open seamlessly in the user's default browser!
-    page = source if _YT.search(source) else _search_page(source)
+    page = source if _is_url(source) and _YT.search(source) else _search_page(source)
     try:
         webbrowser.open(page)
     except Exception:
