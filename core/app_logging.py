@@ -16,28 +16,32 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 
-class SecretSanitizingFilter(logging.Filter):
-    """Redacts potential API keys, bearer tokens, and secrets from log records."""
-    _PATTERN = re.compile(
-        r'(AIza[0-9A-Za-z\-_]{35}|sk-[0-9A-Za-z]{20,}|Bearer\s+[0-9A-Za-z\-_.]+|key=[\'"][^\'"]+[\'"])',
-        re.IGNORECASE,
-    )
+# What a key or token looks like on its own: Google, OpenAI, Anthropic, ElevenLabs, GitHub,
+# Slack, AWS, signed web tokens and private key blocks.
+KEY_SHAPES = re.compile(
+    r"AIza[0-9A-Za-z_\-]{35}|ya29\.[0-9A-Za-z_\-]{20,}|\bsk-[0-9A-Za-z_\-]{16,}|\bsk_[0-9A-Za-z]{32,}"
+    r"|\bgh[pousr]_[0-9A-Za-z]{30,}|\bgithub_pat_[0-9A-Za-z_]{40,}|\bxox[baprs]-[0-9A-Za-z\-]{10,}"
+    r"|\bAKIA[0-9A-Z]{16}\b|\beyJ[0-9A-Za-z_\-]{8,}\.[0-9A-Za-z_\-]{8,}\.[0-9A-Za-z_\-]{8,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)")
+# A value given under a name that says it is secret: the name stays, the value goes.
+_NAMED = re.compile(
+    r"""(?i)((?:api[_\-]?key|apikey|access[_\-]?token|token|secret|password|passwd|x-goog-api-key|[?&]key)"""
+    r"""["']?\s*[:=]\s*["']?)(?!\[REDACTED\])[^\s"'&,}]{6,}""")
+_BEARER = re.compile(r"(?i)\bBearer\s+[0-9A-Za-z._~+/=\-]{6,}")
 
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = self._PATTERN.sub("[REDACTED]", record.msg)
-        if record.args:
-            if isinstance(record.args, dict):
-                record.args = {
-                    k: (self._PATTERN.sub("[REDACTED]", str(v)) if isinstance(v, str) else v)
-                    for k, v in record.args.items()
-                }
-            elif isinstance(record.args, tuple):
-                record.args = tuple(
-                    (self._PATTERN.sub("[REDACTED]", str(v)) if isinstance(v, str) else v)
-                    for v in record.args
-                )
-        return True
+
+def redact(text: str) -> str:
+    """The same text with keys, tokens and passwords taken out."""
+    text = KEY_SHAPES.sub("[REDACTED]", str(text))
+    text = _BEARER.sub("Bearer [REDACTED]", text)
+    return _NAMED.sub(r"\1[REDACTED]", text)
+
+
+class RedactingFormatter(logging.Formatter):
+    """Redacts the finished line, so message, arguments and tracebacks are all covered."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
 
 
 def setup_logging(level: int = logging.INFO) -> logging.Logger:
@@ -57,7 +61,7 @@ def setup_logging(level: int = logging.INFO) -> logging.Logger:
 
     root.setLevel(level)
 
-    fmt = logging.Formatter(
+    fmt = RedactingFormatter(
         "%(asctime)s [%(levelname)-8s] %(name)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
@@ -70,14 +74,12 @@ def setup_logging(level: int = logging.INFO) -> logging.Logger:
         encoding="utf-8",
     )
     fh.setFormatter(fmt)
-    fh.addFilter(SecretSanitizingFilter())
     root.addHandler(fh)
 
     # Console handler only in development (no console in frozen windowed build)
     if not getattr(sys, "frozen", False):
         ch = logging.StreamHandler(sys.stdout)
         ch.setFormatter(fmt)
-        ch.addFilter(SecretSanitizingFilter())
         root.addHandler(ch)
 
     root.info("=== Assistant Worker logging started ===")

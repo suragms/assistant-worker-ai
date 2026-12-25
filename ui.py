@@ -14,7 +14,7 @@ import weakref
 from pathlib import Path
 
 import psutil
-from core import confirm
+from core import confirm, secret_store
 from core.runtime_environment import configure_native_threads
 configure_native_threads()
 
@@ -2888,7 +2888,8 @@ class AssistantWorkerWindow(QMainWindow):
             d = json.loads(API_FILE.read_text(encoding="utf-8"))
             other_provider = d.get("ai_provider") in ("openai", "claude", "ollama")
             return bool(d.get("os_system")) and (
-                d.get("voice_mode") == "offline" or other_provider or bool(d.get("gemini_api_key")))
+                d.get("voice_mode") == "offline" or other_provider
+                or bool(secret_store.reveal(d.get("gemini_api_key"))))
         except Exception:
             return False
 
@@ -2933,7 +2934,7 @@ class AssistantWorkerWindow(QMainWindow):
                 raise ValueError("Invalid settings document")
             config["os_system"] = os_name
             if key is not None:
-                config["gemini_api_key"] = key
+                config["gemini_api_key"] = secret_store.protect(key)
             if offline:
                 config["voice_mode"] = "offline"
             if name:

@@ -36,9 +36,9 @@ until that branch is merged.
 | SEC-10 | High | Extracting an archive can write outside the chosen folder | Fixed |
 | SEC-11 | High | The developer agent installs packages and writes outside its project | Fixed |
 | SEC-12 | High | Phone control switches Public networks to Private and opens the app to all inbound traffic | Fixed |
-| SEC-13 | High | Provider API keys are stored in plain text | Open |
-| SEC-14 | High | Anthropic and OpenAI project keys are not redacted from logs | Open |
-| SEC-15 | High | The model saves passwords and card numbers to long-term memory | Open |
+| SEC-13 | High | Provider API keys are stored in plain text | Fixed |
+| SEC-14 | High | Anthropic and OpenAI project keys are not redacted from logs | Fixed |
+| SEC-15 | High | The model saves passwords and card numbers to long-term memory | Fixed |
 | SEC-25 | High | Screen debugging takes a screenshot past the privacy rules and can overwrite a file | Fixed |
 | SEC-26 | High | Move and copy replace existing files without asking, with no way back | Fixed |
 | SEC-27 | High | Scheduling game updates tries to create a task that runs as SYSTEM, without asking | Fixed |
@@ -226,6 +226,9 @@ SEC-28 and SEC-29 were found while fixing the others.
 - **Fix:** encrypt the key values with Windows DPAPI; keep reading old plain
   values. DPAPI protects against other accounts and copied disks, not against
   programs running as the same user.
+- **Done:** as described; keys saved readable are encrypted at the next start.
+- **Limit:** an older version of the app cannot read them and asks for the key
+  again. A copy of the file left where an earlier version kept it is not touched.
 
 ### SEC-14 Log redaction misses keys
 
@@ -233,6 +236,7 @@ SEC-28 and SEC-29 were found while fixing the others.
 - **Evidence:** reproduced: `sk-proj-…` and `sk-ant-…` pass through. Exception
   text is not redacted at all.
 - **Fix:** wider patterns, applied to the finished log line.
+- **Done:** as described. Text printed to a console is not filtered.
 
 ### SEC-15 Sensitive data is remembered
 
@@ -242,6 +246,10 @@ SEC-28 and SEC-29 were found while fixing the others.
 - **Evidence:** reproduced: a password and a card number were stored.
 - **Fix:** refuse values that look like passwords, keys, PINs or card numbers in
   the memory layer itself, and tell the user.
+- **Done:** as described. Entries saved before stay on disk but are no longer
+  sent with a new session.
+- **Limit:** it recognises shapes and names; a secret worded another way can
+  still be stored.
 
 ### SEC-25 Screen debugging bypasses screen privacy
 

@@ -63,7 +63,7 @@ class _Fact(QWidget):
         self._show(False)
 
     def _remember(self):
-        memory_manager.remember(self.fact["key"], self.fact["value"], self.fact["category"])
+        memory_manager.restore(self.fact["key"], self.fact["value"], self.fact["category"])
         self._show(True)
 
 

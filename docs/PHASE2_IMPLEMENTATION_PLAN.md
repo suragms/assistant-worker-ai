@@ -163,13 +163,13 @@ create `tests/test_dev_agent_limits.py`.
 `secret_store.reveal(str) -> str` (plain values pass through; Windows DPAPI),
 `app_logging.redact(str) -> str`, `privacy.sensitive(key, value) -> str`.
 
-- [ ] Failing tests: `test_keys_are_not_stored_readable`,
+- [x] Failing tests: `test_keys_are_not_stored_readable`,
   `test_old_plain_keys_still_load`,
   `test_a_key_that_cannot_be_decrypted_counts_as_missing` (Review Focus 4),
   `test_all_provider_keys_are_redacted`,
   `test_passwords_and_card_numbers_are_not_remembered`; on Windows only,
   `test_dpapi_round_trip`.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 9: Nothing is lost on a bad write
 

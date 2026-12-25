@@ -81,6 +81,7 @@ import sounddevice as sd
 import numpy as np
 from core.genai_provider import get_genai, get_genai_types
 from ui import AssistantWorkerUI
+from memory import privacy
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
     save_session_summary, pop_last_session,
@@ -120,6 +121,7 @@ from core.providers import history as chat_history
 from core.providers.bridge   import ProviderBridge, uses_other_provider
 from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
+from core                      import secret_store
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
@@ -354,7 +356,7 @@ def _render_prompt(template: str, values: dict) -> str:
 
 def _get_api_key() -> str:
     with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+        return secret_store.reveal(json.load(f)["gemini_api_key"])
 
 
 def _load_system_prompt() -> str:
@@ -1370,7 +1372,13 @@ class AssistantWorkerLive:
             key      = args.get("key", "")
             value    = args.get("value", "")
             if key and value:
-                update_memory({category: {key: {"value": value}}})
+                update_memory({category: {key: {"value": value}}})  # refuses private values and says so
+                kind = privacy.sensitive(key, value)
+                if kind:
+                    self.ui.set_state("LISTENING")
+                    return get_genai_types().FunctionResponse(id=fc.id, name=name, response={
+                        "result": f"Not stored: it looks like a {kind}. Tell the user that passwords, keys, "
+                                  "PINs and card numbers are not remembered."})
                 print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
             self.ui.set_state("LISTENING")
             return get_genai_types().FunctionResponse(
@@ -2996,6 +3004,9 @@ if __name__ == "__main__":
         logging.basicConfig(level=logging.INFO)
         _log = logging.getLogger(__name__)
         _log.warning("Could not configure file logging: %s", _le)
+
+    from memory.config_manager import protect_stored_keys
+    protect_stored_keys()
 
     # ── Single-instance IPC check (restore existing window if running) ───
     try:

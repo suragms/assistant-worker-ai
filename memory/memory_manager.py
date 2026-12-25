@@ -5,6 +5,8 @@ from threading import Lock
 from pathlib import Path
 import sys
 
+from memory import privacy
+
 
 try:
     from core.paths import MEMORY_FILE as MEMORY_PATH
@@ -158,9 +160,33 @@ def _recursive_update(target: dict, updates: dict) -> bool:
     return changed
 
 
-def update_memory(memory_update: dict) -> dict:
+def _without_secrets(update: dict, refused: list) -> dict:
+    """`update` without passwords, keys, PINs and card numbers. What was left out is noted in `refused`."""
+    kept = {}
+    for key, value in update.items():
+        if isinstance(value, dict) and "value" not in value:
+            inner = _without_secrets(value, refused)
+            if inner or not value:
+                kept[key] = inner
+            continue
+        kind = privacy.sensitive(key, value.get("value") if isinstance(value, dict) else value)
+        if kind:
+            refused.append((key, kind))
+        else:
+            kept[key] = value
+    return kept
+
+
+def update_memory(memory_update: dict, checked: bool = True) -> dict:
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
+    if checked:
+        refused: list = []
+        memory_update = _without_secrets(memory_update, refused)
+        for key, kind in refused:
+            if _trim_notifier:  # the value itself is never repeated
+                _trim_notifier(f"SYS: Not remembered: “{key}” looks like a {kind}. Passwords, keys, PINs and "
+                               "card numbers are not kept.")
     memory = load_memory()
     if _recursive_update(memory, memory_update):
         save_memory(memory)
@@ -217,6 +243,14 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     already speaks before any slow step."""
     if not memory:
         return ""
+
+    # This block leaves the computer with every new session, so anything private that an earlier
+    # version stored is not put into it. recall_memory still finds it when it is asked for.
+    memory = {name: ({k: v for k, v in part.items() if not privacy.sensitive(k, _entry_value(v))}
+                     if isinstance(part, dict) else
+                     [s for s in part if not privacy.sensitive("", s.get("summary", ""))]
+                     if name == "sessions" and isinstance(part, list) else part)
+              for name, part in memory.items()}
 
     core_lines: list[str] = []
 
@@ -407,8 +441,16 @@ def remember(key: str, value: str, category: str = "notes") -> str:
     valid = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
     if category not in valid:
         category = "notes"
+    kind = privacy.sensitive(key, value)
     update_memory({category: {key: {"value": value}}})
+    if kind:
+        return f"Not remembered: that looks like a {kind}, which is not kept."
     return f"Remembered: {category}/{key} = {value}"
+
+
+def restore(key: str, value: str, category: str = "notes") -> None:
+    """Put back what the user had just removed, whatever it is: it was already theirs."""
+    update_memory({category: {key: {"value": value}}}, checked=False)
 
 
 def forget(key: str, category: str = "notes") -> str:
@@ -434,6 +476,9 @@ def save_session_summary(summary: str, language: str = "") -> None:
     """Append a 1-2 sentence session summary to long_term.json['sessions']."""
     summary = (summary or "").strip()
     if not summary:
+        return
+    if privacy.sensitive("", summary):
+        print("[Memory] Session note not saved: it mentions something private.")
         return
     memory   = load_memory()
     sessions = memory.get("sessions", [])

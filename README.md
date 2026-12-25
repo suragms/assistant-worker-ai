@@ -68,7 +68,8 @@ python main.py
 For an existing checkout, run the installation commands from its root. Keep
 credentials out of source control. The normal setup dialog and existing
 configuration manager store preferences under
-`%LOCALAPPDATA%\AssistantWorker\config\api_keys.json`.
+`%LOCALAPPDATA%\AssistantWorker\config\api_keys.json`. API keys in it are encrypted for your
+Windows account.
 
 ## Configuration
 

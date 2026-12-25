@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+from core import secret_store
+
 try:
     from core.paths import CONFIG_FILE, CONFIG_DIR, USER_DATA_DIR
 except ImportError:
@@ -13,6 +15,29 @@ except ImportError:
     BASE_DIR    = get_base_dir()
     CONFIG_DIR  = BASE_DIR / "config"
     CONFIG_FILE = CONFIG_DIR / "api_keys.json"
+
+SECRET_NAMES = ("gemini_api_key", "openai_api_key", "anthropic_api_key", "elevenlabs_api_key")
+
+
+def _protected(values: dict) -> dict:
+    """`values` as they go to disk: the keys among them encrypted."""
+    return {k: secret_store.protect(v) if k in SECRET_NAMES and isinstance(v, str) else v
+            for k, v in values.items()}
+
+
+def protect_stored_keys() -> None:
+    """Encrypt keys that an earlier version saved readable. A file that cannot be read stays as it is."""
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        locked = _protected(data)
+        if locked == data:
+            return
+        temporary = CONFIG_FILE.with_suffix(".tmp")
+        temporary.write_text(json.dumps(locked, indent=4), encoding="utf-8")
+        temporary.replace(CONFIG_FILE)
+    except (OSError, ValueError, AttributeError) as error:
+        print(f"[Config] Stored keys were left as they are: {error}")
+
 
 def ensure_config_dir() -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -30,7 +55,7 @@ def save_api_keys(gemini_api_key: str) -> None:
         except Exception:
             data = {}
 
-    data["gemini_api_key"] = gemini_api_key.strip()
+    data["gemini_api_key"] = secret_store.protect(gemini_api_key.strip())
 
     CONFIG_FILE.write_text(
         json.dumps(data, indent=2),
@@ -41,7 +66,11 @@ def load_api_keys() -> dict:
     if not CONFIG_FILE.exists():
         return {}
     try:
-        return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        for name in SECRET_NAMES:
+            if name in data:
+                data[name] = secret_store.reveal(data[name])
+        return data
     except Exception as e:
         print(f"❌ Failed to load api_keys.json: {e}")
         return {}
@@ -346,7 +375,7 @@ def _patch_config(**fields) -> None:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         except Exception:
             data = {}
-    data.update(fields)
+    data.update(_protected(fields))
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
 
