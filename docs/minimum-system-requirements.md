@@ -52,7 +52,7 @@ py -3.11 -m venv .venv
 
 Gemini Live requires the existing configured API key and a working internet
 connection. Offline Vosk/SAPI voice requires no cloud request. Download **Vosk
-English Small** explicitly in Settings → Offline models, and select Vosk as the
+English Small** explicitly in Settings → Offline voice and models, and select Vosk as the
 offline STT backend. The English model is not a multilingual accuracy guarantee.
 Existing saved Whisper preferences are preserved. Whisper needs its separate
 `faster-whisper` package and downloaded model; Kokoro and wake word remain opt-in.

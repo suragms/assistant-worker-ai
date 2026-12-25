@@ -67,7 +67,13 @@ Everything else stays quiet: no other animation, no glow, sentence case, nothing
 - **Voice pane:** voice, volume and devices, opened from the header, closed by default.
 - **Sharing frame:** a thin line around the shared window, cool while the assistant looks,
   warm while it acts. Click-through and left out of its own pictures.
-- **First run, settings and pop-ups:** plain wording, both themes, one set of controls.
+- **First run, settings and pop-ups:** plain wording, both themes, one set of controls. Title
+  bars take the colour of their window and carry no name, as each window has it as a heading.
+- **Phone page:** the same conversation and the same line. The orb sits in the middle of the
+  line, within reach of the thumb, and is the talk button; pause and stop appear at its sides.
+  Ordinary requests instead of WebSockets, which Safari may refuse for a computer that made
+  its own certificate. Permission is never given from the phone.
+- **Icon:** the orb with its lit horizon, from 16 to 256 pixels.
 
 ## Limits
 

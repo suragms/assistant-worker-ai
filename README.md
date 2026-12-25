@@ -11,11 +11,15 @@ and the [repository audit / migration plan](docs/architecture-upgrade.md).
 
 ## Features
 
-- Conversation-focused window with compact Settings and Memory navigation.
-- Original audio-reactive voice surface, eleven named states, fast attack / slow
-  release, reduced motion and hidden-window timer suppression.
-- Floating voice controller with saved position, microphone, keyboard, sharing,
-  stop and compact controls; existing push-to-talk can reveal it.
+- One window: a home screen with a greeting and what is ahead, then the conversation.
+  Your words and the answers appear while they are being spoken.
+- One lit line that shows by its shape, not only by its colour, whether the assistant
+  listens, thinks, speaks, acts or is offline. It respects "Reduce motion" and rests
+  while the window is hidden.
+- A live bar above any app: live words, the current step, what is being shared,
+  microphone, typing, pause and stop. It shrinks to the orb and keeps its place.
+- A thin frame around the window or screen that is being shared.
+- Control from your phone: talk, type, send files and stop, in the same conversation.
 - Screen off / current window / application / desktop sharing scopes.
 - Windows UI Automation observations, foreground/focus event invalidation,
   bounded tree enumeration and ephemeral current-window screenshots.
@@ -44,7 +48,7 @@ separate compatibility checks; optional speech packages may lack native wheels.
 For a smaller installation, use Python 3.11 x64 and
 `python -m pip install -r requirements-lightweight.txt` (or
 `python setup.py --lightweight`). It includes Gemini Live, core Windows controls
-and Vosk/SAPI local voice. Download the Vosk model in Settings → Offline models.
+and Vosk/SAPI local voice. Download the Vosk model in Settings → Offline voice and models.
 The full install below retains optional browser, dashboard, camera and document
 integrations. See [system requirements](docs/minimum-system-requirements.md).
 4 GB RAM is a target awaiting physical-device validation.
@@ -66,13 +70,15 @@ configuration manager store preferences under
 
 ## Configuration
 
-Open **Settings** for general/startup controls, voice devices, offline models,
-assistant customization, screen/privacy/appearance and developer logs.
+**Settings** has the switches for the wake word, push to talk, start with Windows and the
+daily briefing, and leads to everything that is set up once: name, voice and colour; AI
+provider, screen and privacy; microphone and speakers; offline voice and models; plugins;
+control from your phone; developer logs.
 
-In **Screen, privacy & appearance** select a sharing scope, enter comma-separated
+In **AI provider, screen and privacy** select a sharing scope, enter comma-separated
 process/window glob patterns, choose private-window exclusions, reduced motion,
 Dark/Light/System appearance, and optional action highlights. New UI preferences
-and floating position use Qt QSettings under AssistantWorker/DesktopAgent;
+and the place of the live bar use Qt QSettings under AssistantWorker/DesktopAgent;
 existing voice/API preferences keep their original storage.
 
 Sharing always starts **off**. Enable it deliberately, then focus the application
@@ -80,16 +86,16 @@ of interest. Once an external window has been observed, opening the assistant to
 type retains that external window as context. Closed/replaced windows and
 exclusion checks invalidate that reference.
 
-The global hold-to-talk setting uses the existing hotkey implementation. Floating
-voice is also available directly from the conversation controls. Keyboard
-shortcuts remain Ctrl+Space (talk), Ctrl+M or F4 (mute), Escape (interrupt), F11
-(fullscreen).
+The global hold-to-talk setting uses the existing hotkey implementation. The live bar
+opens with the button beside the message box, and by itself while live control is on.
+Keyboard shortcuts: Ctrl+Space (talk), Ctrl+M or F4 (mute), Escape (interrupt), F11
+(fullscreen), Ctrl+F9 (command bar).
 
 ## Screen awareness and privacy
 
 UI Automation supplies structured names, roles, bounds, focus and selection.
 WinEvents mark observations stale; a ten-second cache limit supplements events.
-The visible context chip and floating controller show the active sharing scope.
+The button in the message box and the live bar show in words what is being shared.
 Screen off stops observation and clears cached context. Clear discards cached and
 in-flight context; queued vision data carries a generation check before upload.
 
@@ -137,14 +143,14 @@ offline with plain English phrases; an unclear time gets a question, not a guess
 
 ## Live control
 
-Press **Start live control** (or **Go live** on the floating panel) and talk or type while
+Press **Start live control** in the window or on the live bar, and talk or type while
 you work. The assistant shares the window you are using, listens, and acts in it until
 you press **End live control**. It asks for your agreement the first time.
 
 - **Steer it while it works.** Say "no, the other one" and it finishes the current step,
   drops the rest and follows you. "Okay" or "thanks" does not interrupt it.
 - **See where it is going.** Its own pointer travels to each control; your mouse is left
-  alone except for real mouse clicks. Settings > Screen, privacy & appearance > Pointer
+  alone except for real mouse clicks. Settings > AI provider, screen and privacy > Pointer
   speed: Calm, Normal, Fast or Instant.
 - **Ask it to show you.** It can draw boxes, circles, arrows, underlines, text and free
   lines, up to 8 at once. They leave when the window moves or another app comes forward,
@@ -155,6 +161,22 @@ you press **End live control**. It asks for your agreement the first time.
 Live pictures (at most one a second, a limit of the Gemini Live service) are sent only to
 Gemini voice sessions; OpenAI, Claude and Ollama get one picture with each request.
 Risky actions still ask first, and nothing in live control changes that.
+
+## Control from your phone
+
+Choose **Settings > Control from your phone** and scan the code with your phone's camera, or
+open the address and enter the key. Both have to be in the same network. The phone shows the
+same conversation as the computer. You can talk, type, send files, and pause or stop a task.
+
+- **The warning on the first visit** is expected: the computer made its own certificate, which
+  the phone does not know yet. Open the details there and continue. The connection is encrypted.
+- **A key** lasts ten minutes, works once, and is worth nothing after 20 wrong ones. The phone
+  stays signed in until you quit the assistant.
+- **Risky actions** still ask on the computer. The phone only shows that a question is waiting.
+- **Your phone's microphone** replaces the computer's while you talk on the phone.
+
+The page is served by the assistant on ports 8000 and 8001, only once you open this panel.
+Nothing goes through a server in between.
 
 ## Planner, reminders and memory
 
@@ -202,8 +224,8 @@ palette and semantic tokens. Extracted builders/widgets live under `widgets/`;
 
 AUTO now selects a stable tier using total physical RAM and processor count;
 temporary memory pressure is a separate policy input. Battery and sustained CPU
-pressure temporarily reduce optional work. The effective profile is visible in
-the conversation, with a saved override in Screen, privacy & appearance settings.
+pressure temporarily reduce optional work. Settings > AI provider, screen and privacy
+names the effective profile and lets you choose another.
 Resource sampling, tool loading and device enumeration run outside the GUI
 thread. Remote Control starts when explicitly requested. See the
 [current engineering report](docs/performance-optimization-report.md) for measured
