@@ -72,8 +72,9 @@ def emit(name, picture):
     print("@@end", flush=True)
 
 
-def on_top(widget, x, y):
-    widget.move(x, y)
+def on_top(widget, *place):
+    if place:
+        widget.move(*place)
     win32gui.SetWindowPos(int(widget.winId()), win32con.HWND_TOPMOST, 0, 0, 0, 0,
                           win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
     widget.activateWindow()
@@ -116,13 +117,39 @@ def sound(window, seconds, level=.7):
         settle(.015)
 
 
-def new(size=(980, 700), ready=True):
+def new(ready=True):
     window = ui.AssistantWorkerWindow(str(FACE_MODEL_PATH))
-    window.resize(*size)
     window._ready = ready
     window.show()
-    on_top(window, 60, 40)
+    print("opens at", window.frameGeometry().getRect(), "in", app.primaryScreen().availableGeometry().getRect())
+    on_top(window)
     return window
+
+
+def titled(part):
+    found = []
+    win32gui.EnumWindows(lambda handle, _: win32gui.IsWindowVisible(handle) and part in win32gui.GetWindowText(handle)
+                         and found.append(handle), None)
+    return found
+
+
+def another_app(path):
+    """Notepad with a file, or else a plain window from another program."""
+    started = [subprocess.Popen(["notepad.exe", str(path)])]
+    for seconds in range(40):
+        settle(.5)
+        if titled("Report March"):
+            print("notepad after", seconds / 2)
+            return started, titled("Report March")[0]
+    names = []
+    win32gui.EnumWindows(lambda handle, _: win32gui.IsWindowVisible(handle) and names.append(win32gui.GetWindowText(handle)), None)
+    print("no notepad", started[0].poll(), names)
+    code = ("import sys, tkinter as t; r = t.Tk(); r.title('Report March'); x = t.Text(r, font=('Consolas', 13), bd=0, "
+            "padx=16, pady=12); x.insert('1.0', open(sys.argv[1]).read()); x.pack(fill='both', expand=1); r.mainloop()")
+    started.append(subprocess.Popen([sys.executable, "-c", code, str(path)]))
+    while not titled("Report March"):
+        settle(.3)
+    return started, titled("Report March")[0]
 
 
 def close(window):
@@ -186,7 +213,7 @@ for look in ("Dark", "Light"):
     settle(.4)
     screen(f"agree_{look}", w)
     w._escape()
-    if SCALE == "1" and look == "Dark" and not WANTED:
+    if look == "Dark" and (not WANTED or "live_acting" in WANTED):
         from core import planner
         from widgets.ai_provider_dialog import ProviderDialog
         from widgets.planner_dialog import open_planner
@@ -196,28 +223,28 @@ for look in ("Dark", "Light"):
         for name, dialog in (("planner", open_planner(w)), ("provider", ProviderDialog(w)),
                              ("privacy", PrivacyDialog(w._agent_controls, agent_controls.QSettings))):
             dialog.show()
-            on_top(dialog, 300, 60)
+            print(name, "opens at", dialog.frameGeometry().getRect())
+            on_top(dialog)
             screen(name, dialog)
             dialog.close()
 
         # Live control over another app: the frame, the bar, a task and a question.
         note = Path(os.environ["APPDATA"]) / "Report March.txt"
         note.write_text("Report for March\n\nJanuary    12,400\nFebruary   11,950\nMarch      13,220\n\nTotal:\n")
-        pad = subprocess.Popen(["notepad.exe", str(note)])
-        settle(3)
-        found = []
-        win32gui.EnumWindows(lambda handle, _: "Report March" in win32gui.GetWindowText(handle) and found.append(handle), None)
-        print("notepad", found)
+        apps, other = another_app(note)
         controls = w._agent_controls
         w.showMinimized()
-        win32gui.SetWindowPos(found[0], win32con.HWND_TOPMOST, 420, 120, 1000, 640, 0)
+        win32gui.SetWindowPos(other, win32con.HWND_TOPMOST, 420, 120, 1000, 640, 0)
+        win32gui.SetWindowPos(other, win32con.HWND_NOTOPMOST, 420, 120, 1000, 640, 0)
         try:
-            win32gui.SetForegroundWindow(found[0])
+            win32gui.SetForegroundWindow(other)
         except Exception as problem:
             print("foreground", problem)
-        settle(.5)
-        controls.start_live()
+        settle(1)
         controls.show_floating()
+        settle(.6)
+        screen("live_ready")
+        controls.start_live()
         w._apply_state("LISTENING")
         controls.floating.caption("you", "add up the three months and write the total at the end")
         sound(w, 3, .8)
@@ -232,8 +259,16 @@ for look in ("Dark", "Light"):
         settle(.8)
         screen("live_question")
         w._hide_confirm_banner()
+        controls.floating.collapse()
+        settle(.7)
+        screen("live_orb")
+        controls.type_here()
+        settle(.5)
+        screen("command")
+        controls.command_bar.dismiss()
         controls.runtime.set_scope(agent_controls.ScreenScope.OFF)
         settle(.5)
-        pad.kill()
+        for one in apps:
+            one.kill()
     close(w)
 print("done")

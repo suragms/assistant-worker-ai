@@ -51,7 +51,7 @@ jobs:
       - run: python -m pip install --quiet --require-hashes -r requirements-lock-full-windows-py311.txt
       - run: python scripts/look.py 1
         timeout-minutes: 4
-      - run: python scripts/look.py 1.5 first home_Dark settings_Dark speaking_Light phone_Dark
+      - run: python scripts/look.py 1.5 first home_Dark settings_Dark speaking_Light phone_Dark planner provider privacy live_acting live_question
         if: always()
         timeout-minutes: 3
 
