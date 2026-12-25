@@ -255,6 +255,20 @@ def test_the_panel_undo_puts_back_everything_about_a_fact(memory, panel):
     assert stored("wishes")["trip"]["expires"] == "2999-12-31"
 
 
+def test_an_undo_that_cannot_be_written_is_said_and_can_be_tried_again(memory, panel, monkeypatch):
+    put("wishes", "trip", "Goa")
+    sheet = panel()
+    sheet.facts[0].drop.click()
+    write = memory_manager.safe_store.write_json
+    monkeypatch.setattr(memory_manager.safe_store, "write_json", Mock(side_effect=OSError("disk full")))
+    sheet.facts[0]._remember()
+    assert sheet.facts[0].title.text() == "Trip could not be brought back."
+    assert not sheet.facts[0].back.isHidden() and stored("wishes") == {}
+    monkeypatch.setattr(memory_manager.safe_store, "write_json", write)
+    sheet.facts[0].back.click()
+    assert stored("wishes")["trip"]["value"] == "Goa"
+
+
 def test_the_panel_asks_twice_before_forgetting_everything(memory, panel):
     put("identity", "name", "Sam")
     sheet = panel()

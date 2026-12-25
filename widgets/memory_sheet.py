@@ -82,7 +82,11 @@ class _Fact(QWidget):
 
     def _remember(self):
         if self.removed is not None:
-            memory_manager.put_back(self.fact["category"], self.fact["key"], self.removed)
+            try:
+                memory_manager.put_back(self.fact["category"], self.fact["key"], self.removed)
+            except OSError:
+                self.title.setText(f"{self._name} could not be brought back.")
+                return
         self._show(True)
 
 
