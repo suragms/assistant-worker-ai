@@ -69,6 +69,7 @@ import time
 import json
 import sys
 import traceback
+import logging
 import weakref
 from datetime import datetime
 from pathlib import Path
@@ -167,6 +168,17 @@ CHUNK_SIZE          = 1024
 # the bars still move for a quiet talker — language- and device-independent.
 _LEVEL_FLOOR = 60.0
 _LEVEL_FULL  = 2600.0
+
+
+def _note_failure(what: str, error: BaseException, *, text: bool = False) -> None:
+    """Write a failure to the log file. The installed app has no console, so print() is lost there.
+
+    The error's own words are left out unless `text` is true, because they can quote the
+    user's files or conversation. Pass it for sound devices and the connection.
+    """
+    words = f": {error}" if text else ""
+    where = "".join(traceback.format_tb(error.__traceback__)[-3:]).rstrip()
+    logging.getLogger("assistant").warning("%s (%s)%s\n%s", what, type(error).__name__, words, where)
 
 
 def _pcm_level(samples) -> float:
@@ -1558,6 +1570,7 @@ class AssistantWorkerLive:
         except Exception as e:
             result = f"Tool '{name}' failed: {e}"
             traceback.print_exc()
+            _note_failure(f"Tool {name} failed", e)
             self.speak_error(name, e)
 
         self.ui.set_state("LISTENING")
@@ -1734,6 +1747,7 @@ class AssistantWorkerLive:
                 # whose source went away. Chosen hardware failing must never
                 # mean the assistant cannot hear at all.
                 print(f"[ASSISTANT] ⚠️  Mic '{_mic_name or 'default'}' failed: {_e}")
+                _note_failure("The microphone could not be opened", _e, text=True)
                 _mic_stream = None
                 if _mic_dev is not None:
                     self.ui.write_log(f"The microphone “{_mic_name}” is not available, so I use the standard one.")
@@ -1741,6 +1755,7 @@ class AssistantWorkerLive:
                         _mic_stream = _open_mic(None)
                     except Exception as _e2:
                         print(f"[ASSISTANT] ❌ Default microphone failed too: {_e2}")
+                        _note_failure("The standard microphone could not be opened either", _e2, text=True)
                 if _mic_stream is None:
                     # No microphone is no reason to end the session: typing still works.
                     self.ui.write_log("ERR: No microphone can be used. You can still type.")
@@ -1755,6 +1770,7 @@ class AssistantWorkerLive:
                 self._microphone_lost()
         except Exception as e:
             print(f"[ASSISTANT] ❌ Mic: {e}")
+            _note_failure("The microphone stopped", e, text=True)
             raise
         finally:
             self._mic_stream = None
@@ -1971,6 +1987,7 @@ class AssistantWorkerLive:
                         self._withdrawn_calls.update(getattr(withdrawn, "ids", None) or ())
         except Exception as e:
             print(f"[ASSISTANT] ❌ Recv: {e}")
+            _note_failure("Listening to the voice service failed", e, text=True)
             traceback.print_exc()
             raise
         finally:
@@ -1998,6 +2015,7 @@ class AssistantWorkerLive:
             await self._flush_pending_vision()
         except Exception as e:
             print(f"[ASSISTANT] ❌ Tool result not sent: {e}")
+            _note_failure("A tool result could not be sent", e, text=True)
 
     async def _play_audio(self):
         print("[ASSISTANT] 🔊 Play started")
@@ -2030,14 +2048,17 @@ class AssistantWorkerLive:
             # cost the user their voice. Fall back to the default and say so.
             if _spk_dev is not None:
                 print(f"[ASSISTANT] ⚠️  Output device '{_spk_name}' failed: {_e} — using default")
+                _note_failure("The chosen speaker could not be opened", _e, text=True)
                 self.ui.write_log(f"The speaker “{_spk_name}” is not available, so I use the standard one.")
                 try:
                     stream = _open_spk(None)
                 except Exception as _e2:
                     print(f"[ASSISTANT] ❌ Default output device also failed: {_e2}")
+                    _note_failure("The standard speaker could not be opened either", _e2, text=True)
                     self.ui.write_log("ERR: No speaker can be used, so you will only read my answers.")
             else:
                 print(f"[ASSISTANT] ❌ Audio output failed: {_e}")
+                _note_failure("No speaker could be opened", _e, text=True)
                 self.ui.write_log("ERR: No speaker can be used, so you will only read my answers.")
 
         self._out_stream = stream
@@ -2142,6 +2163,8 @@ class AssistantWorkerLive:
                 except Exception as _we:
                     print(f"[ASSISTANT] ⚠️ Play write error: {_we}")
                     failed_writes += 1
+                    if failed_writes == 1:  # one line for a run of failures, not one for each piece
+                        _note_failure("Speaker stopped taking sound", _we, text=True)
                     if failed_writes < 3:
                         continue
                     # Unplugged or taken away: try the standard one once, then say so and stop trying.
@@ -2157,11 +2180,13 @@ class AssistantWorkerLive:
                             self.ui.write_log("SYS: The speaker stopped working, so I switched to the standard one.")
                         except Exception as _e2:
                             print(f"[ASSISTANT] ❌ Default output device also failed: {_e2}")
+                            _note_failure("The standard speaker could not be opened either", _e2, text=True)
                     if stream is None:
                         self.ui.write_log("ERR: No speaker can be used, so you will only read my answers.")
                     self._out_stream = stream
         except Exception as e:
             print(f"[ASSISTANT] ❌ Play: {e}")
+            _note_failure("Playing sound failed", e, text=True)
             raise
         finally:
             self.set_speaking(False)
@@ -2374,6 +2399,7 @@ class AssistantWorkerLive:
                 save_session_summary(summary, lang)
         except Exception as e:
             print(f"[Memory] ⚠️ Session summary failed: {e}")
+            _note_failure("The session summary could not be made", e)
 
     # ── System monitor ──────────────────────────────────────────────────────────
 
@@ -2398,6 +2424,7 @@ class AssistantWorkerLive:
                 )
             except Exception as e:
                 print(f"[Monitor] ⚠️ Could not send alert: {e}")
+                _note_failure("A system alert could not be sent", e)
 
     # ── Background monitor ──────────────────────────────────────────────────────
 
@@ -2430,6 +2457,7 @@ class AssistantWorkerLive:
                             await asyncio.sleep(6)   # gap between consecutive alerts
                     except Exception as e:
                         print(f"[Monitor] ⚠️ Background check error: {e}")
+                        _note_failure("A background check failed", e)
             await asyncio.sleep(1800)     # check every 30 minutes
 
     # ── Proactive mode ──────────────────────────────────────────────────────────
@@ -2474,6 +2502,7 @@ class AssistantWorkerLive:
                 print("[ASSISTANT] Proactive check-in.")
             except Exception as e:
                 print(f"[Proactive] ⚠️ {e}")
+                _note_failure("The check-in could not be sent", e)
 
     # ── Phone audio relay ────────────────────────────────────────────────────────
 
@@ -2829,6 +2858,7 @@ class AssistantWorkerLive:
                 err_str = str(e)
                 print(f"[ASSISTANT] Error ({type(e).__name__}): {e}")
                 traceback.print_exc()
+                _note_failure("The voice session ended", e, text=True)
 
                 # Out of quota, or this model is not available to this key —
                 # step down the ladder and reconnect straight away. This is the
@@ -3090,7 +3120,6 @@ if __name__ == "__main__":
                 Path(sys.argv[sys.argv.index("--report")+1]).write_text(traceback.format_exc(), encoding="utf-8")
             raise
     # ── Logging (must be first) ──────────────────────────────────────────
-    import logging
     try:
         from core.app_logging import setup_logging
         _log = setup_logging()

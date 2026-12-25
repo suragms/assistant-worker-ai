@@ -228,6 +228,8 @@ def test_a_speaker_that_stops_working_is_replaced_by_the_standard_one(voice, mon
     assert second.written and "switched to the standard one" in lines(voice)
 
 
-def test_when_no_speaker_works_it_says_so_once(voice, monkeypatch):
+def test_when_no_speaker_works_it_says_so_once(voice, monkeypatch, caplog):
     opened = play(voice, monkeypatch, True)
     assert len(opened) == 2 and lines(voice).count("No speaker can be used") == 1
+    assert "PortAudioError" in caplog.text and "device unavailable" in caplog.text
+    assert caplog.text.count("Speaker stopped taking sound") == 2  # once for each speaker, not each piece
