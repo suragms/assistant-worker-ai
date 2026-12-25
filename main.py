@@ -621,6 +621,9 @@ def _keep_context_of(exc: BaseException) -> bool:
 
 
 class AssistantWorkerLive:
+    _reply_open = False  # the service has not finished answering what was last said
+    _tool_batch = None   # the tool calls being run for that answer
+
     def __init__(self, ui: AssistantWorkerUI):
         self.ui             = ui
         self._asst_name     = "Assistant Worker"   # updated each session from config
@@ -1031,6 +1034,7 @@ class AssistantWorkerLive:
         if self._wake_enabled and not self._awake:
             self.ui.write_log(_ASLEEP)
             return
+        self._reply_open = True
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"role": "user", "parts": [{"text": text}]},
@@ -1126,7 +1130,10 @@ class AssistantWorkerLive:
         from core.agent_runtime import get_runtime
         get_runtime().control("stop")
         self._offline_voice.cancel_speech()
-        self._interrupted = True
+        # Throw away only what is still to come. An answer that has all arrived is just cut
+        # short: nothing would clear the latch afterwards, and the next answer would be lost.
+        batch = self._tool_batch
+        self._interrupted = self._reply_open or (batch is not None and not batch.done())
         self._cut_speech()
         self.set_speaking(False)
         if self._turn_done_event:
@@ -1170,6 +1177,7 @@ class AssistantWorkerLive:
     def _send_turn(self, text: str):
         if not self._loop or not self.session:
             return
+        self._reply_open = True
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"role": "user", "parts": [{"text": text}]},
@@ -1813,6 +1821,7 @@ class AssistantWorkerLive:
                             self._resume_handle = _sru.new_handle
 
                     if response.data:
+                        self._reply_open = True
                         if self._interrupted:
                             pass  # discard: interrupted
                         else:
@@ -1830,6 +1839,7 @@ class AssistantWorkerLive:
                         sc = response.server_content
 
                         if sc.output_transcription and sc.output_transcription.text:
+                            self._reply_open = True
                             txt = _clean_transcript(sc.output_transcription.text)
                             # A turn that involves a tool call passes through
                             # several turn_completes, and the API re-sends the
@@ -1851,6 +1861,7 @@ class AssistantWorkerLive:
                             txt = _clean_transcript(sc.input_transcription.text)
                             if txt:
                                 from core.agent_runtime import get_runtime
+                                self._reply_open = True
                                 if heard.add(txt):
                                     get_runtime().begin_request()
                                 in_buf.append(txt)
@@ -1865,6 +1876,7 @@ class AssistantWorkerLive:
                             self._cut_speech()
 
                         if sc.turn_complete:
+                            self._reply_open = False
                             heard.end_turn()
                             if self._turn_done_event:
                                 self._turn_done_event.set()
@@ -1926,6 +1938,7 @@ class AssistantWorkerLive:
                         heard.tool_started()
                         answering = asyncio.create_task(self._answer_tools(
                             response.tool_call.function_calls, self.session, answering))
+                        self._tool_batch = answering
 
                     withdrawn = getattr(response, "tool_call_cancellation", None)
                     if withdrawn is not None:
@@ -2034,8 +2047,6 @@ class AssistantWorkerLive:
                         self._turn_done_event.clear()
                     continue
 
-                # Fresh audio arriving resets interruption state
-                self._interrupted = False
                 self.set_speaking(True)
 
                 # Batch all immediately-available chunks into one write to reduce
@@ -2682,6 +2693,7 @@ class AssistantWorkerLive:
                     self._vision_busy          = False
                     self._vision_last_time     = 0.0
                     self._interrupted          = False
+                    self._reply_open, self._tool_batch = False, None
 
                     self._offline_active       = False
                     self._reconnect_attempt    = 0
