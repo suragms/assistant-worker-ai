@@ -52,8 +52,9 @@ until that branch is merged.
 | SEC-23 | Medium | Offline speech models are downloaded without a checksum | Accepted for now |
 | SEC-24 | Low | Flight results file name is built from model input | Fixed |
 | SEC-29 | Medium | A question on screen can hide part of what it asks about | Fixed |
+| SEC-30 | Medium | The document tool's results replace an earlier file of the same name | Fixed |
 
-SEC-28 and SEC-29 were found while fixing the others.
+SEC-28 and SEC-29 were found while fixing the others, SEC-30 in the final review of the changes.
 
 ## Details
 
@@ -81,6 +82,7 @@ SEC-28 and SEC-29 were found while fixing the others.
   `{"action": "delete"}` asked first.
 - **Fix:** normalise once in the gate, and hand the handler the same value the
   gate judged.
+- **Done:** as described.
 
 ### SEC-03 Typing through `computer_settings` needs no confirmation
 
@@ -143,6 +145,7 @@ SEC-28 and SEC-29 were found while fixing the others.
   also accepts `left_click` and `drag` at model-chosen coordinates.
 - **Evidence:** reproduced at the gate.
 - **Fix:** allow-list what may run unasked instead of listing what may not.
+- **Done:** as described; blind clicks and drags are refused.
 
 ### SEC-07 Secret files can be read into the model
 
@@ -173,6 +176,7 @@ SEC-28 and SEC-29 were found while fixing the others.
   `:633` (`shutdown /s`). `computer_settings` asks before the same thing.
 - **Evidence:** reproduced at the gate.
 - **Fix:** ask before arming the shutdown.
+- **Done:** an update that would shut the PC down, or be scheduled, asks first.
 - Related, accepted: `shutdown_assistant` (`main.py:1451`) closes only the app.
 
 ### SEC-10 Archive extraction can write outside the folder
@@ -275,6 +279,17 @@ SEC-28 and SEC-29 were found while fixing the others.
   cannot bring the old one back.
 - **Evidence:** reading the code.
 - **Fix:** replacing an existing file asks first and names the file.
+- **Done:** as described, for new files written over old ones too.
+
+### SEC-30 Results of the document tool replace earlier files
+
+- **Where:** `actions/file_processor.py`, `_output_path`.
+- **What:** converting, resizing, filtering and the other results are saved beside the source under a
+  name built from it, such as `photo_converted.jpg`. A file already called that was replaced without
+  asking.
+- **Evidence:** a test that converts an image next to such a file.
+- **Fix:** never reuse a name.
+- **Done:** a name in use gets a number. A code fix still saves over its earlier one, after asking.
 
 ### SEC-27 A scheduled task as SYSTEM
 
@@ -313,6 +328,8 @@ SEC-28 and SEC-29 were found while fixing the others.
 - **Where:** `main.py:2283-2310` sends news headlines as a user turn; `speak()`
   (`main.py:1142`) does the same with text from tools.
 - **Fix:** mark such text as quoted data (same markers as SEC-01).
+- **Done:** headlines, the startup briefing and text a tool asks to have spoken
+  are marked as data.
 
 ### SEC-19 Plugins skip the gate
 
@@ -321,6 +338,7 @@ SEC-28 and SEC-29 were found while fixing the others.
   none ship with the app. But the model can trigger a plugin action with side
   effects without approval.
 - **Fix:** plugin calls ask unless the plugin declares itself safe to run.
+- **Done:** as described (`"confirm": False` in the plugin's declaration).
 
 ### SEC-20 Generated code in `desktop_control`
 

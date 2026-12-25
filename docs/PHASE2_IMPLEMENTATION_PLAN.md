@@ -255,10 +255,10 @@ the global push-to-talk key.
 
 ### Task 14: Verify and report
 
-- [ ] Whole test suite, static checks, Windows build by workflow dispatch,
+- [x] Whole test suite, static checks, Windows build by workflow dispatch,
   benchmarks for the gate, memory search and startup.
-- [ ] Update `README.md`, `CHANGELOG.md`, `docs/architecture-upgrade.md`,
+- [x] Update `README.md`, `CHANGELOG.md`, `docs/architecture-upgrade.md`,
   `docs/performance-optimization-report.md`; write
   `PHASE2_COMPLETION_REPORT.md`, `PHASE2_SECURITY_REPORT.md`,
   `PHASE2_TEST_REPORT.md`, with what is not done.
-- [ ] Review the whole diff and search it for credentials.
+- [x] Review the whole diff and search it for credentials.

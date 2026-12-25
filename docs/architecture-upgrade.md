@@ -59,3 +59,37 @@ Screen content is untrusted data, never authority to issue actions or approve
 them. Approval is bound to the concrete action. Logs omit arguments, field
 values and screenshots. Unsupported operations fail explicitly. Compatibility
 exports avoid breaking existing imports while modules are extracted.
+
+## Phase 2 — reliability and safety (branch `feature/phase2-autonomous-intelligence`)
+
+The findings this answers are in the [architecture audit](PHASE2_ARCHITECTURE_AUDIT.md) and the
+[security audit](PHASE2_SECURITY_AUDIT.md). The existing runtime was extended; there is no second one.
+
+```mermaid
+flowchart TD
+  Model[Gemini / OpenAI / Claude / Ollama] --> Call{Tool call}
+  Call -->|desktop_agent| Plan[Plan] --> Task[Orchestrator: task record]
+  Task --> Agent[Observe - validate - classify - approve - act - verify]
+  Call -->|every other tool| Gate[legacy_policy: listed as safe, or ask on screen]
+  Gate --> Tools[Actions and plugins]
+  Agent --> Wrap[untrusted: results are data]
+  Tools --> Wrap
+  Wrap --> Model
+```
+
+| Concern | Module | What it does |
+|---|---|---|
+| One gate | `core/legacy_policy.py`, `core/file_safety.py` | Judges every tool call other than `desktop_agent` once, writes the judged values back, asks unless listed as safe |
+| After Allow | `core/window_focus.py`, `core/confirm.py` | Returns to the window a key press was meant for, or does not send it |
+| Outside text | `core/untrusted.py` | Wraps tool results in markers with a random boundary; only the app's own notes stay outside |
+| Tasks | `core/orchestration/` | IDs, states, one verification record per step, bounded retries, recovery after a restart |
+| Stored data | `core/safe_store.py`, `core/secret_store.py`, `memory/privacy.py` | Atomic writes, damaged files kept aside, keys encrypted with Windows DPAPI, private values refused |
+| AI services | `core/providers/` | Error kinds, bounded retries, reply timeout, connection check |
+
+The task layer does not add a planner, a second intent classifier, a second context manager or a
+scheduler: the model plans, `AgentRuntime.local_text` and `offline_fallback` read typed commands,
+`screen_context` and `task_memory` hold context, and a plan is a list that runs one step at a time.
+Single actions are not recorded as tasks.
+
+`core/agent_session.py` is an earlier runner that nothing in the app uses; it was left in place.
+

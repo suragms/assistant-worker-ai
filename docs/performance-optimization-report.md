@@ -199,6 +199,29 @@ Linux container with 4 cores, Python 3.13; not measured on Windows or on a low-e
 About 200,000 characters is the point where the oldest entries start to be dropped, so 2000 is near the
 most it holds. Recall matches words and a short list of related words. It is not semantic search.
 
+## Phase 2 measurements
+
+Taken to see what the reliability and safety work costs, not to claim a speed-up: nothing in Phase 2
+was optimised for speed, and ECO, BALANCED and PERFORMANCE are unchanged. Linux container with 4
+cores, Python 3.13, Qt offscreen; **not measured on Windows or on a low-end PC**.
+
+| What | Before (`main`, `66ee9b8`) | Phase 2 |
+| --- | --- | --- |
+| Importing the app, median of 7 fresh processes | 0.224 s | 0.233 s |
+| Building the window and runtime, same runs | 0.206 s | 0.220 s |
+| Resident memory afterwards | 102.6 MiB | 103.0 MiB |
+
+The differences are within the variation between runs.
+
+| Added cost, median | Time |
+| --- | --- |
+| Gate, a tool that only reads or changes a setting (2000 calls) | 1.5 to 2.6 µs |
+| Gate, creating a file, which looks at the disk first (2000 calls) | 0.18 ms (99th percentile 0.39 ms) |
+| Task record, one checked plan step with 30 tasks stored (200 runs, 22 KB file) | 0.37 ms without, 6.73 ms with |
+
+A question on screen waits for the person, so its cost was not measured. The screen and the tool were
+stand-ins in all three rows. Memory recall is measured above.
+
 <!-- measured-results -->
 ## Measured results (generated from saved evidence)
 
