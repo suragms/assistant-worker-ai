@@ -194,8 +194,8 @@ Add: importance, expiry, duplicate detection, better ranking, export, forget one
 or all from the panel and by voice. Stays JSON: a few hundred short entries do
 not need a database or a vector index (record the measurement).
 
-- [ ] Failing tests for each, including `test_old_memory_file_still_loads`.
-- [ ] Implement; commit.
+- [x] Failing tests for each, including `test_old_memory_file_still_loads`.
+- [x] Implement; commit.
 
 ### Task 11: AI providers
 
