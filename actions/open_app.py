@@ -88,7 +88,8 @@ def is_app_name(text: str) -> bool:
     stem, dot, extension = name.rpartition(".")
     if dot and extension != "exe":
         return False
-    return (stem if dot else name).split()[0] not in _SYSTEM_COMMANDS
+    first = (stem if dot else name).split()[:1]
+    return bool(first) and first[0] not in _SYSTEM_COMMANDS
 
 
 def _open_as_written(text: str) -> str:

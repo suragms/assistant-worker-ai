@@ -158,7 +158,7 @@ def test_screen_debug_respects_screen_privacy_and_writes_nothing(monkeypatch, tm
 @pytest.mark.parametrize("name", [
     r"C:\Windows\System32\cmd.exe", r"\\server\share\a.bat", "https://example.com", "ms-settings:",
     "shutdown", "shutdown /s /t 0", "powershell -enc AAAA", "calc & del x", "invoice.pdf.vbs",
-    "taskkill /f /im explorer.exe", "format c", "%COMSPEC%", "logoff.exe", "reg.exe.",
+    "taskkill /f /im explorer.exe", "format c", "%COMSPEC%", "logoff.exe", "reg.exe.", ".exe",
 ])
 def test_open_app_asks_for_paths_addresses_and_system_commands(gate, name):
     assert_asks(gate, "open_app", {"app_name": name})
