@@ -1,8 +1,7 @@
 """Screen sharing, privacy, appearance and performance settings."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLineEdit, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLineEdit
 
 from core import pointer
 from core.screen_context import ScreenScope
@@ -27,19 +26,7 @@ class PrivacyDialog(Dialog):
         runtime, policy, stored = controls.runtime, controls.runtime.screen.policy, preferences()
         self.setWindowTitle("Screen & privacy")
         self.setStyleSheet(sheet())
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 16)
-        outer.setSpacing(12)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        page = QWidget()
-        page.setObjectName("page")
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 4)
-        layout.setSpacing(12)
-        scroll.setWidget(page)
-        outer.addWidget(scroll)
+        layout = self.add_page()
         layout.addWidget(label("Screen & privacy", "title"))
         layout.addWidget(label("Screen sharing starts off each session. Screenshots are not saved.", "hint"))
 
@@ -101,8 +88,9 @@ class PrivacyDialog(Dialog):
         self.performance = Dropdown()
         self.performance.addItems(["AUTO", "ECO", "BALANCED", "PERFORMANCE"])
         self.performance.setCurrentText(stored.value("performance_mode", "AUTO"))
+        now = getattr(controls, "resource_words", "")
         field(box, "Performance profile", self.performance,
-              "Applies immediately. Restart to apply all memory settings.")
+              (f"Now: {now}. " if now else "") + "A change applies at once, the part about memory after a restart.")
         layout.addWidget(frame)
 
         frame, box = card("AI provider", "Who answers, and which key and model are used.")
@@ -114,11 +102,8 @@ class PrivacyDialog(Dialog):
 
         apply = push("Apply", self.apply, "primary")
         apply.setDefault(True)
-        footer = row(push("Cancel", self.reject), apply, stretch_first=True)
-        footer.setContentsMargins(24, 0, 24, 0)
-        outer.addLayout(footer)
-        available = self.screen().availableGeometry().height() if self.screen() else 768
-        self.resize(540, min(760, available - 80))
+        self.add_footer(row(push("Cancel", self.reject), apply, stretch_first=True))
+        self.fit(540, 760)
 
     def _describe_scope(self, *_):
         self.scope_hint.setText(SCOPES[ScreenScope(self.scope.currentData())][1])

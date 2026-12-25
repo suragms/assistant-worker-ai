@@ -1027,15 +1027,8 @@ class AssistantWorkerWindow(QMainWindow):
         icon_path = str(get_icon_path())
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
-        self.setMinimumSize(_MIN_W, _MIN_H)
         self.setAcceptDrops(True)
-        self.resize(_DEFAULT_W, _DEFAULT_H)
-
-        screen = QApplication.primaryScreen().availableGeometry()
-        self.move(
-            (screen.width()  - _DEFAULT_W) // 2,
-            (screen.height() - _DEFAULT_H) // 2,
-        )
+        self._open_inside(QApplication.primaryScreen().availableGeometry())
 
         self.on_text_command   = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
@@ -1273,6 +1266,15 @@ class AssistantWorkerWindow(QMainWindow):
         self._tray.setContextMenu(menu)
         self._tray.activated.connect(self._on_tray_activated)
         self._tray.show()
+
+    def _open_inside(self, screen):
+        """In the middle of the screen, and smaller than usual on a scaled laptop screen without room for more."""
+        room = screen.adjusted(8, 40, -8, -8)  # above the window comes its title bar
+        size = QSize(_DEFAULT_W, _DEFAULT_H).boundedTo(room.size())
+        self.setMinimumSize(QSize(_MIN_W, _MIN_H).boundedTo(size))
+        place = QRect(room.topLeft(), size)
+        place.moveCenter(room.center())
+        self.setGeometry(place)
 
     def _restore_from_tray(self):
         self.showNormal()

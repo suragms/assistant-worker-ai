@@ -81,11 +81,8 @@ class ProviderDialog(Dialog):
         config = load_api_keys()
         self.has_gemini = bool(config.get("gemini_api_key")) or config.get("voice_mode") == "offline"
         self.setWindowTitle("AI provider")
-        self.setMinimumWidth(500)
         self.setStyleSheet(sheet())
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(8)
+        layout = self.add_page(spacing=8)
         layout.addWidget(label("AI provider", "title"))
         layout.addWidget(label("Choose who answers. A shared screen picture is sent only if you "
                                "turned live screen pictures on.", "hint"))
@@ -104,13 +101,14 @@ class ProviderDialog(Dialog):
         self.group.idToggled.connect(self._choose)
         layout.addSpacing(4)
         layout.addWidget(self.pages)
+        layout.addStretch()
         self.error = label("", "error")
         self.error.hide()
-        layout.addWidget(self.error)
-        layout.addSpacing(8)
+        self.add_footer(row(self.error))  # beside the buttons, where it is seen without scrolling
         save = push("Save", self.save, "primary")
         save.setDefault(True)
-        layout.addLayout(row(push("Cancel", self.reject), save, stretch_first=True))
+        self.buttons = row(push("Cancel", self.reject), save, stretch_first=True)
+        self.add_footer(self.buttons)
         chosen = self.rows[current_provider(config)]
         chosen.setChecked(True)
         chosen.setFocus()
@@ -145,7 +143,7 @@ class ProviderDialog(Dialog):
             child.ensurePolished()
         self.pages.setMinimumHeight(max(self.pages.widget(number).sizeHint().height()
                                         for number in range(self.pages.count())))
-        self.adjustSize()
+        self.fit(500, self.page.heightForWidth(500) + 28 + self.buttons.sizeHint().height())
         super().showEvent(event)
 
     def _choose(self, number, on):

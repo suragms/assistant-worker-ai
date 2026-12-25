@@ -4,7 +4,8 @@ from __future__ import annotations
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout)
+    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout,
+    QWidget)
 
 from theme import C, own_title_bar, qcol
 from widgets import motion
@@ -58,6 +59,32 @@ def sheet() -> str:
 
 class Dialog(QDialog):
     """A window of its own beside the main window."""
+
+    def add_page(self, spacing=12) -> QVBoxLayout:
+        """The part above the buttons, which scrolls when the screen has less room than it needs."""
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 16)
+        outer.setSpacing(12)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.page = QWidget()
+        self.page.setObjectName("page")
+        layout = QVBoxLayout(self.page)
+        layout.setContentsMargins(24, 20, 24, 4)
+        layout.setSpacing(spacing)
+        scroll.setWidget(self.page)
+        outer.addWidget(scroll)
+        return layout
+
+    def add_footer(self, line):
+        line.setContentsMargins(24, 0, 24, 0)
+        self.layout().addLayout(line)
+
+    def fit(self, width, height):
+        """As large as wanted, or as the screen has room for."""
+        available = self.screen().availableGeometry().height() if self.screen() else 768
+        self.resize(width, min(height, available - 48))
 
     def showEvent(self, event):
         super().showEvent(event)

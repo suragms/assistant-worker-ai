@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QBuffer, QEvent, QMimeData, QPointF, Qt, QUrl
+from PyQt6.QtCore import QBuffer, QEvent, QMimeData, QPointF, QRect, Qt, QUrl
 from PyQt6.QtGui import QColor, QDropEvent, QKeyEvent, QMouseEvent, QPixmap
 from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
 
@@ -19,6 +19,48 @@ from widgets.stage import Stage, greeting
 def press(widget, key, modifiers=Qt.KeyboardModifier.NoModifier, text=""):
     for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
         QApplication.sendEvent(widget, QKeyEvent(kind, key, modifiers, text))
+
+
+# ── On any screen ────────────────────────────────────────────────────────────
+
+TITLE_BAR = 32
+# A large monitor, a laptop at 125 and at 150 percent, the taskbar at the left, and one beside the first.
+SCREENS = [QRect(0, 0, 1920, 1032), QRect(0, 0, 1093, 566), QRect(0, 0, 1280, 672),
+           QRect(62, 0, 1304, 768), QRect(-1280, 40, 911, 464)]
+
+
+@pytest.mark.parametrize("screen", SCREENS)
+def test_the_window_opens_inside_the_screen(ui, screen):
+    window = ui._win
+    window._open_inside(screen)
+    assert screen.contains(window.geometry().adjusted(0, -TITLE_BAR, 0, 0))
+    assert window.minimumHeight() <= window.height() and window.minimumWidth() <= window.width()
+    if screen.width() > 1500:
+        assert (window.width(), window.height()) == (980, 700)
+
+
+def test_the_window_fits_the_screen_it_starts_on(window, app):
+    assert app.primaryScreen().availableGeometry().contains(window.geometry().adjusted(0, -TITLE_BAR, 0, 0))
+
+
+@pytest.mark.parametrize("name", ["planner", "provider", "privacy"])
+def test_a_dialog_fits_a_small_screen_and_keeps_its_buttons_in_sight(window, app, monkeypatch, tmp_path, name):
+    from PyQt6.QtCore import QSettings
+    from PyQt6.QtWidgets import QPushButton
+    from widgets import ai_provider_dialog, planner_dialog, privacy_dialog, ui_kit
+    small = SCREENS[1]
+    monkeypatch.setattr(ui_kit.Dialog, "screen", lambda self: SimpleNamespace(availableGeometry=lambda: small))
+    make = {"planner": lambda: planner_dialog.open_planner(window),
+            "provider": lambda: ai_provider_dialog.ProviderDialog(window),
+            "privacy": lambda: privacy_dialog.PrivacyDialog(
+                window._agent_controls, lambda: QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat))}
+    dialog = make[name]()
+    dialog.show()
+    app.processEvents()
+    assert dialog.height() + TITLE_BAR <= small.height()
+    last = [button for button in dialog.findChildren(QPushButton) if button.text() in ("Close", "Save", "Apply")]
+    assert len(last) == 1 and dialog.rect().contains(last[0].geometry())
+    dialog.close()
 
 
 # ── Opening and home ─────────────────────────────────────────────────────────
