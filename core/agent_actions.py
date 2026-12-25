@@ -193,15 +193,9 @@ class AgentAction:
 
     @property
     def is_retry_safe(self) -> bool:
-        """Determines if the action is safe and idempotent to retry automatically."""
+        """Whether doing it a second time changes nothing: only looking and focusing qualify."""
         kind = self.type.value if isinstance(self.type, ActionType) else str(self.type)
-        if kind in ("ClickPoint", "DeleteFile", "RunCommand", "Paste", "DragDrop"):
-            return False
-        if self.risk_level and self.risk_level >= RiskLevel.HIGH:
-            return False
-        if kind in ("ReadScreen", "ReadWindow", "FindElement", "FocusWindow", "Scroll", "OpenApplication", "BrowserNavigate", "WaitForCondition"):
-            return True
-        return True
+        return kind in ("ReadScreen", "ReadWindow", "FindElement", "FocusWindow", "WaitForCondition")
 
     @classmethod
     def from_dict(cls, value: dict) -> AgentAction:
@@ -299,6 +293,8 @@ class ActionResult:
     error: str = ""
     requires_verification: bool = True
     metadata: Dict[str, Any] = field(default_factory=dict)
+    attempted: bool = False  # the action was asked of the computer, whatever came of it
+    retryable: bool = False  # it failed before that, for a reason that may pass
 
     @property
     def success(self) -> bool:

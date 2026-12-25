@@ -161,6 +161,10 @@ class AmbiguousTarget(ValueError):
     pass
 
 
+class TargetNotFound(ValueError):
+    """Nothing by that name is in the window yet; it may still be loading."""
+
+
 def resolve_reference(context, reference, role=""):
     """Resolve exact observed names/IDs, focus or cursor; ambiguity never clicks."""
     items = [e for e in context.visible_elements if e.enabled and not e.password
@@ -185,6 +189,6 @@ def resolve_reference(context, reference, role=""):
     if len(exact) == 1:
         return exact[0]
     if not exact:
-        raise ValueError(f'I could not find "{reference}" in the current window.')
+        raise TargetNotFound(f'I could not find "{reference}" in the current window.')
     choices = ", ".join(f'{e.name or e.role} ({e.role})' for e in exact[:3])
     raise AmbiguousTarget(f"Which control do you mean: {choices}?")

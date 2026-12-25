@@ -2586,6 +2586,8 @@ class AssistantWorkerLive:
         )
         set_trim_notifier(self.ui.write_log)
         when_all_forgotten(lambda: self._session_log.clear())  # so no note about it is written afterwards
+        from core.agent_runtime import get_runtime
+        when_all_forgotten(get_runtime().tasks.clear)  # the task record names files and controls
         safe_store.set_problem_listener(lambda text: self.ui.write_log(f"SYS: {text}"))
 
         # Tell the device picker the exact rates the streams open at, from the
@@ -2968,6 +2970,12 @@ def main():
             ui.wait_for_api_key()
         assistant_worker = AssistantWorkerLive(ui)
         assistant_worker_ref[0] = assistant_worker
+        # Here and not in the constructor: only the running app keeps a record of its tasks.
+        from core.agent_runtime import get_runtime
+        from core.orchestration import TaskStore, pick_up
+        unfinished = pick_up(get_runtime().tasks, TaskStore())
+        if unfinished:
+            ui.write_log(f"SYS: {unfinished}")
         try:
             asyncio.run(assistant_worker.run())
         except (KeyboardInterrupt, asyncio.CancelledError):

@@ -213,7 +213,8 @@ provider shown, no silent change of model or provider.
 **Files:** create `core/orchestration/` (`task_state.py`, `task_store.py`,
 `recovery.py`, `orchestrator.py`), `tests/test_orchestration.py`; modify
 `core/agent_runtime.py`, `core/action_executor.py`, `core/agent_actions.py`,
-`actions/desktop_agent.py`.
+`core/confirm.py`, `core/screen_context.py`, `actions/desktop_agent.py`,
+`main.py`.
 
 Each plan becomes a task with an ID, states and one verification record per
 step, saved without typed text. A step is retried only when nothing was
@@ -226,8 +227,12 @@ a second intent classifier (`AgentRuntime.local_text`, `offline_fallback`), a
 second context manager (`screen_context`, `task_memory`), a graph or queue
 scheduler (plans are a list and one runs at a time).
 
-- [ ] Failing tests for states, persistence, retry limits, interrupted
+- [x] Failing tests for states, persistence, retry limits, interrupted
   recovery, no repeat of a move or click; implement; commit.
+
+As built: plans and saved routines are recorded, single `act` calls are not. "Never repeated by itself"
+applies to everything except reading, finding, focusing and waiting: any other
+step that may already have happened is asked about on screen first.
 
 ### Task 13: Desktop, browser and voice
 

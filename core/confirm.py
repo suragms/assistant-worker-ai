@@ -53,6 +53,8 @@ class _Pending:
     detail:  str
     run:     Callable[[], str]
     at:      float
+    allowed:  Optional[Callable[[], None]] = None
+    declined: Optional[Callable[[], None]] = None
 
 
 _pending: Optional[_Pending] = None
@@ -82,6 +84,32 @@ def _log(msg: str) -> None:
             pass
 
 
+def _tell(callback) -> None:
+    if callback:
+        try:
+            callback()
+        except Exception as e:
+            _log(f"ERR: Could not record the answer — {e}")
+
+
+def watch(key: str, allowed=None, declined=None) -> bool:
+    """Hear what becomes of the question waiting under `key`: `allowed` just before its
+    action runs, `declined` when it is cancelled, runs out or is replaced."""
+    with _lock:
+        if _pending is None or _pending.key != key:
+            return False
+        _pending.allowed, _pending.declined = allowed, declined
+        return True
+
+
+def withdraw(key: str) -> None:
+    """Take a question off the screen when what it asks about is no longer wanted."""
+    with _lock:
+        mine = _pending is not None and _pending.key == key
+    if mine:
+        resolve(False)
+
+
 def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     """Park an irreversible action behind the on-screen gate.
 
@@ -100,8 +128,10 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     with _lock:
         if _pending is not None and time.monotonic() - _pending.at <= TIMEOUT_SECONDS:
             return "A confirmation is already waiting. Allow or cancel it before requesting another action."
-        _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic())
+        old, _pending = _pending, _Pending(key=key, title=title, detail=detail,
+                                           run=run, at=time.monotonic())
+    if old:
+        _tell(old.declined)  # it ran out without an answer
 
     try:
         _show_cb(title, detail)
@@ -140,13 +170,16 @@ def resolve(accepted: bool) -> None:
 
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
         _log(f"SYS: Confirmation expired — {p.title}")
+        _tell(p.declined)
         return
 
     if not accepted:
         _log(f"SYS: Cancelled — {p.title}")
+        _tell(p.declined)
         return
 
     def _worker():
+        _tell(p.allowed)
         try:
             result = str(p.run() or "Done.")
             _log(f"SYS: Confirmed — {p.title}. {result}")

@@ -11,8 +11,9 @@ import threading
 import time
 from urllib.parse import urlparse
 
-from core.agent_actions import Action, ActionExecutor, ActionType, RiskLevel, TaskControl
+from core.agent_actions import Action, ActionExecutor, ActionResult, ActionType, RiskLevel, TaskControl
 from core import input_keys, pointer, routines, window_commands
+from core.orchestration import RESUMABLE, Orchestrator, StepState, TaskState
 from core.screen_stream import ScreenStream
 from core.screen_context import ScreenContextEngine, ScreenScope, resolve_reference
 
@@ -312,6 +313,7 @@ class AgentRuntime:
         self.stream = ScreenStream(self.screen)
         self.plan_active = False
         self.last_steps = []  # last verified task, so it can be saved as a routine
+        self.tasks = Orchestrator()  # the app gives it somewhere to keep the record
 
     def emit(self, event):
         if self.watcher and "state" in event:
@@ -362,10 +364,12 @@ class AgentRuntime:
             confirm.resolve(False)
         elif command == "pause":
             self.executor.control.pause()
+            self.tasks.pause(True)
         elif command in ("continue", "resume"):
             if self.watcher:
                 self.watcher.resume()
             self.executor.control.resume()
+            self.tasks.pause(False)
         self.emit({"state": command})
         return command.capitalize() + "."
 
@@ -395,37 +399,68 @@ class AgentRuntime:
                 for i, a in enumerate(actions, 1)]}, ensure_ascii=False)
         if self.plan_active:
             return json.dumps({"status": "busy", "message": "A plan is already running."})
-        return json.dumps(self._run_steps(actions, 0), ensure_ascii=False)
+        return json.dumps(self._run_steps(self.tasks.begin(actions), 0), ensure_ascii=False)
 
-    def _run_steps(self, actions, start):
+    def _run_steps(self, task, start):
         control = self.executor.control
-        total, done, status, message = len(actions), start, "completed", "Every step was verified."
-        self.plan_active = True
+        total, status, message = len(task.steps), "completed", ""
+        self.plan_active, self.tasks.current = True, task
         try:
             with self._watching():
                 for index in range(start, total):
+                    if task.steps[index].state in (StepState.VERIFIED, StepState.SKIPPED):
+                        continue
                     if not self._wait_to_continue(control):
                         status, message = "stopped", "Stopped. No further steps will run."
                         break
-                    action = actions[index]
                     if self._redirected:
                         break
+                    action = task.action(index)
+                    if action is None:
+                        status, message = "failed", f"Step {index + 1} cannot run again: part of it was not saved."
+                        break
                     self.emit({"step": index + 1, "total": total, "reason": action.reason})
-                    result = self.executor.execute(
-                        action, on_approved=self._resume_after(actions, index, control))
+                    result = self._run_step(task, index, action, control)
                     self._mark_point(action, result)
                     if result.status != "completed":
                         status, message = result.status, result.message
                         break
-                    done = index + 1
-                if done == total:
-                    self.last_steps = [routines.step_of(a) for a in actions]
         finally:
-            self.plan_active = False
-        if self._take_redirect() and done < total and status in ("completed", "stopped"):
+            self.plan_active, self.tasks.current = False, None
+        if self._take_redirect() and task.next_step() < total and status in ("completed", "stopped"):
             status, message = "redirected", self.REDIRECTED
+        if status == "completed":
+            status, message = self._finished(task)
+        self.tasks.end(task, status, message)
         self.emit({"plan": status})  # over, or waiting for an answer
-        return {"status": status, "completed_steps": done, "total_steps": total, "message": message}
+        return {"status": status, "completed_steps": task.verified(), "total_steps": total, "message": message,
+                "task_id": task.id}
+
+    def _run_step(self, task, index, action, control):
+        """Run one step. It is tried again only while nothing has been done, and at most twice more."""
+        for attempt in range(self.tasks.TRIES):
+            self.tasks.started(task, index)
+            result = self.executor.execute(action, on_approved=self._resume_after(task, index, control))
+            again = not result.attempted and (result.retryable or result.status == "busy")
+            if not again or attempt + 1 == self.tasks.TRIES:
+                break
+            if control.cancelled.wait(self.tasks.WAITS[attempt]):
+                result = ActionResult(action.action_id, "stopped", "Stopped. No further actions will run.")
+                break
+        self.tasks.finished(task, index, result)
+        if result.status == "confirmation" and not self.tasks.question(task, index, action.action_id):
+            result = ActionResult(action.action_id, "stopped", result.message)  # nothing to wait for
+        return result
+
+    def _finished(self, task):
+        """The words for a plan with nothing left to run. A fully verified one can be saved."""
+        if task.skipped():
+            numbers = ", ".join(map(str, task.skipped()))
+            return "finished_with_skips", f"Finished. Step {numbers} was skipped and not checked."
+        actions = [task.action(index) for index in range(len(task.steps))]
+        if all(actions):
+            self.last_steps = [routines.step_of(a) for a in actions]
+        return "completed", "Every step was verified."
 
     REDIRECTED = ("The user gave a new instruction while this was running. The remaining steps were not run. "
                   "Look at the screen again and follow what the user just said.")
@@ -433,12 +468,22 @@ class AgentRuntime:
     CARRY_ON = {"ok", "okay", "yes", "yeah", "yep", "good", "great", "nice", "perfect", "right", "thanks",
                 "thank you", "go on", "keep going", "go ahead", "mm", "mhm", "hmm", "uh", "um"}
 
+    TASK_PHRASES = {
+        **dict.fromkeys(("task status", "what happened to my task", "what happened to the task"), "status"),
+        **dict.fromkeys(("resume task", "resume the task", "resume my task", "continue task", "continue the task",
+                         "continue my task"), "resume"),
+        **dict.fromkeys(("skip that step", "skip this step", "skip the step", "skip step"), "skip"),
+        **dict.fromkeys(("cancel task", "cancel the task", "cancel my task"), "cancel"),
+        "clear task history": "clear",
+    }
+
     def steer(self, text):
         """New words from the user during a task: finish the current step, then hand back to the AI."""
         if not (self.plan_active or self.executor._lock.locked()):
             return False
         control = self.executor.control
-        if window_commands.normalize(text) in self.CARRY_ON or control.cancelled.is_set():
+        command = window_commands.normalize(text)
+        if command in self.CARRY_ON or self.TASK_PHRASES.get(command) == "status" or control.cancelled.is_set():
             return False
         self._redirected = True
         if not control.resumed.is_set():
@@ -452,15 +497,102 @@ class AgentRuntime:
             self.executor.control = TaskControl()
         return redirected
 
-    def _resume_after(self, actions, index, control):
+    def _resume_after(self, task, index, control):
         def resume(result):
+            if task.state is TaskState.CANCELLED:
+                self.tasks.finished(task, index, result)  # allowed just before the cancel: keep what happened
+                return
+            self.tasks.reopen(task)
+            self.tasks.finished(task, index, result)
             if result.status == "completed" and not control.cancelled.is_set():
-                if index + 1 < len(actions):
-                    self._run_steps(actions, index + 1)
+                if index + 1 < len(task.steps):
+                    self._run_steps(task, index + 1)
                     return
-                self.last_steps = [routines.step_of(a) for a in actions]
+                self.tasks.end(task, *self._finished(task))
+            else:
+                self.tasks.end(task, "stopped" if result.status == "completed" else result.status, result.message)
             self.emit({"plan": result.status})
         return resume
+
+    # ── a plan that did not finish ────────────────────────────────────────
+    def task_command(self, what, wait=False):
+        """"status", "resume", "skip", "cancel" or "clear". A resumed plan runs here
+        when `wait`, else on a thread of its own."""
+        from core import confirm
+        tasks = self.tasks
+        latest = tasks.latest()
+        if what == "status":
+            return tasks.describe(latest) if latest else "No task has been recorded."
+        if what == "clear":
+            tasks.clear()
+            return "The task history is cleared."
+        if what == "cancel":
+            return self._cancel_task()
+        if latest and latest.state is TaskState.WAITING:
+            if what == "resume" and confirm.pending_title():
+                return "It is waiting for you to allow the step on screen."
+            tasks.withdraw(latest)  # the question goes; the step can be skipped or asked again
+        task = tasks.resumable()
+        if task is None:
+            return "There is no unfinished task."
+        if self.plan_active:
+            return "A task is already running."
+        if what == "skip" and task.next_step() < len(task.steps):
+            tasks.skip(task, task.next_step())
+        index = task.next_step()
+        if index >= len(task.steps):
+            tasks.end(task, *self._finished(task))
+            return tasks.describe(task)
+        return self._take_up(task, index, wait)
+
+    def _take_up(self, task, index, wait):
+        step, action = task.steps[index], task.action(index)
+        if action is None:
+            return (f"Step {index + 1}, {step.label}, cannot run again because {step.missing} was not saved. "
+                    "Say 'skip that step', or ask me for it again.")
+        if step.attempted and not action.is_retry_safe:
+            return self._ask_to_repeat(task, index)
+        return self._continue(task, index, wait)
+
+    def _ask_to_repeat(self, task, index):
+        from core import confirm
+        if confirm.pending_title():
+            return "A question is already on the screen. Answer it first."
+        step, key = task.steps[index], f"repeat-{task.id}"
+
+        def again():
+            self._continue(task, index, wait=True)
+            return self.tasks.describe(task)
+        reply = confirm.request(key, "Run this step again?",
+                                f"{step.label}\nIt may already have happened. Look at the screen first.", again)
+        if not confirm.pending_title():
+            return reply  # there was no way to ask
+        task.question = key
+        return (f"Step {index + 1}, {step.label}, may already have happened, so I have asked on screen before "
+                "running it again. Say 'skip that step' to go on without it.")
+
+    def _continue(self, task, index, wait):
+        if self.plan_active:
+            return "A task is already running."
+        if task.state not in RESUMABLE or task.next_step() != index:
+            return "That task has changed since. Say 'task status' to see where it is."
+        self.tasks.reopen(task)
+        self.plan_active = True
+        if wait:
+            return json.dumps(self._run_steps(task, index), ensure_ascii=False)
+        threading.Thread(target=self._run_steps, args=(task, index), daemon=True).start()
+        return f"Resuming '{task.title}' at step {index + 1} of {len(task.steps)}."
+
+    def _cancel_task(self):
+        task = self.tasks.current or self.tasks.unfinished()
+        if task is None:
+            return "There is no unfinished task."
+        running = self.plan_active
+        self.tasks.cancel(task)  # first, so that the run ending now leaves it cancelled
+        if running:
+            self.control("stop")
+        self.emit({"plan": "stopped"})
+        return f"Cancelled '{task.title}'. {task.verified()} of {len(task.steps)} steps had been verified."
 
     def _wait_to_continue(self, control):
         deadline = time.monotonic() + self.PAUSE_LIMIT_SECONDS
@@ -581,6 +713,8 @@ class AgentRuntime:
     def local_text(self, text):
         """Deterministic context references available with and without cloud reasoning."""
         command = window_commands.normalize(text)
+        if command in self.TASK_PHRASES:
+            return self.task_command(self.TASK_PHRASES[command])
         if self.executor.control.cancelled.is_set():
             return "Automation stopped. A new user request is required."
         if command in ("clear marks", "clear the marks", "clear drawings", "clear the drawings", "clear the screen marks",
