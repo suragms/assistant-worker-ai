@@ -31,7 +31,7 @@ CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
 CONFIG_FILE.write_text(json.dumps({"os_system": "windows", "gemini_api_key": "x", "user_name": "Sam"}))
 
 from PIL import Image  # noqa: E402
-from PyQt6.QtCore import QBuffer, QSettings  # noqa: E402
+from PyQt6.QtCore import QBuffer, QEventLoop, QSettings, QTimer  # noqa: E402
 from PyQt6.QtGui import QFontDatabase, QImage  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 import widgets.agent_controls as agent_controls  # noqa: E402
@@ -126,11 +126,19 @@ def new(ready=True):
     return window
 
 
-def titled(part):
-    found = []
-    win32gui.EnumWindows(lambda handle, _: win32gui.IsWindowVisible(handle) and part in win32gui.GetWindowText(handle)
-                         and found.append(handle), None)
+def titles():
+    found = {}
+
+    def one(handle, _):
+        if win32gui.IsWindowVisible(handle) and win32gui.GetWindowText(handle):
+            found[handle] = win32gui.GetWindowText(handle)
+        return True  # anything else ends the search
+    win32gui.EnumWindows(one, None)
     return found
+
+
+def titled(part):
+    return [handle for handle, title in titles().items() if part in title]
 
 
 def another_app(path):
@@ -141,14 +149,14 @@ def another_app(path):
         if titled("Report March"):
             print("notepad after", seconds / 2)
             return started, titled("Report March")[0]
-    names = []
-    win32gui.EnumWindows(lambda handle, _: win32gui.IsWindowVisible(handle) and names.append(win32gui.GetWindowText(handle)), None)
-    print("no notepad", started[0].poll(), names)
+    print("no notepad", started[0].poll(), titles(), flush=True)
     code = ("import sys, tkinter as t; r = t.Tk(); r.title('Report March'); x = t.Text(r, font=('Consolas', 13), bd=0, "
             "padx=16, pady=12); x.insert('1.0', open(sys.argv[1]).read()); x.pack(fill='both', expand=1); r.mainloop()")
     started.append(subprocess.Popen([sys.executable, "-c", code, str(path)]))
-    while not titled("Report March"):
+    for _ in range(30):
         settle(.3)
+        if titled("Report March"):
+            break
     return started, titled("Report March")[0]
 
 
@@ -159,6 +167,28 @@ def close(window):
     window.close()
     window.deleteLater()
     settle(.05)
+
+
+def pace(name, seconds, start, sounds=()):
+    """How often the line is painted, and the longest wait between two pictures."""
+    from widgets.horizon import Horizon
+    times, real, loop, feed = [], Horizon.paintEvent, QEventLoop(), QTimer()
+
+    def counted(self, event):
+        times.append(time.perf_counter())
+        real(self, event)
+    Horizon.paintEvent = counted
+    feed.timeout.connect(lambda: [orb.set_audio_level(.4 + .4 * math.sin(time.monotonic() * 9)) for orb in sounds])
+    feed.start(50)
+    begin = time.perf_counter()
+    start()
+    QTimer.singleShot(int(seconds * 1000), loop.quit)
+    loop.exec()
+    feed.stop()
+    Horizon.paintEvent = real
+    gaps = sorted(b - a for a, b in zip(times, times[1:]))
+    print(f"pace {name}: {len(times)} pictures in {seconds} s, first after {(times[0] - begin) * 1000:.0f} ms, "
+          f"usual gap {gaps[len(gaps) // 2] * 1000:.0f} ms, longest {gaps[-1] * 1000:.0f} ms", flush=True)
 
 
 def talk(window):
@@ -184,6 +214,20 @@ settle(1)
 screen("first", w)
 close(w)
 CONFIG_FILE.write_text(config)
+
+if not WANTED:
+    w = ui.AssistantWorkerWindow(str(FACE_MODEL_PATH))
+    w._ready = True
+    pace("opening", 1, w.show)
+    w._apply_mode("CLOUD")
+    w._apply_state("LISTENING")
+    pace("listening", 2, lambda: None, w._orbs())
+    talk(w)
+    w._apply_state("SPEAKING")
+    pace("speaking", 2, lambda: None, w._orbs())
+    w._agent_controls.show_floating()
+    pace("speaking, bar and window", 2, lambda: None, w._orbs())
+    close(w)
 
 for look in ("Dark", "Light"):
     QSettings(prefs, QSettings.Format.IniFormat).setValue("theme", look)
