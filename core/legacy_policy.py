@@ -9,6 +9,7 @@ import codecs
 import hashlib
 import io
 import json
+import os
 import tokenize
 from pathlib import Path
 
@@ -235,6 +236,22 @@ def _writing(destination, replaces=True):
         return [f"The destination could not be checked: {exc}"]
 
 
+def approve_programs(key, title, details, programs, run):
+    """Ask before running programs just written: the question shows them, and a change after Allow stops it."""
+    from core.agent_runtime import get_runtime
+    runtime = get_runtime()
+    seen = {path: _digest(path) for path in programs}
+
+    def accepted():
+        if runtime.executor.control.cancelled.is_set():
+            return "Stopped. Nothing was done."
+        if any(_digest(path) != digest for path, digest in seen.items()):
+            return "A file changed after you approved it, so nothing was run."
+        return str(run())
+
+    return _ask(key, title, "\n".join([*details, _all_contents(programs)]), accepted)
+
+
 def _digest(path):
     """What the file holds now; None when it cannot be read."""
     try:
@@ -244,18 +261,45 @@ def _digest(path):
         return None
 
 
-def _contents(path):
-    """The program as it will be read, for the question."""
+def _excerpt(path, chars=_SHOWN_CHARS):
+    """The file as it will be read, and whether part is left out; None when it cannot be read."""
     try:
         with open(path, "rb") as stream:
             data = stream.read(_SHOWN_CHARS * 4 + 1)
     except (OSError, ValueError):
-        return "The file could not be read, so there is nothing to show."
+        return None, False
     text = data.decode(_encoding(path, data), errors="replace")
-    shown = "\n".join(text.splitlines()[:_SHOWN_LINES])[:_SHOWN_CHARS]
-    if len(data) > _SHOWN_CHARS * 4 or len(shown.rstrip()) < len(text.replace("\r\n", "\n").rstrip()):
+    shown = "\n".join(text.splitlines()[:_SHOWN_LINES])[:chars]
+    cut = len(data) > _SHOWN_CHARS * 4 or len(shown.rstrip()) < len(text.replace("\r\n", "\n").rstrip())
+    return shown, cut
+
+
+def _contents(path):
+    """The program as it will be read, for the question."""
+    shown, cut = _excerpt(path)
+    if shown is None:
+        return "The file could not be read, so there is nothing to show."
+    if cut:
         shown += "\n… the rest is not shown here. Open the file to read all of it."
     return f"It will run this file:\n\n{shown}"
+
+
+def _all_contents(programs):
+    """Every program one after the other, within what one question shows."""
+    root = os.path.commonpath([str(Path(path).parent) for path in programs])
+    parts, left = [], _SHOWN_CHARS
+    for number, path in enumerate(programs):
+        name = os.path.relpath(path, root).replace(os.sep, "/")
+        if left <= 0:
+            rest = ", ".join(os.path.relpath(other, root).replace(os.sep, "/") for other in programs[number:])
+            parts.append(f"… not shown here, open the folder to read them: {rest}")
+            break
+        text, cut = _excerpt(path, left)
+        if text is None:
+            text = "The file could not be read."
+        parts.append(f"── {name} ──\n{text}" + ("\n… the rest is not shown here." if cut else ""))
+        left -= len(text)
+    return "\n\n".join(parts)
 
 
 def _encoding(path, data):

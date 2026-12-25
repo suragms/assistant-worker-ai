@@ -1,9 +1,13 @@
+import os
+import shutil
 import subprocess
 import sys
 import json
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 
 def get_base_dir():
@@ -19,7 +23,14 @@ _legacy_projects = Path.home() / "Desktop" / "JarvisProjects"
 PROJECTS_DIR     = _legacy_projects if (_legacy_projects.exists() and not _aw_projects.exists()) else _aw_projects
 MAX_FIX_ATTEMPTS = 5
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
-from core import gemini
+from core import file_safety, gemini
+from core.runtime_environment import python_command
+
+# A package name, with extras and versions. No addresses, paths or pip options.
+_PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?"
+                      r"((==|>=|<=|~=|!=|>|<)[A-Za-z0-9.*+!_-]+(,(==|>=|<=|~=|!=|>|<)[A-Za-z0-9.*+!_-]+)*)?")
+_ARCHIVES = (".whl", ".zip", ".egg", ".gz", ".tgz", ".bz2", ".xz", ".tar")
+_NODE_SUFFIXES = (".js", ".mjs", ".cjs")
 
 MODEL_PLANNER    = gemini.SMART
 MODEL_WRITER     = gemini.SMART
@@ -91,18 +102,31 @@ def _classify_error(output: str) -> str:
     return "none"
 
 
-def _has_error(output: str, run_command: str) -> bool:
-    
-    low = output.lower()
+def _plain_package(name: str) -> bool:
+    name = str(name or "")
+    return bool(_PACKAGE.fullmatch(name)) and not re.split(r"[\[<>=!~]", name)[0].lower().endswith(_ARCHIVES)
 
-    if "timed out" in low:
-        return False
 
-    if not output.strip():
-        return False
+def _inside(project_dir: Path, relative) -> Path | None:
+    """Where a planned file goes; None when it would leave the project or is a settings or key file."""
+    text = str(relative or "").replace("\\", "/")
+    if not text or text.startswith("/") or ":" in text or any(
+            part.startswith(".") or not part.strip(" .") for part in text.split("/")):
+        return None
+    target = (project_dir / text).resolve()
+    if not target.is_relative_to(project_dir) or file_safety.is_secret(target):
+        return None
+    return target
 
-    error_type = _classify_error(output)
-    return error_type != "none"
+
+def _new_folder(name: str) -> Path:
+    """A folder of its own, so an earlier project of the same name is left alone."""
+    number, folder = 1, PROJECTS_DIR / name
+    while folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        number += 1
+        folder = PROJECTS_DIR / f"{name}_{number}"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder.resolve()
 
 class RateLimitError(Exception):
     pass
@@ -132,7 +156,6 @@ Return ONLY valid JSON — no markdown, no explanation:
       "imports": []
     }}
   ],
-  "run_command": "python main.py",
   "dependencies": ["requests"]
 }}
 
@@ -241,116 +264,158 @@ Code for {file_path}:"""
             raise RateLimitError(str(e))
         raise
 
-def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
-    if not dependencies:
-        return "No external dependencies."
-
-    to_install = []
-    for dep in dependencies:
-        pkg_name = re.split(r"[>=<!]", dep)[0].strip()
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "show", pkg_name],
-            capture_output=True, text=True
-        )
-        if result.returncode != 0:
-            to_install.append(dep)
-        else:
-            print(f"[DevAgent] ✓ Already installed: {pkg_name}")
-
-    if not to_install:
-        return f"All dependencies already installed: {', '.join(dependencies)}"
-
-    print(f"[DevAgent] 📦 Installing: {to_install}")
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install"] + to_install,
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-            timeout=120, cwd=str(project_dir)
-        )
-        if result.returncode == 0:
-            return f"Installed: {', '.join(to_install)}"
-        return f"Install warning (non-fatal): {result.stderr[:200]}"
-    except subprocess.TimeoutExpired:
-        return "Dependency install timed out (non-fatal)."
-    except Exception as e:
-        return f"Install error (non-fatal): {e}"
-
 def _open_vscode(project_dir: Path) -> bool:
-    vscode_candidates = [
-        "code",
-        str(Path.home() / "AppData" / "Local" / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd"),
-        r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
-    ]
-    for cmd in vscode_candidates:
-        try:
-            subprocess.Popen(
-                [cmd, str(project_dir)],
-                shell=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
-            time.sleep(1.5)
-            print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
-            return True
-        except Exception:
-            continue
-    return False
-
-def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
-    print(f"[DevAgent] 🚀 Running: {run_command}")
+    found = shutil.which("code")
+    if os.name == "nt":  # the program itself, not the code.cmd script, which needs a shell
+        places = [Path(found).parent.parent / "Code.exe"] if found else []
+        places += [Path.home() / "AppData" / "Local" / "Programs" / "Microsoft VS Code" / "Code.exe",
+                   Path(r"C:\Program Files\Microsoft VS Code\Code.exe")]
+        found = next((str(place) for place in places if place.is_file()), None)
+    if not found:
+        return False
     try:
-        parts = run_command.split()
-        if parts[0].lower() == "python":
-            parts[0] = sys.executable
+        subprocess.Popen([found, str(project_dir)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        print(f"[DevAgent] VS Code did not open: {e}")
+        return False
+    time.sleep(1.5)
+    print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
+    return True
 
+
+@dataclass
+class _Project:
+    folder: Path
+    entry: Path
+    description: str
+    language: str
+    files: list          # the plan's entries, all inside the folder
+    codes: dict          # path in the folder -> what was written there
+    packages: list       # to install, after a yes
+    refused: list        # asked for, but not package names
+    timeout: int
+    log: Callable
+
+
+def _environment_python(folder: Path) -> Path:
+    return folder / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _interpreter(project_dir: Path, entry: Path) -> list[str]:
+    """Who runs the starting file. The model's own run command is never used."""
+    if entry.suffix.lower() == ".py":
+        own = _environment_python(project_dir)
+        return [str(own)] if own.is_file() else python_command()
+    node = shutil.which("node") if entry.suffix.lower() in _NODE_SUFFIXES else None
+    return [node] if node else []
+
+
+def _install(project: _Project) -> str:
+    """Into the project's own environment, never the app's. Returns '' when it worked."""
+    python = _environment_python(project.folder)
+    try:
+        if not python.is_file():
+            made = subprocess.run(
+                [*python_command(), "-I", "-m", "venv", str(project.folder / ".venv")],
+                capture_output=True, text=True, errors="replace", timeout=300, cwd=str(Path.home()))
+            if made.returncode != 0 or not python.is_file():
+                return f"Could not set up the project's environment: {made.stderr[-300:]}"
         result = subprocess.run(
-            parts,
+            [str(python), "-I", "-m", "pip", "install", *project.packages],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=300, cwd=str(project.folder / ".venv"))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"The packages could not be installed: {e}"
+    return "" if result.returncode == 0 else f"The packages could not be installed: {result.stderr[-300:]}"
+
+
+def _run_project(project: _Project) -> tuple[str, bool]:
+    """What the program printed, and whether it reported an error."""
+    command = [*_interpreter(project.folder, project.entry), str(project.entry)]
+    project.log(f"Running {project.entry.name}")
+    try:
+        result = subprocess.run(
+            command,
             capture_output=True, text=True,
             encoding="utf-8", errors="replace",
-            timeout=timeout,
-            cwd=str(project_dir)
+            timeout=project.timeout,
+            cwd=str(project.folder)
         )
-
-        stdout = result.stdout.strip()
-        stderr = result.stderr.strip()
-
-        combined_parts = []
-        if stdout:
-            combined_parts.append(f"STDOUT:\n{stdout}")
-        if stderr:
-            combined_parts.append(f"STDERR:\n{stderr}")
-
-        return "\n\n".join(combined_parts) if combined_parts else "Ran with no output."
-
     except subprocess.TimeoutExpired:
-        return f"Timed out after {timeout}s — long-running app (server/GUI) is likely working."
-    except FileNotFoundError as e:
-        return f"Command not found: {e}"
-    except Exception as e:
-        return f"Run error: {e}"
+        return (f"Still running after {project.timeout}s, so it was stopped. No error was reported; "
+                "a server or a window usually stays open like this.", False)
+    except OSError as e:
+        return f"Run error: {e}", True
 
-def _try_auto_install(error_output: str, project_dir: Path) -> bool:
-    """If there is a ModuleNotFoundError, tries to auto-install the missing package."""
-    pattern = re.compile(
-        r"No module named ['\"]([a-zA-Z0-9_\-\.]+)['\"]", re.IGNORECASE
-    )
-    match = pattern.search(error_output)
-    if not match:
-        return False
+    parts = [f"{label}:\n{text.strip()}" for label, text in
+             (("STDOUT", result.stdout), ("STDERR", result.stderr)) if text.strip()]
+    output = "\n\n".join(parts) or "Ran with no output."
+    return output, result.returncode != 0 or (bool(parts) and _classify_error(output) != "none")
 
-    pkg = match.group(1).replace("_", "-").split(".")[0]
-    print(f"[DevAgent] 🔧 Auto-installing missing package: {pkg}")
+
+def _missing_package(output: str, project: _Project) -> str:
+    """The package a 'No module named' error asks for, unless it is the project's own or Python's."""
+    match = re.search(r"No module named ['\"]([A-Za-z0-9_.-]+)['\"]", output)
+    name = match.group(1).split(".")[0] if match else ""
+    own = name and ((project.folder / name).exists() or (project.folder / f"{name}.py").exists())
+    if not name or own or name in sys.stdlib_module_names or project.entry.suffix.lower() != ".py":
+        return ""
+    name = name.replace("_", "-")
+    return name if _plain_package(name) and name not in project.packages else ""
+
+
+def _ask_to_run(project: _Project, attempt: int, note: str = "") -> str:
+    """Nothing is installed or run until the files have been shown and allowed."""
+    from core.legacy_policy import approve_programs
+    details = [f"Folder: {project.folder}", f"Starts: {project.entry.relative_to(project.folder).as_posix()}"]
+    if project.packages:
+        details.append("Downloads and installs from the internet into this project: "
+                       + ", ".join(project.packages))
+    if project.refused:
+        details.append("Not installed, install these yourself if you trust them: " + ", ".join(project.refused))
+    programs = [project.entry] + [project.folder / name for name in project.codes
+                                  if project.folder / name != project.entry]
+    title = f"Run {project.folder.name}" + (f", attempt {attempt}" if attempt > 1 else "")
+    answer = approve_programs("dev_agent_run", title, details, programs,
+                              lambda: _run_approved(project, attempt))
+    return f"{note}{answer}"
+
+
+def _run_approved(project: _Project, attempt: int) -> str:
+    """The part the user said yes to: install, run once, and if it fails fix and ask again."""
+    name = project.folder.name
+    problem = _install(project) if project.packages else ""
+    output, failed = _run_project(project)
+    if problem:
+        output = f"{problem}\n\n{output}"
+    project.log(f"Output preview: {output[:150]}")
+    if not failed:
+        return f"Project '{name}' ran without errors. Saved to: {project.folder}\n\n{output}"
+
+    gave_up = f"I couldn't fully fix '{name}'. It is saved at {project.folder}.\n\nLast error:\n{output[:600]}"
+    if attempt >= MAX_FIX_ATTEMPTS:
+        return gave_up
+    missing = _missing_package(output, project)
+    if missing:
+        project.packages.append(missing)
+        return _ask_to_run(project, attempt + 1, f"It needs a package that is not installed: {missing}.\n")
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", pkg],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-            timeout=60, cwd=str(project_dir)
+        updated = _fix_files(
+            error_output=output,
+            project_description=project.description,
+            all_files=project.files,
+            file_codes=project.codes,
+            language=project.language,
+            project_dir=project.folder,
+            entry_point=project.entry.relative_to(project.folder).as_posix(),
         )
-        return result.returncode == 0
-    except Exception:
-        return False
+    except RateLimitError:
+        return f"Rate limit reached during the fix. {gave_up}"
+    if not any(code != project.codes.get(path) for path, code in updated.items()):
+        return gave_up
+    project.codes.update(updated)
+    return _ask_to_run(project, attempt + 1,
+                       f"It failed, and the files have been changed:\n{output[:600]}\n\n")
 
 def _fix_files(
     error_output: str,
@@ -468,16 +533,24 @@ def _build_project(
         return msg
 
     proj_name    = project_name or plan.get("project_name", "jarvis_project")
-    proj_name    = re.sub(r"[^\w\-]", "_", proj_name)
-    project_dir  = PROJECTS_DIR / proj_name
-    project_dir.mkdir(parents=True, exist_ok=True)
+    proj_name    = re.sub(r"[^\w\-]", "_", str(proj_name))[:60] or "project"
+    project_dir  = _new_folder(proj_name)
 
-    files        = plan.get("files", [])
-    entry_point  = plan.get("entry_point", "main.py")
-    run_command  = plan.get("run_command", f"python {entry_point}")
-    dependencies = plan.get("dependencies", [])
+    files, refused_files = [], []
+    for info in plan.get("files", []):
+        target = _inside(project_dir, info.get("path"))
+        if target is None:
+            refused_files.append(str(info.get("path")))
+        else:
+            files.append({**info, "path": target.relative_to(project_dir).as_posix()})
+    entry        = _inside(project_dir, plan.get("entry_point", "main.py"))
+    wanted       = [str(d).strip() for d in plan.get("dependencies", []) if str(d).strip()]
 
-    log(f"Project: {proj_name} | Files: {len(files)} | Entry: {entry_point}")
+    skipped = (f"These were not written, being outside the project or settings files: "
+               f"{', '.join(refused_files)}.\n") if refused_files else ""
+    if skipped:
+        log(skipped.strip())
+    log(f"Project: {project_dir.name} | Files: {len(files)}")
 
     def _dep_sort_key(fi: dict) -> int:
         return len(fi.get("imports", []))
@@ -520,67 +593,25 @@ def _build_project(
         if speak: speak(msg)
         return msg
 
-    if dependencies:
-        install_result = _install_dependencies(dependencies, project_dir)
-        log(install_result)
-
     _open_vscode(project_dir)
 
-    last_output   = ""
-    auto_installs = 0  
+    written = f"{skipped}The files are in {project_dir}."
+    if entry is None or entry.relative_to(project_dir).as_posix() not in file_codes:
+        return f"{written} It was not run: the plan's starting file is not one of them."
+    python_project = entry.suffix.lower() == ".py"
+    if not _interpreter(project_dir, entry):
+        if python_project:
+            return f"{written} It was not run: Python is not installed on this computer."
+        if entry.suffix.lower() in _NODE_SUFFIXES:
+            return f"{written} It was not run: Node is not installed on this computer."
+        return f"{written} It was not run: only Python and Node programs are started."
 
-    for attempt in range(1, MAX_FIX_ATTEMPTS + 1):
-        log(f"Running project (attempt {attempt}/{MAX_FIX_ATTEMPTS})...")
-        last_output = _run_project(run_command, project_dir, timeout)
-        log(f"Output preview: {last_output[:150]}")
-
-        if not _has_error(last_output, run_command):
-            msg = (
-                f"Project '{proj_name}' is working, sir. "
-                f"Built in {attempt} attempt{'s' if attempt > 1 else ''}. "
-                f"Saved to: {project_dir}"
-            )
-            if speak: speak(msg)
-            return f"{msg}\n\nOutput:\n{last_output}"
-
-        if attempt == MAX_FIX_ATTEMPTS:
-            break
-
-        error_type = _classify_error(last_output)
-        if error_type == "dependency_error" and auto_installs < 3:
-            installed = _try_auto_install(last_output, project_dir)
-            if installed:
-                auto_installs += 1
-                log("Missing dependency installed, retrying...")
-                time.sleep(1)
-                continue
-
-        log(f"Fixing errors (type: {error_type})...")
-        try:
-            updated = _fix_files(
-                error_output=last_output,
-                project_description=description,
-                all_files=files,
-                file_codes=file_codes,
-                language=language,
-                project_dir=project_dir,
-                entry_point=entry_point,
-            )
-            file_codes.update(updated)
-            time.sleep(1)
-        except RateLimitError:
-            msg = "Rate limit reached during fix. Project saved, check it manually in VSCode."
-            if speak: speak(msg)
-            return msg
-        except Exception as e:
-            log(f"Fix step failed: {e}")
-
-    msg = (
-        f"I couldn't fully fix '{proj_name}' after {MAX_FIX_ATTEMPTS} attempts, sir. "
-        f"Project is saved at {project_dir} — open it in VSCode and check manually."
-    )
-    if speak: speak(msg)
-    return f"{msg}\n\nLast error:\n{last_output[:600]}"
+    packages = [d for d in wanted if python_project and _plain_package(d)]
+    project = _Project(
+        folder=project_dir, entry=entry, description=description, language=language, files=files,
+        codes=file_codes, packages=packages, refused=[d for d in wanted if d not in packages],
+        timeout=timeout, log=log)
+    return _ask_to_run(project, 1, f"{written}\n")
 
 
 def dev_agent(
@@ -594,7 +625,10 @@ def dev_agent(
     description  = p.get("description", "").strip()
     language     = p.get("language", "python").strip()
     project_name = p.get("project_name", "").strip()
-    timeout      = int(p.get("timeout", 30))
+    try:
+        timeout = min(max(int(p.get("timeout", 30)), 1), 600)
+    except (TypeError, ValueError):
+        timeout = 30
 
     if not description:
         return "Please describe the project you want me to build, sir."
@@ -612,7 +646,8 @@ def dev_agent(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "dev_agent",
-    "description": "Builds complete multi-file projects from scratch: plans, writes files, installs deps, opens VSCode, runs and fixes errors.",
+    "description": ("Builds complete multi-file projects from scratch: plans, writes files and opens VSCode, then "
+                    "shows them and asks before installing packages, running and fixing errors."),
     "parameters": {
         "type": "OBJECT",
         "properties": {

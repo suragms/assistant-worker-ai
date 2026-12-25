@@ -34,20 +34,20 @@ until that branch is merged.
 | SEC-08 | High | Rename can move a file anywhere | Fixed |
 | SEC-09 | High | A game update can shut the PC down without confirmation | Fixed |
 | SEC-10 | High | Extracting an archive can write outside the chosen folder | Fixed |
-| SEC-11 | High | The developer agent installs packages and writes outside its project | Open |
+| SEC-11 | High | The developer agent installs packages and writes outside its project | Fixed |
 | SEC-12 | High | Phone control switches Public networks to Private and opens the app to all inbound traffic | Open |
 | SEC-13 | High | Provider API keys are stored in plain text | Open |
 | SEC-14 | High | Anthropic and OpenAI project keys are not redacted from logs | Open |
 | SEC-15 | High | The model saves passwords and card numbers to long-term memory | Open |
 | SEC-25 | High | Screen debugging takes a screenshot past the privacy rules and can overwrite a file | Fixed |
 | SEC-26 | High | Move and copy replace existing files without asking, with no way back | Fixed |
-| SEC-27 | High | Scheduling game updates tries to create a task that runs as SYSTEM, without asking | Partly fixed |
+| SEC-27 | High | Scheduling game updates tries to create a task that runs as SYSTEM, without asking | Fixed |
 | SEC-16 | Medium | Signing phones out does not end their access | Open |
 | SEC-17 | Medium | Phone control falls back to unencrypted HTTP | Open |
 | SEC-18 | Medium | Web headlines and tool narration reach the model as the user's words | Fixed |
 | SEC-19 | Medium | Plugin actions skip the approval gate | Fixed |
-| SEC-20 | Medium | `desktop_control` still contains an `exec` of generated code | Open |
-| SEC-21 | Medium | Wallpaper download accepts any address, including local files | Open |
+| SEC-20 | Medium | `desktop_control` still contains an `exec` of generated code | Fixed |
+| SEC-21 | Medium | Wallpaper download accepts any address, including local files | Fixed |
 | SEC-22 | Medium | The camera can be used on the model's request | Accepted for now |
 | SEC-23 | Medium | Offline speech models are downloaded without a checksum | Accepted for now |
 | SEC-24 | Low | Flight results file name is built from model input | Fixed |
@@ -195,6 +195,14 @@ SEC-28 and SEC-29 were found while fixing the others.
 - **Fix:** contain paths, ask before installing and name the packages, install
   into the project's own environment, run only the project's Python entry point,
   no shell.
+- **Done:** files stay inside a new project folder (an earlier project is not
+  overwritten). After writing them it asks again, showing the files and the
+  packages; only then does it install, into the project's own environment, and
+  run the starting file (Python, or Node without installing Node packages). A
+  fixed version is shown again before it runs. No shell; the model's run command
+  is not used.
+- **Limit:** the program runs as the signed-in user and packages from the index
+  run their own install scripts, so the question is the protection.
 
 ### SEC-12 Phone control changes Windows network protection
 
@@ -264,8 +272,12 @@ SEC-28 and SEC-29 were found while fixing the others.
   user can write to, as SYSTEM every day. No question is asked.
 - **Evidence:** reading the code.
 - **Fix:** ask first; create the task for the signed-in user only.
-- **Still open:** the task is still attempted as SYSTEM first. Scheduling now
-  asks.
+- **Done:** scheduling asks, and the task is created for the signed-in user only.
+  The scheduled script also failed at its first import and now starts; the
+  installed app says it cannot schedule instead of creating a task that would
+  only open the app.
+- **Left over:** a task made earlier while the app ran as administrator stays
+  until it is deleted in Task Scheduler (`AssistantWorker_GameUpdater`).
 
 ### SEC-16 Signing out phones
 
@@ -297,12 +309,16 @@ SEC-28 and SEC-29 were found while fixing the others.
 
 - **Where:** `actions/desktop.py:97`. The gate blocks the only path to it today.
 - **Fix:** remove it; the file tools cover the need.
+- **Done:** the code that generated and ran it is gone.
 
 ### SEC-21 Wallpaper download
 
 - **Where:** `actions/desktop.py:240-253` (`urlretrieve` on any address,
   including `file://`, no size limit, `tempfile.mktemp`).
 - **Fix:** `https` only, size limit, check it is an image.
+- **Done:** as described, redirects included.
+- **Limit:** downloading does not ask, so a model that was fooled could put
+  information into the address, as with opening a web page.
 
 ### SEC-22 Camera (accepted for now)
 

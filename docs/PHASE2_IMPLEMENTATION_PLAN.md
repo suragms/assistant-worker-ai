@@ -137,13 +137,13 @@ the only results left unwrapped.
 **Files:** modify `actions/dev_agent.py`, `desktop.py`, `game_updater.py`;
 create `tests/test_dev_agent_limits.py`.
 
-- [ ] Failing tests: `test_planned_files_stay_in_the_project`,
+- [x] Failing tests: `test_planned_files_stay_in_the_project`,
   `test_only_plain_package_names_are_installed_into_the_project`,
   `test_only_the_project_program_is_run_without_a_shell`,
   `test_desktop_has_no_generated_code_execution`,
   `test_wallpaper_download_is_https_image_only`,
   `test_update_schedule_runs_as_the_signed_in_user`.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 7: Phone control (SEC-12, 16, 17)
 
