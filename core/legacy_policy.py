@@ -2,6 +2,10 @@
 import json
 from core import confirm
 
+# What the user calls the tools they are asked about.
+_NAMES = {"file_controller": "Files", "computer_control": "Keyboard and mouse", "browser_control": "Browser",
+          "dev_agent": "Write and run code", "send_message": "Send message"}
+
 
 def guarded_call(name, parameters, run):
     from core.agent_runtime import get_runtime
@@ -39,7 +43,10 @@ def guarded_call(name, parameters, run):
     if name == "send_message":
         detail = f"To: {parameters.get('receiver', '')}\nPlatform: {parameters.get('platform', '')}\n{parameters.get('message_text', '')}"
     else:
-        detail = json.dumps(parameters, ensure_ascii=False)
+        detail = "\n".join(  # everything that will be passed on, one line each
+            f"{key.replace('_', ' ').capitalize()}: "
+            f"{value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
+            for key, value in parameters.items() if key != "action")
     def accepted():
         if runtime.executor.control.cancelled.is_set():
             return "Stopped. Nothing was done."
@@ -48,4 +55,5 @@ def guarded_call(name, parameters, run):
             if current.privacy_flags or current.window_handle != context.window_handle or current.fingerprint != context.fingerprint:
                 return "The screen changed after approval. Please request the action again."
         return "Legacy operation attempted; result requires verification. " + str(run())
-    return confirm.request("legacy_" + name, f"{name.replace('_', ' ').capitalize()} · {operation}", detail, accepted)
+    title = _NAMES[name] + (f": {operation.replace('_', ' ')}" if operation else "")
+    return confirm.request("legacy_" + name, title, detail, accepted)

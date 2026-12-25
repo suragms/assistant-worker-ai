@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from core import confirm
-from core.agent_actions import Action
+from core.agent_actions import Action, in_words
 from core.agent_runtime import AgentRuntime
 from core.screen_context import Element, ScreenContext, ScreenScope
 from core.takeover import TakeoverDetector, VK_ESCAPE
@@ -67,6 +67,53 @@ def test_plan_stops_for_confirmation_then_continues(runtime):
     runtime.pending[0]()
     assert runtime.screen.provider.performed == ["Send"]
     assert runtime.plan_active is False
+
+
+def test_listeners_hear_when_a_plan_is_over_also_after_an_approved_last_step(runtime):
+    heard = []
+    runtime.listeners.append(lambda event: "plan" in event and heard.append(event["plan"]))
+    runtime.run_plan([{"type": "ReadWindow", "target": ""}])
+    assert heard == ["completed"]
+    runtime.run_plan([{"type": "ReadWindow", "target": ""}, click("Send")])
+    assert heard[1:] == ["confirmation"]  # waiting, not over
+    runtime.pending[0]()
+    assert heard[2:] == ["completed"]
+
+
+def test_listeners_hear_what_is_being_done_in_words(runtime):
+    heard = []
+    runtime.listeners.append(lambda event: heard.append((event.get("state"), event.get("reason"))))
+    runtime.run({"type": "ReadWindow", "target": "", "reason": "Read the open letter"})
+    assert ("Acting", "Read the open letter") in heard
+    assert [in_words(kind) for kind in ("DeleteFile", "OpenURL", "Copy")] == ["Delete file", "Open URL", "Copy"]
+
+
+def test_permission_question_for_older_tools_is_plain_and_complete(runtime, monkeypatch):
+    from core.legacy_policy import guarded_call
+    asked = []
+    monkeypatch.setattr(confirm, "request", lambda key, title, detail, run: asked.append((title, detail)) or "Pending")
+    monkeypatch.setattr("core.agent_runtime.get_runtime", lambda: runtime)
+    guarded_call("file_controller", {"action": "write", "path": "C:/notes.txt", "content": "Buy milk", "append": True},
+                 lambda: "written")
+    guarded_call("dev_agent", {"description": "a small game"}, lambda: "built")
+    assert asked == [("Files: write", "Path: C:/notes.txt\nContent: Buy milk\nAppend: true"),
+                     ("Write and run code", "Description: a small game")]
+
+
+def test_whole_desktop_leaves_out_the_assistants_own_windows(monkeypatch):
+    import os
+    from types import SimpleNamespace
+    from core.windows_context import WindowsContextProvider
+    provider = WindowsContextProvider()
+    owners = {1: 500, 2: os.getpid(), 3: 600}
+    monkeypatch.setattr(provider, "metadata", lambda handle: ScreenContext(process_id=owners[handle]))
+    desktop = SimpleNamespace(windows=lambda: [SimpleNamespace(handle=handle) for handle in owners])
+    policy = SimpleNamespace(blocked=lambda process, title: False)
+
+    def seen(scope):
+        return [w.handle for w in provider._shared(desktop, ScreenContext(process_id=500), scope, policy)]
+    assert seen(ScreenScope.DESKTOP) == [1, 3]
+    assert seen(ScreenScope.APP) == [1]
 
 
 def test_dry_run_touches_nothing(runtime):

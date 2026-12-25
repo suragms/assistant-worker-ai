@@ -3,14 +3,12 @@ from PyQt6.QtCore import Qt, QTimer, QRectF
 from PyQt6.QtGui import QPainter, QColor, QPen
 from PyQt6.QtWidgets import QWidget
 from theme import C
-from widgets.screens import screen_for
+from widgets.screens import OVERLAY, screen_for
 
 
 class ActionOverlay(QWidget):
     def __init__(self):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
-                         Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowTransparentForInput |
-                         Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(None, OVERLAY)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.timer = QTimer(self)

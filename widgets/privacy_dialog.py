@@ -1,14 +1,13 @@
 """Screen sharing, privacy, appearance and performance settings."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QDialog, QLineEdit, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLineEdit
 
 from core import pointer
 from core.screen_context import ScreenScope
 from theme import set_theme
 from widgets.ai_provider_dialog import open_ai_provider_dialog
-from widgets.ui_kit import Dropdown, Switch, card, field, label, push, row, sheet
+from widgets.ui_kit import Dialog, Dropdown, Switch, card, field, label, push, row, sheet
 
 SCOPES = {
     ScreenScope.OFF: ("Off", "The assistant cannot see your screen."),
@@ -18,7 +17,7 @@ SCOPES = {
 }
 
 
-class PrivacyDialog(QDialog):
+class PrivacyDialog(Dialog):
     """`controls` is the AgentControls that owns the state; `preferences` opens its QSettings."""
 
     def __init__(self, controls, preferences):
@@ -27,19 +26,7 @@ class PrivacyDialog(QDialog):
         runtime, policy, stored = controls.runtime, controls.runtime.screen.policy, preferences()
         self.setWindowTitle("Screen & privacy")
         self.setStyleSheet(sheet())
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 16)
-        outer.setSpacing(12)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        page = QWidget()
-        page.setObjectName("page")
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 4)
-        layout.setSpacing(12)
-        scroll.setWidget(page)
-        outer.addWidget(scroll)
+        layout = self.add_page()
         layout.addWidget(label("Screen & privacy", "title"))
         layout.addWidget(label("Screen sharing starts off each session. Screenshots are not saved.", "hint"))
 
@@ -57,6 +44,9 @@ class PrivacyDialog(QDialog):
         self.live = Switch("Send live screen pictures", "During voice sessions, current window only.")
         self.live.setChecked(runtime.stream.enabled)
         box.addWidget(self.live)
+        self.frame = Switch("Frame what is shared", "A thin line around the window or screen. Only you see it.")
+        self.frame.setChecked(stored.value("share_frame", True, type=bool))
+        box.addWidget(self.frame)
         actions = row(push("Stop sharing now", self.stop_sharing, "danger"),
                       push("Clear current context", runtime.screen.clear))
         actions.addStretch()
@@ -98,8 +88,9 @@ class PrivacyDialog(QDialog):
         self.performance = Dropdown()
         self.performance.addItems(["AUTO", "ECO", "BALANCED", "PERFORMANCE"])
         self.performance.setCurrentText(stored.value("performance_mode", "AUTO"))
+        now = getattr(controls, "resource_words", "")
         field(box, "Performance profile", self.performance,
-              "Applies immediately. Restart to apply all memory settings.")
+              (f"Now: {now}. " if now else "") + "A change applies at once, the part about memory after a restart.")
         layout.addWidget(frame)
 
         frame, box = card("AI provider", "Who answers, and which key and model are used.")
@@ -111,11 +102,8 @@ class PrivacyDialog(QDialog):
 
         apply = push("Apply", self.apply, "primary")
         apply.setDefault(True)
-        footer = row(push("Cancel", self.reject), apply, stretch_first=True)
-        footer.setContentsMargins(24, 0, 24, 0)
-        outer.addLayout(footer)
-        available = self.screen().availableGeometry().height() if self.screen() else 768
-        self.resize(540, min(760, available - 80))
+        self.add_footer(row(push("Cancel", self.reject), apply, stretch_first=True))
+        self.fit(540, 760)
 
     def _describe_scope(self, *_):
         self.scope_hint.setText(SCOPES[ScreenScope(self.scope.currentData())][1])
@@ -132,6 +120,7 @@ class PrivacyDialog(QDialog):
         policy.excluded_windows = tuple(v.strip() for v in self.titles.text().split(",") if v.strip())
         policy.exclude_private = self.private.isChecked()
         controls.show_highlights = self.highlights.isChecked()
+        controls.frame.set_wanted(self.frame.isChecked())
         runtime.stream.enabled = self.live.isChecked()
         runtime.executor.adapter.point_clicks = self.points.isChecked()
         runtime.executor.adapter.speed = self.speed.currentText()
@@ -144,6 +133,7 @@ class PrivacyDialog(QDialog):
                             ("performance_mode", self.performance.currentText()),
                             ("pointer_speed", self.speed.currentText()),
                             ("live_screen", self.live.isChecked()),
+                            ("share_frame", self.frame.isChecked()),
                             ("point_clicks", self.points.isChecked())):
             stored.setValue(name, value)
         controls.governor.set_mode(self.performance.currentText())

@@ -142,7 +142,7 @@ def save_tts_volume(vol: int) -> None:
 
 
 def get_wake_word_enabled() -> bool:
-    """Whether local wake-word gating is on (assistant sleeps until 'Hey Assistant')."""
+    """Whether local wake-word gating is on (the assistant sleeps until it hears its wake phrase)."""
     return load_api_keys().get("wake_word_enabled", False)
 
 
@@ -350,7 +350,7 @@ def _patch_config(**fields) -> None:
     CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
 
-AI_SETTING_NAMES = ("ai_provider", "openai_api_key", "openai_model", "openai_url",
+AI_SETTING_NAMES = ("ai_provider", "gemini_api_key", "openai_api_key", "openai_model", "openai_url",
                     "anthropic_api_key", "claude_model", "ollama_model", "ollama_url")
 
 
@@ -382,6 +382,21 @@ def get_offline_stt_backend() -> str:
 
 def save_offline_stt_backend(backend: str) -> None:
     _save_flag("offline_stt_backend", str(backend or "whisper").strip().lower())
+
+
+OFFLINE_STT_MODELS = {"vosk-small-en": "vosk", "whisper-tiny": "whisper", "whisper-base": "whisper"}
+
+
+def get_offline_stt_model() -> str:
+    """The downloadable model that recognises speech offline."""
+    chosen, backend = load_api_keys().get("offline_stt_model"), get_offline_stt_backend()
+    if OFFLINE_STT_MODELS.get(chosen) == backend:
+        return chosen
+    return "vosk-small-en" if backend == "vosk" else "whisper-tiny"
+
+
+def save_offline_stt_model(model: str) -> None:
+    _patch_config(offline_stt_model=model, offline_stt_backend=OFFLINE_STT_MODELS[model])
 
 
 def get_offline_tts_backend() -> str:

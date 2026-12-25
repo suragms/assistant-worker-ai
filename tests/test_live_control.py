@@ -1,7 +1,6 @@
 """Live control: steering a running task, pointer pacing, drawing on screen, one-button sharing."""
 import asyncio
 import json
-import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -233,27 +232,6 @@ def test_typed_correction_reaches_the_next_answer(tmp_path, monkeypatch):
 
 
 # ── On screen ────────────────────────────────────────────────────────────────
-
-@pytest.fixture
-def desktop(monkeypatch):
-    """One unscaled monitor and one window, as Windows would describe them."""
-    from PyQt6.QtWidgets import QApplication, QWidget
-    app = QApplication.instance() or QApplication(sys.argv)
-    area = app.primaryScreen().geometry()
-    ratio = app.primaryScreen().devicePixelRatio()
-    state = SimpleNamespace(app=app, rect=(0, 0, 500, 500), front=7, owner=1)
-    monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(
-        MonitorFromRect=lambda rect: 1, GetMonitorInfo=lambda handle: {
-            "Monitor": (area.left(), area.top(), area.left() + int(area.width() * ratio),
-                        area.top() + int(area.height() * ratio)), "Device": "d"}))
-    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(
-        IsWindow=lambda h: True, IsIconic=lambda h: False, GetForegroundWindow=lambda: state.front,
-        GetWindowRect=lambda h: state.rect))
-    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(GetWindowThreadProcessId=lambda h: (0, state.owner)))
-    state.window = QWidget()
-    yield state
-    state.window.deleteLater()
-
 
 MARKS = [{"bounds": (100, 100, 180, 130), "shape": "box", "caption": "1. Open this"},
          {"bounds": (110, 135, 190, 165), "shape": "underline", "caption": "2. Then this"},

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout,
+    QWidget)
 
-from theme import C, qcol
+from theme import C, own_title_bar, qcol
 from widgets import motion
 
 
@@ -43,12 +45,50 @@ def sheet() -> str:
         QPushButton[kind="primary"]:focus {{ border: 2px solid {C.WHITE}; }}
         QPushButton[kind="danger"] {{ color: {C.RED}; border: 1px solid {C.RED}; background: transparent; }}
         QPushButton[kind="danger"]:hover, QPushButton[kind="danger"]:focus {{ border: 2px solid {C.RED}; padding: 0 13px; }}
+        QPushButton[kind="row"] {{ text-align: left; background: transparent; border: 1px solid transparent;
+            padding: 0 10px; margin: 0 -10px; }}
+        QPushButton[kind="row"]:hover {{ background: {C.PRI_GHO}; }}
+        QPushButton[kind="row"]:focus {{ border: 2px solid {C.PRI}; padding: 0 9px; }}
         QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}
         QScrollBar:vertical {{ background: transparent; width: 10px; }}
         QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 5px; min-height: 32px; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
     """
+
+
+class Dialog(QDialog):
+    """A window of its own beside the main window."""
+
+    def add_page(self, spacing=12) -> QVBoxLayout:
+        """The part above the buttons, which scrolls when the screen has less room than it needs."""
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 16)
+        outer.setSpacing(12)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.page = QWidget()
+        self.page.setObjectName("page")
+        layout = QVBoxLayout(self.page)
+        layout.setContentsMargins(24, 20, 24, 4)
+        layout.setSpacing(spacing)
+        scroll.setWidget(self.page)
+        outer.addWidget(scroll)
+        return layout
+
+    def add_footer(self, line):
+        line.setContentsMargins(24, 0, 24, 0)
+        self.layout().addLayout(line)
+
+    def fit(self, width, height):
+        """As large as wanted, or as the screen has room for."""
+        available = self.screen().availableGeometry().height() if self.screen() else 768
+        self.resize(width, min(height, available - 48))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        own_title_bar(self)
 
 
 def label(text, role="", parent=None) -> QLabel:
@@ -68,6 +108,14 @@ def push(text, callback, kind="") -> QPushButton:
         control.setProperty("kind", kind)
     control.clicked.connect(lambda _checked=False: callback())
     return control
+
+
+def set_kind(control, kind):
+    """Another look for a button made with `push`."""
+    if control.property("kind") != kind:
+        control.setProperty("kind", kind)
+        control.style().unpolish(control)
+        control.style().polish(control)
 
 
 def card(title="", hint=""):
@@ -95,6 +143,22 @@ def field(layout, text, editor, hint=""):
     if hint:
         layout.addWidget(label(hint, "hint"))
     return editor
+
+
+def sealed(editor):
+    """`editor` with a button that shows what was typed, for keys and passwords."""
+    editor.setEchoMode(QLineEdit.EchoMode.Password)
+    show = push("Show", lambda: None)
+    show.setCheckable(True)
+    show.setAccessibleName("Show what you typed")
+
+    def reveal(on):
+        editor.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
+        show.setText("Hide" if on else "Show")
+    show.toggled.connect(reveal)
+    layout = row(editor, show)
+    layout.setStretch(0, 1)
+    return layout
 
 
 def row(*widgets, stretch_first=False):
@@ -138,8 +202,16 @@ class Switch(QCheckBox):
         policy = self.sizePolicy()
         policy.setHeightForWidth(True)
         policy.setHorizontalPolicy(policy.Policy.Expanding)
+        policy.setVerticalPolicy(policy.Policy.Minimum)  # a fixed height would cut a hint of several lines
         self.setSizePolicy(policy)
         self.toggled.connect(self._slide)
+
+    def set_hint(self, hint):
+        if hint != self.hint:
+            self.hint = hint
+            self.setAccessibleDescription(hint)
+            self.updateGeometry()
+            self.update()
 
     def _slide(self, on):
         motion.stop(self._animation)
@@ -200,7 +272,7 @@ class Switch(QCheckBox):
             title, hint = self._fonts()
             top = (self.height() - tall - low - (2 if low else 0)) / 2
             width = self.width() - 60
-            wrap = Qt.TextFlag.TextWordWrap
+            wrap = Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextDontClip
             painter.setFont(title)
             painter.setPen(QColor(C.TEXT))
             painter.drawText(QRectF(0, top, width, tall + 1), wrap, self.text())
@@ -228,14 +300,15 @@ class Switch(QCheckBox):
             painter.end()
 
 
-def paint_card(painter, rect, radius=16):
-    """Rounded floating surface with a soft edge. Cheaper than a blur effect."""
+def paint_card(painter, rect, radius=16, edge=None):
+    """Rounded floating surface with a soft shadow; `edge` colours its outline. Cheaper than a blur effect."""
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    for spread, alpha in ((6, 10), (4, 18), (2, 30)):
-        painter.setPen(QPen(QColor(0, 0, 0, alpha), 3))
-        painter.drawRoundedRect(rect.adjusted(-spread, -spread + 1, spread, spread + 1),
+    dark = 52 if QColor(C.PANEL).lightnessF() < .5 else 30
+    for spread in range(8, 0, -1):
+        painter.setPen(QPen(QColor(0, 0, 0, round(dark * (1 - spread / 9) ** 2)), 1.5))
+        painter.drawRoundedRect(rect.adjusted(-spread, -spread + 1.5, spread, spread + 1.5),
                                 radius + spread, radius + spread)
-    painter.setPen(QPen(QColor(C.BORDER_B), 1))
+    painter.setPen(QPen(QColor(edge or C.BORDER_B), 1.6 if edge else 1))
     painter.setBrush(QColor(C.PANEL))
     painter.drawRoundedRect(rect, radius, radius)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import json
 import math
 import os
@@ -9,9 +10,11 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
 
 import psutil
+from core import confirm
 from core.runtime_environment import configure_native_threads
 configure_native_threads()
 
@@ -29,12 +32,12 @@ else:
 os.environ.setdefault("QT_LOGGING_RULES", "qt.multimedia.*=false")
 
 from PyQt6.QtCore import (
-    QEasingCurve, QLineF, QMimeData, QObject, QParallelAnimationGroup, QPointF,
-    QPoint, QPropertyAnimation, QRect, QRectF, QSize, QSizeF, Qt, QTimer,
-    QUrl, pyqtSignal, QThread,
+    QEasingCurve, QEvent, QLineF, QMimeData, QObject, QParallelAnimationGroup,
+    QPropertyAnimation, QRect, QRectF, QSize, QSizeF, Qt, QTimer,
+    QUrl, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QBrush, QColor, QConicalGradient, QDragEnterEvent, QDropEvent, QFont,
+    QBrush, QColor, QFont,
     QFontDatabase, QKeySequence, QLinearGradient, QPainter, QPainterPath,
     QPen, QPixmap, QRadialGradient, QShortcut, QBitmap, QIcon,
 )
@@ -42,17 +45,17 @@ from PyQt6.QtGui import (
 # but the multimedia plugins are a separate piece of the Qt install and can be
 # absent on a stripped-down system, so a failure here disables one feature
 # rather than stopping Assistant Worker from starting.
-from widgets.voice_orb import VoiceOrbWidget
+from widgets.horizon import state_words
 # The current facade has no embedded media surface; availability is determined
 # by the player instance, without loading FFmpeg/Qt multimedia at startup.
 QAudioOutput = QMediaPlayer = QGraphicsVideoItem = None
 HAVE_VIDEO = True
 
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter, QSlider,
+    QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QPushButton, QSizePolicy, QSplitter, QSlider,
     QGraphicsScene, QGraphicsView,
-    QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar,
+    QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
     QSystemTrayIcon, QMenu,
 )
 
@@ -92,14 +95,14 @@ APP_VERSION  = "Assistant Worker"
 APP_PROTOCOL = APP_VERSION.split()[-1]
 
 _DEFAULT_W, _DEFAULT_H = 980, 700
-_MIN_W,     _MIN_H     = 820, 580
+_MIN_W,     _MIN_H     = 620, 500
 _LEFT_W  = 148
-_RIGHT_W = 340
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
-from theme import C, DEFAULT_UI_COLOR, apply_ui_accent, current_palette, retheme_all_widgets, qcol
+from theme import (
+    C, DEFAULT_UI_COLOR, TEXT_FONT, apply_ui_accent, current_palette, own_title_bar, qcol, retheme_all_widgets)
 
 
 # ── Windows GPU via NVML DLL (no subprocess, no console window) ──────────────
@@ -919,7 +922,19 @@ class MetricBar(QWidget):
         finally:
             p.end()
 
-from widgets.conversation_log import LogWidget
+from widgets.camera_view import CameraView
+from widgets.clipboard_card import ClipboardCard, is_secret
+from widgets.composer import Composer, dropped_file
+from widgets.conversation_log import ASSISTANT, NOTE, PROBLEM, YOU, LogWidget
+from widgets.icons import IconButton
+from widgets.look_sheet import HueWheel, LookSheet
+from widgets.models_sheet import _MODEL_DOWNLOADS, OfflineModelsOverlay, _finish_model_downloads
+from widgets.sheet import open_sheets
+from widgets.stage import Stage
+from widgets.ui_kit import push, set_kind
+
+_AT_WORK = ("THINKING", "PROCESSING", "ACTING", "SPEAKING")  # the user may stop it
+_ON_PHONE = {YOU: "user", ASSISTANT: "assistant", NOTE: "note", PROBLEM: "problem"}
 
 
 _FILE_ICONS = {
@@ -955,2236 +970,14 @@ def _fmt_size(size: int) -> str:
     else:                return f"{size/1024**3:.1f} GB"
 
 
-class FileDropZone(QWidget):
-    file_selected = pyqtSignal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAcceptDrops(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(100)
-        self._current_file: str | None = None
-        self._hovering  = False
-        self._drag_over = False
-        self._dash_offset = 0.0
-        self._anim_tmr = QTimer(self)
-        self._anim_tmr.timeout.connect(self._animate)
-        self._anim_tmr.start(40)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        self._canvas = _DropCanvas(self)
-        layout.addWidget(self._canvas)
-
-    def _animate(self):
-        # The marching-ants dashed border is only meaningful while the user is
-        # hovering or dragging a file over the zone. When idle, skip the repaint
-        # entirely instead of redrawing the whole zone 25×/s forever — that idle
-        # repaint held the GIL and stole time from the audio/response threads.
-        if not (self._hovering or self._drag_over):
-            return
-        self._dash_offset = (self._dash_offset + 0.8) % 20
-        self._canvas.update()
-
-    def dragEnterEvent(self, e: QDragEnterEvent):
-        if e.mimeData().hasUrls():
-            e.acceptProposedAction()
-            self._drag_over = True; self._canvas.update()
-
-    def dragLeaveEvent(self, e):
-        self._drag_over = False; self._canvas.update()
-
-    def dropEvent(self, e: QDropEvent):
-        self._drag_over = False
-        urls = e.mimeData().urls()
-        if urls:
-            path = urls[0].toLocalFile()
-            if Path(path).is_file():
-                self._set_file(path)
-        self._canvas.update()
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
-            self._browse()
-
-    def enterEvent(self, e):
-        self._hovering = True; self._canvas.update()
-
-    def leaveEvent(self, e):
-        self._hovering = False; self._canvas.update()
-
-    def current_file(self) -> str | None:
-        return self._current_file
-
-    def clear_file(self):
-        self._current_file = None; self._canvas.update()
-
-    def _browse(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select a file for Assistant Worker", str(Path.home()),
-            "All Files (*.*);;"
-            "Images (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.svg);;"
-            "Documents (*.pdf *.docx *.txt *.md *.pptx);;"
-            "Data (*.csv *.xlsx *.json *.xml);;"
-            "Code (*.py *.js *.ts *.html *.css *.java *.cpp *.go);;"
-            "Audio (*.mp3 *.wav *.ogg *.m4a *.aac *.flac);;"
-            "Video (*.mp4 *.avi *.mov *.mkv *.wmv *.webm);;"
-            "Archives (*.zip *.rar *.tar *.gz *.7z)",
-        )
-        if path:
-            self._set_file(path)
-
-    def _set_file(self, path: str):
-        self._current_file = path
-        self._canvas.update()
-        self.file_selected.emit(path)
-
-
-class _DropCanvas(QWidget):
-    def __init__(self, zone: FileDropZone):
-        super().__init__(zone)
-        self._z = zone
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        try:
-            if not p.isActive():
-                return
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            z    = self._z
-            W, H = self.width(), self.height()
-            if W <= 0 or H <= 0:
-                return
-            pad  = 6
-            rect = QRectF(pad, pad, W - pad * 2, H - pad * 2)
-
-            bg_col = qcol("#001a24" if z._drag_over else ("#001218" if z._hovering else C.PANEL))
-            p.setBrush(QBrush(bg_col)); p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(rect, 6, 6)
-
-            if z._current_file:   border_col = qcol(C.GREEN, 200)
-            elif z._drag_over:    border_col = qcol(C.PRI, 230)
-            elif z._hovering:     border_col = qcol(C.BORDER_B, 200)
-            else:                 border_col = qcol(C.BORDER, 160)
-
-            pen = QPen(border_col, 1.5, Qt.PenStyle.DashLine)
-            pen.setDashOffset(z._dash_offset)
-            p.setPen(pen); p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(rect, 6, 6)
-
-            if z._current_file:   self._paint_file(p, W, H)
-            elif z._drag_over:    self._paint_drag_over(p, W, H)
-            else:                 self._paint_idle(p, W, H, z._hovering)
-        finally:
-            p.end()
-
-    def _paint_idle(self, p, W, H, hover):
-        cx, cy = W / 2, H / 2
-        col = qcol(C.PRI_DIM if not hover else C.PRI)
-        p.setPen(QPen(col, 2)); p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawLine(QPointF(cx, cy - 14), QPointF(cx, cy + 4))
-        p.drawLine(QPointF(cx - 8, cy - 6), QPointF(cx, cy - 14))
-        p.drawLine(QPointF(cx + 8, cy - 6), QPointF(cx, cy - 14))
-        p.drawLine(QPointF(cx - 14, cy + 4), QPointF(cx + 14, cy + 4))
-        p.setFont(QFont("Segoe UI", 8))
-        p.setPen(QPen(qcol(C.PRI_DIM if not hover else C.TEXT), 1))
-        p.drawText(QRectF(0, cy + 8, W, 16), Qt.AlignmentFlag.AlignCenter,
-                   "Drop file here  or  Click to Browse")
-        p.setFont(QFont("Segoe UI", 7))
-        p.setPen(QPen(qcol("#1a4a5a"), 1))
-        p.drawText(QRectF(0, cy + 24, W, 14), Qt.AlignmentFlag.AlignCenter,
-                   "Images · Video · Audio · PDF · Docs · Code · Data")
-
-    def _paint_drag_over(self, p, W, H):
-        cx, cy = W / 2, H / 2
-        p.setFont(QFont("Segoe UI", 20))
-        p.setPen(QPen(qcol(C.PRI), 1))
-        p.drawText(QRectF(0, cy - 24, W, 32), Qt.AlignmentFlag.AlignCenter, "⬇")
-        p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        p.setPen(QPen(qcol(C.PRI), 1))
-        p.drawText(QRectF(0, cy + 12, W, 16), Qt.AlignmentFlag.AlignCenter, "Release to load")
-
-    def _paint_file(self, p, W, H):
-        path = Path(self._z._current_file)
-        cat  = _file_category(path)
-        icon, icon_col = _FILE_ICONS.get(cat, _FILE_ICONS["unknown"])
-        size_str = _fmt_size(path.stat().st_size)
-        ext_str  = path.suffix.upper().lstrip(".") or "FILE"
-
-        block_x, block_w = 10, 60
-        p.setFont(QFont("Segoe UI Emoji", 22) if _OS == "Windows" else QFont("Arial", 22))
-        p.setPen(QPen(qcol(icon_col), 1))
-        p.drawText(QRectF(block_x, 0, block_w, H), Qt.AlignmentFlag.AlignCenter, icon)
-
-        tx = block_x + block_w + 6
-        tw = W - tx - 38
-
-        p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        p.setPen(QPen(qcol(C.WHITE), 1))
-        name = path.name if len(path.name) <= 34 else path.name[:31] + "..."
-        p.drawText(QRectF(tx, H * 0.18, tw, 16),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
-
-        p.setFont(QFont("Segoe UI", 7))
-        p.setPen(QPen(qcol(C.TEXT_DIM), 1))
-        p.drawText(QRectF(tx, H * 0.18 + 18, tw, 14),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   f"{ext_str}  ·  {size_str}")
-
-        p.setFont(QFont("Segoe UI", 6))
-        p.setPen(QPen(qcol("#1e5c6a"), 1))
-        par = str(path.parent)
-        if len(par) > 42: par = "…" + par[-41:]
-        p.drawText(QRectF(tx, H * 0.18 + 34, tw, 12),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, par)
-
-        p.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        p.setPen(QPen(qcol(C.RED, 180), 1))
-        p.drawText(QRectF(W - 34, 0, 28, H), Qt.AlignmentFlag.AlignCenter, "✕")
-
-    def mousePressEvent(self, e):
-        z = self._z
-        if z._current_file and e.pos().x() > self.width() - 34:
-            z.clear_file()
-        else:
-            z.mousePressEvent(e)
-
-
-class _CameraPreview(QWidget):
-    """Floating overlay that briefly shows what the camera captured."""
-
-    _W, _H = 244, 188
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            _CameraPreview {{
-                background: rgba(0, 6, 10, 242);
-                border: 1px solid {C.PRI};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._W)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 5, 6, 6)
-        lay.setSpacing(4)
-
-        hdr = QHBoxLayout()
-        title = QLabel("◈  VISUAL INPUT")
-        title.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        hdr.addWidget(title)
-        hdr.addStretch()
-        close_btn = QPushButton("✕")
-        close_btn.setFixedSize(16, 16)
-        close_btn.setFont(QFont("Segoe UI", 8))
-        close_btn.setStyleSheet(
-            f"color: {C.TEXT_DIM}; background: transparent; border: none;"
-        )
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.clicked.connect(self.hide)
-        hdr.addWidget(close_btn)
-        lay.addLayout(hdr)
-
-        self._img_lbl = QLabel()
-        self._img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._img_lbl.setStyleSheet("background: transparent;")
-        lay.addWidget(self._img_lbl)
-
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.hide)
-
-        self.hide()
-
-    def show_frame(self, img_bytes: bytes) -> None:
-        px = QPixmap()
-        px.loadFromData(img_bytes)
-        if not px.isNull():
-            max_w = self._W - 12
-            scaled = px.scaled(
-                max_w, 160,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self._img_lbl.setPixmap(scaled)
-            self._img_lbl.setFixedSize(scaled.width(), scaled.height())
-            self.adjustSize()
-        self.show()
-        self.raise_()
-        self._timer.start(6_000)   # auto-dismiss after 6 s
-
-
-class SetupOverlay(QWidget):
-    done = pyqtSignal(str, str)
-    offline_selected = pyqtSignal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            SetupOverlay {{
-                background: rgba(0, 6, 10, 245);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-
-        detected = {"darwin": "mac", "windows": "windows"}.get(
-            _OS.lower(), "linux"
-        )
-        self._sel_os = detected
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(30, 22, 30, 22)
-        layout.setSpacing(8)
-
-        def _lbl(txt, font_size=9, bold=False, color=C.PRI,
-                 align=Qt.AlignmentFlag.AlignCenter):
-            w = QLabel(txt)
-            w.setAlignment(align)
-            w.setFont(QFont("Segoe UI", font_size,
-                            QFont.Weight.Bold if bold else QFont.Weight.Normal))
-            w.setStyleSheet(f"color: {color}; background: transparent;")
-            return w
-
-        layout.addWidget(_lbl("◈  INITIALISATION REQUIRED", 13, True))
-        layout.addWidget(_lbl("Configure Assistant Worker before first boot.", 9, color=C.PRI_DIM))
-        layout.addSpacing(6)
-
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER};"); layout.addWidget(sep)
-        layout.addSpacing(4)
-
-        layout.addWidget(_lbl("GEMINI API KEY", 8, color=C.TEXT_DIM,
-                               align=Qt.AlignmentFlag.AlignLeft))
-        self._key_input = QLineEdit()
-        self._key_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self._key_input.setPlaceholderText("AIza…")
-        self._key_input.setFont(QFont("Segoe UI", 10))
-        self._key_input.setFixedHeight(32)
-        self._key_input.setStyleSheet(f"""
-            QLineEdit {{
-                background: #000d12; color: {C.TEXT};
-                border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px;
-            }}
-            QLineEdit:focus {{ border: 1px solid {C.PRI}; }}
-        """)
-        layout.addWidget(self._key_input)
-        layout.addSpacing(12)
-
-        sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
-        sep2.setStyleSheet(f"color: {C.BORDER};"); layout.addWidget(sep2)
-        layout.addSpacing(4)
-
-        layout.addWidget(_lbl("OPERATING SYSTEM", 8, color=C.TEXT_DIM,
-                               align=Qt.AlignmentFlag.AlignLeft))
-        det_name = {"windows": "Windows", "mac": "macOS", "linux": "Linux"}[detected]
-        layout.addWidget(_lbl(f"Auto-detected: {det_name}", 8, color=C.ACC2,
-                               align=Qt.AlignmentFlag.AlignLeft))
-
-        os_row = QHBoxLayout(); os_row.setSpacing(6)
-        self._os_btns: dict[str, QPushButton] = {}
-        for key, label in [("windows","⊞  Windows"),("mac","  macOS"),("linux","🐧  Linux")]:
-            btn = QPushButton(label)
-            btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-            btn.setFixedHeight(32)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _, k=key: self._sel(k))
-            os_row.addWidget(btn)
-            self._os_btns[key] = btn
-        layout.addLayout(os_row)
-        self._sel(detected)
-        layout.addSpacing(12)
-
-        init_btn = QPushButton("▸  INITIALISE SYSTEMS")
-        init_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        init_btn.setFixedHeight(36)
-        init_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        init_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 3px;
-            }}
-            QPushButton:hover {{
-                background: {C.PRI_GHO}; border: 1px solid {C.PRI};
-            }}
-        """)
-        init_btn.clicked.connect(self._submit)
-        start_row = QHBoxLayout()
-        start_row.addWidget(init_btn, 1)
-        offline_btn = QPushButton("Use offline")
-        offline_btn.setFixedHeight(36)
-        offline_btn.setAccessibleName("Continue with offline voice")
-        offline_btn.setToolTip("Use local speech and commands. A downloaded speech model is required.")
-        offline_btn.clicked.connect(lambda: self.offline_selected.emit(self._sel_os))
-        start_row.addWidget(offline_btn)
-        layout.addLayout(start_row)
-
-    def _sel(self, key: str):
-        self._sel_os = key
-        pal = {"windows":(C.PRI,"#001a22"),"mac":(C.ACC2,"#1a1400"),"linux":(C.GREEN,"#001a0d")}
-        for k, btn in self._os_btns.items():
-            if k == key:
-                fg, bg = pal[k]
-                btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: {fg}; color: {bg};
-                        border: none; border-radius: 3px; font-weight: bold;
-                    }}
-                """)
-            else:
-                btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: #000d12; color: {C.TEXT_DIM};
-                        border: 1px solid {C.BORDER}; border-radius: 3px;
-                    }}
-                    QPushButton:hover {{ color: {C.TEXT}; border: 1px solid {C.BORDER_B}; }}
-                """)
-
-    def _submit(self):
-        key = self._key_input.text().strip()
-        if not key:
-            self._key_input.setStyleSheet(
-                self._key_input.styleSheet() +
-                f" QLineEdit {{ border: 1px solid {C.RED}; }}"
-            )
-            return
-        self.done.emit(key, self._sel_os)
-
-
-class HueWheel(QWidget):
-    """
-    Circular colour picker. The user drags the handle (small white circle)
-    around the wheel to choose from ALL hues. The filled circle in the centre
-    is a live preview of the selected colour.
-    """
-
-    hue_picked    = pyqtSignal(str)   # while dragging (live)
-    hue_committed = pyqtSignal(str)   # when the handle is released
-
-    _RING = 16   # ring thickness (px)
-
-    def __init__(self, initial_hex: str = DEFAULT_UI_COLOR, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(148, 148)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._hue  = 0.53
-        self._drag = False
-        self.set_color(initial_hex)
-
-    # ── API ──────────────────────────────────────────────────────────────────
-    def color(self) -> str:
-        return QColor.fromHsvF(self._hue, 1.0, 1.0).name()
-
-    def set_color(self, hex_str: str):
-        c = QColor((hex_str or "").strip())
-        if c.isValid() and c.hsvHueF() >= 0:
-            self._hue = c.hsvHueF()
-            self.update()
-
-    # ── geometry helpers ─────────────────────────────────────────────────────
-    def _ring_rect(self) -> QRectF:
-        m = self._RING / 2 + 3
-        return QRectF(self.rect()).adjusted(m, m, -m, -m)
-
-    def _hue_from_pos(self, pos: QPointF) -> float:
-        c  = QRectF(self.rect()).center()
-        dx = pos.x() - c.x()
-        dy = c.y() - pos.y()          # screen y goes down — flip to math axis
-        ang = math.atan2(dy, dx)      # [-π, π], counter-clockwise
-        return (ang / (2 * math.pi)) % 1.0
-
-    # ── drawing ──────────────────────────────────────────────────────────────
-    def paintEvent(self, _):
-        p = QPainter(self)
-        try:
-            if not p.isActive():
-                return
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            rect   = self._ring_rect()
-            center = rect.center()
-
-            grad = QConicalGradient(center, 0)
-            for i in range(0, 361, 20):
-                grad.setColorAt(i / 360.0, QColor.fromHsvF((i % 360) / 360.0, 1.0, 1.0))
-            p.setPen(QPen(QBrush(grad), self._RING))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(rect)
-
-            # centre preview circle
-            preview = QColor.fromHsvF(self._hue, 1.0, 1.0)
-            inner   = rect.adjusted(30, 30, -30, -30)
-            p.setPen(QPen(qcol(C.BORDER_B), 1))
-            p.setBrush(QBrush(preview))
-            p.drawEllipse(inner)
-
-            # draggable handle
-            r   = rect.width() / 2
-            ang = self._hue * 2 * math.pi
-            hx  = center.x() + r * math.cos(ang)
-            hy  = center.y() - r * math.sin(ang)
-            p.setPen(QPen(QColor("#00060a"), 2))
-            p.setBrush(QBrush(QColor("#ffffff")))
-            p.drawEllipse(QPointF(hx, hy), 7.5, 7.5)
-        finally:
-            p.end()
-
-    # ── fare ─────────────────────────────────────────────────────────────────
-    def mousePressEvent(self, e):
-        self._drag = True
-        self._hue  = self._hue_from_pos(e.position())
-        self.update()
-        self.hue_picked.emit(self.color())
-
-    def mouseMoveEvent(self, e):
-        if self._drag:
-            self._hue = self._hue_from_pos(e.position())
-            self.update()
-            self.hue_picked.emit(self.color())
-
-    def mouseReleaseEvent(self, e):
-        if self._drag:
-            self._drag = False
-            self.hue_committed.emit(self.color())
-
-
-class CustomizeOverlay(QWidget):
-    """Floating overlay — change assistant name, user name, UI colour and voice."""
-
-    saved = pyqtSignal(str, str, str, str)   # assistant_name, user_name, ui_color, voice
-    _OW, _OH = 400, 588
-
-    def __init__(self, assistant_name="Assistant Worker", user_name="",
-                 ui_color=DEFAULT_UI_COLOR, voice="", parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            CustomizeOverlay {{
-                background: rgba(0, 6, 10, 245);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 18, 24, 18)
-        lay.setSpacing(8)
-
-        def _lbl(txt, fs=9, bold=False, color=C.PRI, align=Qt.AlignmentFlag.AlignCenter):
-            w = QLabel(txt); w.setAlignment(align)
-            w.setFont(QFont("Segoe UI", fs,
-                            QFont.Weight.Bold if bold else QFont.Weight.Normal))
-            w.setStyleSheet(f"color: {color}; background: transparent;")
-            return w
-
-        _fs = (f"QLineEdit {{ background: #000d12; color: {C.TEXT}; "
-               f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px; }}"
-               f"QLineEdit:focus {{ border: 1px solid {C.PRI}; }}")
-
-        lay.addWidget(_lbl("⚙  CUSTOMISE ASSISTANT", 12, True))
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep)
-
-        lay.addWidget(_lbl("ASSISTANT NAME", 8, color=C.TEXT_DIM,
-                            align=Qt.AlignmentFlag.AlignLeft))
-        self._name_input = QLineEdit(assistant_name)
-        self._name_input.setFont(QFont("Segoe UI", 10))
-        self._name_input.setFixedHeight(32)
-        self._name_input.setStyleSheet(_fs)
-        lay.addWidget(self._name_input)
-
-        lay.addSpacing(4)
-        lay.addWidget(_lbl("YOUR NAME  (leave blank for default sir / efendim)", 8,
-                            color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
-        self._user_input = QLineEdit(user_name)
-        self._user_input.setPlaceholderText("e.g.  Tony   (leave blank for auto)")
-        self._user_input.setFont(QFont("Segoe UI", 10))
-        self._user_input.setFixedHeight(32)
-        self._user_input.setStyleSheet(_fs)
-        lay.addWidget(self._user_input)
-
-        # ── Assistant voice — Gemini prebuilt voices ─────────────────────────
-        # Names are language-neutral proper nouns, so the row reads the same in
-        # every locale. Selecting one and applying rebuilds the Live session.
-        from memory.config_manager import AVAILABLE_VOICES, DEFAULT_VOICE
-        lay.addSpacing(4)
-        lay.addWidget(_lbl("ASSISTANT VOICE", 8, color=C.TEXT_DIM,
-                            align=Qt.AlignmentFlag.AlignLeft))
-        self._sel_voice   = (voice or DEFAULT_VOICE)
-        if self._sel_voice not in AVAILABLE_VOICES:
-            self._sel_voice = DEFAULT_VOICE
-        self._voice_btns: dict[str, QPushButton] = {}
-        voice_row = QHBoxLayout(); voice_row.setSpacing(4)
-        for _v in AVAILABLE_VOICES:
-            b = QPushButton(_v)
-            b.setCheckable(True)
-            b.setFixedHeight(28)
-            b.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(lambda _=False, name=_v: self._on_voice_pick(name))
-            self._voice_btns[_v] = b
-            voice_row.addWidget(b)
-        lay.addLayout(voice_row)
-        self._refresh_voice_btns()
-
-        # ── UI colour — colour wheel ─────────────────────────────────────────
-        lay.addSpacing(4)
-        clr_hdr = QHBoxLayout()
-        clr_hdr.addWidget(_lbl("UI COLOUR  —  drag the handle", 8,
-                               color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
-        clr_hdr.addStretch()
-        df_btn = QPushButton("DEFAULT")
-        df_btn.setFixedSize(64, 20)
-        df_btn.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-        df_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        df_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
-            }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        df_btn.clicked.connect(lambda: self._set_color(DEFAULT_UI_COLOR))
-        clr_hdr.addWidget(df_btn)
-        lay.addLayout(clr_hdr)
-
-        self._initial_color = (ui_color or DEFAULT_UI_COLOR).strip().lower()
-        self._sel_color     = self._initial_color
-        self.on_preview     = None   # callable(hex) — live preview; AssistantWorkerWindow wires it
-
-        self._wheel = HueWheel(self._sel_color)
-        wheel_row = QHBoxLayout()
-        wheel_row.addStretch(); wheel_row.addWidget(self._wheel); wheel_row.addStretch()
-        lay.addLayout(wheel_row)
-        self._wheel.hue_picked.connect(self._on_wheel_pick)
-        self._wheel.hue_committed.connect(self._on_wheel_commit)
-
-        self._hex_input = QLineEdit(self._sel_color)
-        self._hex_input.setPlaceholderText("#00d4ff   (custom hex colour)")
-        self._hex_input.setFont(QFont("Segoe UI", 10))
-        self._hex_input.setFixedHeight(28)
-        self._hex_input.setStyleSheet(_fs)
-        self._hex_input.textEdited.connect(self._on_hex_edited)
-        lay.addWidget(self._hex_input)
-
-        lay.addSpacing(6)
-        btn_row = QHBoxLayout(); btn_row.setSpacing(8)
-
-        save_btn = QPushButton("▸  APPLY CHANGES")
-        save_btn.setFixedHeight(34)
-        save_btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        save_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 3px;
-            }}
-            QPushButton:hover {{ background: {C.PRI_GHO}; border: 1px solid {C.PRI}; }}
-        """)
-        save_btn.clicked.connect(self._save)
-        btn_row.addWidget(save_btn)
-
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.setFixedHeight(34)
-        cancel_btn.setFont(QFont("Segoe UI", 9))
-        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        cancel_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
-            }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        cancel_btn.clicked.connect(self._cancel)
-        btn_row.addWidget(cancel_btn)
-        lay.addLayout(btn_row)
-
-    # ── voice selection ──────────────────────────────────────────────────────
-    def _on_voice_pick(self, name: str):
-        self._sel_voice = name
-        self._refresh_voice_btns()
-
-    def _refresh_voice_btns(self):
-        """Highlight the selected voice pill; dim the rest."""
-        for name, b in self._voice_btns.items():
-            on = (name == self._sel_voice)
-            b.setChecked(on)
-            if on:
-                b.setStyleSheet(f"""
-                    QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
-                        border: 1px solid {C.PRI}; border-radius: 3px; }}
-                """)
-            else:
-                b.setStyleSheet(f"""
-                    QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                        border: 1px solid {C.BORDER}; border-radius: 3px; }}
-                    QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-                """)
-
-    # ── colour flow ──────────────────────────────────────────────────────────
-    def _set_color(self, hx: str, update_wheel: bool = True, preview: bool = True):
-        """Updates the selected colour; hex box + wheel stay in sync, theme is live-previewed."""
-        self._sel_color = hx.strip().lower()
-        self._hex_input.blockSignals(True)
-        self._hex_input.setText(self._sel_color)
-        self._hex_input.blockSignals(False)
-        if update_wheel:
-            self._wheel.set_color(self._sel_color)
-        if preview and self.on_preview:
-            self.on_preview(self._sel_color)
-
-    def _on_wheel_pick(self, hx: str):
-        # While dragging: update the hex box, don't apply the theme yet
-        self._sel_color = hx
-        self._hex_input.blockSignals(True)
-        self._hex_input.setText(hx)
-        self._hex_input.blockSignals(False)
-
-    def _on_wheel_commit(self, hx: str):
-        # Handle released → live-preview the whole interface
-        self._set_color(hx, update_wheel=False)
-
-    def _on_hex_edited(self, text: str):
-        t = text.strip().lower()
-        if t.startswith("#") and len(t) == 7:
-            try:
-                int(t[1:], 16)
-            except ValueError:
-                return
-            self._set_color(t, update_wheel=True, preview=True)
-
-    def _cancel(self):
-        # If a preview was applied, revert to the colour from launch
-        if self.on_preview and self._sel_color != self._initial_color:
-            self.on_preview(self._initial_color)
-        self.hide()
-
-    def _save(self):
-        name = self._name_input.text().strip() or "Assistant Worker"
-        user = self._user_input.text().strip()
-        self.saved.emit(name, user, self._sel_color or DEFAULT_UI_COLOR, self._sel_voice)
-        self.hide()
-
-
-class PluginManagerOverlay(QWidget):
-    """Floating overlay — lists discovered plugins with per-plugin ON/OFF toggles."""
-
-    _OW = 420
-
-    def __init__(self, plugins: list[dict], parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            PluginManagerOverlay {{
-                background: rgba(0, 6, 10, 245);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._OW)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 16, 20, 16)
-        lay.setSpacing(6)
-
-        hdr = QLabel("🧩  PLUGIN MANAGER")
-        hdr.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        lay.addWidget(hdr)
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep)
-
-        if not plugins:
-            empty = QLabel("No plugins found in /plugins.")
-            empty.setFont(QFont("Segoe UI", 8))
-            empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-            lay.addWidget(empty)
-
-        for p in plugins:
-            lay.addLayout(self._build_row(p))
-
-        lay.addSpacing(4)
-        close_btn = QPushButton("CLOSE")
-        close_btn.setFixedHeight(30)
-        close_btn.setFont(QFont("Segoe UI", 9))
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
-            }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        close_btn.clicked.connect(self.hide)
-        lay.addWidget(close_btn)
-        self.adjustSize()
-
-    def _build_row(self, p: dict) -> QHBoxLayout:
-        row = QHBoxLayout(); row.setSpacing(6)
-
-        label_text = p["name"] if p["valid"] else f"{p['name']}  (⚠ {p['file']})"
-        lbl = QLabel(label_text)
-        lbl.setFont(QFont("Segoe UI", 8))
-        lbl.setStyleSheet(f"color: {C.TEXT if p['valid'] else C.TEXT_DIM}; background: transparent;")
-        lbl.setToolTip(p["description"] if p["valid"] else p["error"])
-        lbl.setWordWrap(False)
-        row.addWidget(lbl, stretch=1)
-
-        btn = QPushButton()
-        btn.setFixedSize(72, 24)
-        btn.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-        if not p["valid"]:
-            btn.setText("BROKEN")
-            btn.setEnabled(False)
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: transparent; color: {C.TEXT_DIM};
-                    border: 1px solid {C.BORDER}; border-radius: 3px;
-                }}
-            """)
-        else:
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._style_toggle(btn, p["enabled"])
-            btn.clicked.connect(lambda _, name=p["name"], b=btn: self._toggle(name, b))
-        row.addWidget(btn)
-        return row
-
-    def _style_toggle(self, btn: QPushButton, enabled: bool):
-        if enabled:
-            btn.setText("ON")
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: #001a08; color: {C.GREEN};
-                    border: 1px solid {C.GREEN_D}; border-radius: 3px;
-                }}
-                QPushButton:hover {{ background: #002010; }}
-            """)
-        else:
-            btn.setText("OFF")
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: transparent; color: {C.TEXT_DIM};
-                    border: 1px solid {C.BORDER}; border-radius: 3px;
-                }}
-                QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-            """)
-
-    def _toggle(self, name: str, btn: QPushButton):
-        from memory.config_manager import get_plugin_enabled, save_plugin_enabled
-        new_val = not get_plugin_enabled(name)
-        save_plugin_enabled(name, new_val)
-        self._style_toggle(btn, new_val)
-
-
-class _HudOverlay(QWidget):
-    """Base for the floating panels placed by hand over the HUD.
-
-    They are children of the central widget but sit in no layout, so Qt never
-    invalidates the region they occupy when they hide or shrink: the HUD keeps
-    painting around them and their last frame stays on screen as a ghost. Any
-    overlay positioned with _centre_overlay needs this."""
-
-    def hideEvent(self, e):
-        p = self.parentWidget()
-        if p is not None:
-            # Repaint exactly what we were covering, before we stop covering it.
-            p.update(self.geometry())
-        super().hideEvent(e)
-
-    def closeEvent(self, e):
-        p = self.parentWidget()
-        if p is not None:
-            p.update(self.geometry())
-        super().closeEvent(e)
-
-
-class ConfirmBanner(_HudOverlay):
-    """The gate in front of an action that cannot be taken back.
-
-    The old confirmation was a tool parameter the model filled in itself, which
-    means it confirmed its own shutdown requests. This is the interface asking,
-    and the answer travels from a human finger to core/confirm.py without the
-    model in the loop. Nothing blocks while it is up: the assistant keeps
-    talking, so this costs no latency — unlike the old gate, which spent two
-    tool round trips on every power command."""
-
-    answered = pyqtSignal(bool)
-    _OW = 430
-
-    def __init__(self, title: str, detail: str, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            ConfirmBanner {{
-                background: rgba(14, 3, 0, 250);
-                border: 1px solid {C.ACC};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._OW)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 16, 20, 16)
-        lay.setSpacing(8)
-
-        hdr = QLabel("Assistant Worker wants to:")
-        hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.ACC}; background: transparent;")
-        lay.addWidget(hdr)
-
-        ttl = QLabel(title)
-        ttl.setWordWrap(True)
-        ttl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        ttl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-        lay.addWidget(ttl)
-
-        if detail:
-            dtl = QLabel(detail)
-            dtl.setWordWrap(True)
-            dtl.setFont(QFont("Segoe UI", 8))
-            dtl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-            lay.addWidget(dtl)
-
-        row = QHBoxLayout(); row.setSpacing(8)
-
-        yes = QPushButton("Allow")
-        yes.setFixedHeight(32)
-        yes.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        yes.setCursor(Qt.CursorShape.PointingHandCursor)
-        yes.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.ACC};
-                border: 1px solid {C.ACC}; border-radius: 3px; }}
-            QPushButton:hover {{ background: rgba(255,107,0,40); }}
-        """)
-        yes.clicked.connect(lambda: self.answered.emit(True))
-        row.addWidget(yes)
-
-        no = QPushButton("Cancel")
-        no.setFixedHeight(32)
-        no.setFont(QFont("Segoe UI", 9))
-        no.setCursor(Qt.CursorShape.PointingHandCursor)
-        no.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px; }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        no.clicked.connect(lambda: self.answered.emit(False))
-        row.addWidget(no)
-        lay.addLayout(row)
-
-        # Default focus on CANCEL: if someone hits Enter without reading, the
-        # safe answer wins.
-        no.setDefault(True)
-        no.setFocus()
-
-
-class AudioDeviceOverlay(_HudOverlay):
-    """Choose which microphone Assistant Worker listens to and which speakers it uses.
-
-    Both audio streams used to open with no `device=` at all, so they always
-    took the OS default — which on Windows moves by itself the moment a headset
-    is plugged in. 'Assistant Worker can't hear me' is usually 'Assistant Worker is listening to the
-    webcam'."""
-
-    picked = pyqtSignal()      # emitted after Apply, when something changed
-    _OW = 460
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        from core.audio_devices import list_devices, DEFAULT_LABEL
-        from memory.config_manager import get_input_device, get_output_device
-
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            AudioDeviceOverlay {{
-                background: rgba(0, 6, 10, 245);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._OW)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 16, 20, 16)
-        lay.setSpacing(6)
-
-        hdr = QLabel("🎧  AUDIO DEVICES")
-        hdr.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        lay.addWidget(hdr)
-
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep)
-
-        _combo_css = (
-            f"QComboBox {{ background: #000d12; color: {C.TEXT}; "
-            f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px; }}"
-            f"QComboBox:hover {{ border-color: {C.BORDER_B}; }}"
-            f"QComboBox QAbstractItemView {{ background: #000d12; color: {C.TEXT}; "
-            f"selection-background-color: {C.PRI_GHO}; border: 1px solid {C.BORDER}; }}"
-        )
-
-        def _row(label: str, kind: str, current: str) -> QComboBox:
-            cap = QLabel(label)
-            cap.setFont(QFont("Segoe UI", 8))
-            cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-            lay.addWidget(cap)
-
-            box = QComboBox()
-            box.setFont(QFont("Segoe UI", 9))
-            box.setFixedHeight(30)
-            box.setStyleSheet(_combo_css)
-            # The list is served from a cache warmed on a background thread at
-            # startup, so opening this panel never blocks the Qt thread on the
-            # host audio API.
-            box.addItem(DEFAULT_LABEL, "")
-            for name in list_devices(kind, nonblocking=True):
-                box.addItem(name, name)
-            idx = box.findData(current) if current else 0
-            box.setCurrentIndex(idx if idx >= 0 else 0)
-            if current and idx < 0:
-                # Saved device is not plugged in right now. Show it rather than
-                # silently resetting the user's choice to default.
-                box.addItem(f"{current}  (not connected)", current)
-                box.setCurrentIndex(box.count() - 1)
-            lay.addWidget(box)
-            return box
-
-        self._in_box  = _row("MICROPHONE — what Assistant Worker hears you with",
-                             "input", get_input_device())
-        lay.addSpacing(4)
-        self._out_box = _row("SPEAKERS — what Assistant Worker talks through",
-                             "output", get_output_device())
-        from core.audio_devices import devices_ready
-        if not devices_ready():
-            self._devices_timer = QTimer(self)
-            def refresh_devices():
-                if not devices_ready():
-                    return
-                self._devices_timer.stop()
-                for kind, box in (("input", self._in_box), ("output", self._out_box)):
-                    current = box.currentData()
-                    box.clear()
-                    box.addItem(DEFAULT_LABEL, "")
-                    for name in list_devices(kind, nonblocking=True):
-                        box.addItem(name, name)
-                    index = box.findData(current)
-                    if current and index < 0:
-                        box.addItem(f"{current}  (not connected)", current)
-                        index = box.count()-1
-                    box.setCurrentIndex(max(0, index))
-            self._devices_timer.timeout.connect(refresh_devices)
-            self._devices_timer.start(250)
-
-        lay.addSpacing(4)
-        from memory.config_manager import get_voice_mode, save_voice_mode
-        cap_vm = QLabel("VOICE MODE — Cloud (Gemini Live) or local offline fallback")
-        cap_vm.setFont(QFont("Segoe UI", 8))
-        cap_vm.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        lay.addWidget(cap_vm)
-
-        self._mode_box = QComboBox()
-        self._mode_box.setFont(QFont("Segoe UI", 9))
-        self._mode_box.setFixedHeight(30)
-        self._mode_box.setStyleSheet(_combo_css)
-        self._mode_box.addItem("Automatic (Cloud when online, Offline when offline)", "automatic")
-        self._mode_box.addItem("Cloud Only (Gemini Live)", "cloud")
-        self._mode_box.addItem("Offline Only (Local Windows TTS + Offline STT)", "offline")
-        cur_vm = get_voice_mode()
-        vm_idx = self._mode_box.findData(cur_vm)
-        self._mode_box.setCurrentIndex(vm_idx if vm_idx >= 0 else 0)
-        lay.addWidget(self._mode_box)
-
-        note = QLabel("Applying reconnects the session. Your conversation is kept.")
-        note.setWordWrap(True)
-        note.setFont(QFont("Segoe UI", 7))
-        note.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        lay.addSpacing(6)
-        lay.addWidget(note)
-
-        models_link = QPushButton("📥  MANAGE OFFLINE SPEECH MODELS...")
-        models_link.setFixedHeight(28)
-        models_link.setFont(QFont("Segoe UI", 8))
-        models_link.setCursor(Qt.CursorShape.PointingHandCursor)
-        models_link.setStyleSheet(f"""
-            QPushButton {{ background: #000d12; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}
-            QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
-        """)
-        models_link.clicked.connect(self._open_models_overlay)
-        lay.addWidget(models_link)
-        lay.addSpacing(4)
-
-        row = QHBoxLayout(); row.setSpacing(8)
-        ok = QPushButton("▸  APPLY")
-        ok.setFixedHeight(32)
-        ok.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        ok.setCursor(Qt.CursorShape.PointingHandCursor)
-        ok.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}
-            QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
-        """)
-        ok.clicked.connect(self._apply)
-        row.addWidget(ok)
-
-        cancel = QPushButton("CLOSE")
-        cancel.setFixedHeight(32)
-        cancel.setFont(QFont("Segoe UI", 9))
-        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        cancel.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px; }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        cancel.clicked.connect(self.hide)
-        row.addWidget(cancel)
-        lay.addLayout(row)
-
-    def _open_models_overlay(self):
-        self.hide()
-        p = self.parentWidget()
-        if p and hasattr(p.window(), "_open_offline_models"):
-            p.window()._open_offline_models()
-
-    def _apply(self):
-        from memory.config_manager import (
-            get_input_device, get_output_device,
-            save_input_device, save_output_device,
-            get_voice_mode, save_voice_mode,
-        )
-        new_in  = self._in_box.currentData()  or ""
-        new_out = self._out_box.currentData() or ""
-        new_vm  = self._mode_box.currentData() or "automatic"
-        changed = (new_in != get_input_device()) or (new_out != get_output_device()) or (new_vm != get_voice_mode())
-        save_input_device(new_in)
-        save_output_device(new_out)
-        save_voice_mode(new_vm)
-        self.hide()
-        # Only rebuild the session if something actually moved — a no-op Apply
-        # should not cost a reconnect.
-        if changed:
-            self.picked.emit()
-
-
-_MODEL_DOWNLOADS = set()
-_MODEL_DOWNLOAD_CLEANUP_REGISTERED = False
-
-
-def _cancel_model_downloads():
-    for thread in tuple(_MODEL_DOWNLOADS):
-        thread.cancel_token.cancel()
-
-
-def _finish_model_downloads():
-    """Interpreter-exit cleanup, after the GUI closes; never terminate workers."""
-    _cancel_model_downloads()
-    for thread in tuple(_MODEL_DOWNLOADS):
-        thread.wait()
-        _MODEL_DOWNLOADS.discard(thread)
-
-
-class _ModelDownloadThread(QThread):
-    progress = pyqtSignal(str, int, int, int)  # (model_key, downloaded_bytes, total_bytes, percent)
-    finished = pyqtSignal(str, bool, str)      # (model_key, success, message)
-
-    def __init__(self, manager, model_key: str, cancel_token, parent=None):
-        # A closing overlay must not destroy a still-running native QThread.
-        # The explicit registry owns it until completion/interpreter shutdown.
-        super().__init__(None)
-        self.manager = manager
-        self.model_key = model_key
-        self.cancel_token = cancel_token
-
-    def run(self):
-        try:
-            def _cb(dl: int, tot: int, pct: int):
-                self.progress.emit(self.model_key, dl, tot, pct)
-
-            ok = self.manager.download_model(
-                self.model_key,
-                progress_cb=_cb,
-                cancel_token=self.cancel_token,
-            )
-            if ok:
-                self.finished.emit(self.model_key, True, "Download completed successfully.")
-            else:
-                self.finished.emit(self.model_key, False, "Download was cancelled or incomplete.")
-        except Exception as e:
-            self.finished.emit(self.model_key, False, str(e))
-
-
-class OfflineModelsOverlay(_HudOverlay):
-    """Manage offline speech recognition models (Vosk and Whisper)."""
-    _OW = 540
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        from core.offline_fallback import ModelManager, CancellationToken
-        self._manager = ModelManager()
-        self._active_threads: dict[str, _ModelDownloadThread] = {}
-        self._cancel_tokens: dict[str, CancellationToken] = {}
-        self._model_cards: dict[str, dict] = {}
-
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            OfflineModelsOverlay {{
-                background: rgba(0, 6, 10, 248);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._OW)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 14, 18, 14)
-        lay.setSpacing(6)
-
-        hdr_row = QHBoxLayout()
-        hdr = QLabel("📥  OFFLINE SPEECH MODELS")
-        hdr.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        hdr_row.addWidget(hdr)
-        hdr_row.addStretch()
-
-        close_btn = QPushButton("✕")
-        close_btn.setFixedSize(24, 24)
-        close_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_MED}; border: none; }}
-            QPushButton:hover {{ color: {C.PRI}; }}
-        """)
-        close_btn.clicked.connect(self.hide)
-        hdr_row.addWidget(close_btn)
-        lay.addLayout(hdr_row)
-
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep)
-
-        meta_row = QHBoxLayout()
-        meta_row.setSpacing(8)
-        self._storage_lbl = QLabel()
-        self._storage_lbl.setFont(QFont("Segoe UI", 8))
-        self._storage_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        meta_row.addWidget(self._storage_lbl)
-        meta_row.addStretch()
-
-        open_folder_btn = QPushButton("📂  OPEN MODELS FOLDER")
-        open_folder_btn.setFixedHeight(24)
-        open_folder_btn.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-        open_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        open_folder_btn.setStyleSheet(f"""
-            QPushButton {{ background: #000d12; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 3px; padding: 0 8px; }}
-            QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
-        """)
-        open_folder_btn.clicked.connect(self._manager.open_models_folder)
-        meta_row.addWidget(open_folder_btn)
-        lay.addLayout(meta_row)
-
-        lay.addSpacing(4)
-
-        self._cards_layout = QVBoxLayout()
-        self._cards_layout.setSpacing(8)
-        lay.addLayout(self._cards_layout)
-
-        for m in self._manager.list_models():
-            card_w = self._create_model_card(m)
-            self._cards_layout.addWidget(card_w)
-
-        self._update_storage_summary()
-
-        lay.addSpacing(6)
-        bot_row = QHBoxLayout()
-        bot_row.addStretch()
-        done_btn = QPushButton("CLOSE")
-        done_btn.setFixedSize(90, 28)
-        done_btn.setFont(QFont("Segoe UI", 8))
-        done_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        done_btn.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px; }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        done_btn.clicked.connect(self.hide)
-        bot_row.addWidget(done_btn)
-        lay.addLayout(bot_row)
-
-    def _create_model_card(self, meta: dict) -> QWidget:
-        key = meta["key"]
-        card = QFrame()
-        card.setStyleSheet(f"""
-            QFrame {{
-                background: #000c14;
-                border: 1px solid {C.BORDER};
-                border-radius: 4px;
-                padding: 6px;
-            }}
-        """)
-        c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(8, 6, 8, 6)
-        c_lay.setSpacing(4)
-
-        top = QHBoxLayout()
-        name_lbl = QLabel(meta["name"])
-        name_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        name_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-        top.addWidget(name_lbl)
-        top.addStretch()
-
-        status_lbl = QLabel()
-        status_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        top.addWidget(status_lbl)
-        c_lay.addLayout(top)
-
-        desc_lbl = QLabel(meta["description"])
-        desc_lbl.setWordWrap(True)
-        desc_lbl.setFont(QFont("Segoe UI", 7))
-        desc_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        c_lay.addWidget(desc_lbl)
-
-        pbar = QProgressBar()
-        pbar.setFixedHeight(6)
-        pbar.setTextVisible(False)
-        pbar.setStyleSheet(f"""
-            QProgressBar {{ background: #00121a; border: none; border-radius: 3px; }}
-            QProgressBar::chunk {{ background: {C.PRI}; border-radius: 3px; }}
-        """)
-        pbar.hide()
-        c_lay.addWidget(pbar)
-
-        p_lbl = QLabel()
-        p_lbl.setFont(QFont("Segoe UI", 7))
-        p_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        p_lbl.hide()
-        c_lay.addWidget(p_lbl)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-
-        action_btn = QPushButton()
-        action_btn.setFixedHeight(24)
-        action_btn.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_row.addWidget(action_btn)
-        c_lay.addLayout(btn_row)
-
-        self._model_cards[key] = {
-            "widget": card,
-            "status_lbl": status_lbl,
-            "pbar": pbar,
-            "p_lbl": p_lbl,
-            "action_btn": action_btn,
-            "meta": meta,
-        }
-
-        self._refresh_card(key)
-        return card
-
-    def _refresh_card(self, key: str):
-        card_data = self._model_cards.get(key)
-        if not card_data:
-            return
-
-        status_lbl = card_data["status_lbl"]
-        pbar = card_data["pbar"]
-        p_lbl = card_data["p_lbl"]
-        action_btn = card_data["action_btn"]
-
-        installed = self._manager.is_installed(key)
-        is_downloading = key in self._active_threads
-
-        if is_downloading:
-            status_lbl.setText("● DOWNLOADING")
-            status_lbl.setStyleSheet("color: #06b6d4; background: transparent;")
-            pbar.show()
-            p_lbl.show()
-            action_btn.setText("CANCEL")
-            action_btn.setStyleSheet(f"""
-                QPushButton {{ background: #20000a; color: {C.MUTED_C};
-                    border: 1px solid {C.MUTED_C}; border-radius: 3px; padding: 0 10px; }}
-                QPushButton:hover {{ background: #350010; }}
-            """)
-            try: action_btn.clicked.disconnect()
-            except Exception: pass
-            action_btn.clicked.connect(lambda _, k=key: self._cancel_download(k))
-        elif installed:
-            sz = self._manager.get_model_size_mb(key)
-            status_lbl.setText(f"● INSTALLED ({sz} MB)")
-            status_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
-            pbar.hide()
-            p_lbl.hide()
-            action_btn.setText("DELETE")
-            action_btn.setStyleSheet(f"""
-                QPushButton {{ background: transparent; color: {C.TEXT_DIM};
-                    border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 10px; }}
-                QPushButton:hover {{ color: #ef4444; border-color: #ef4444; }}
-            """)
-            try: action_btn.clicked.disconnect()
-            except Exception: pass
-            action_btn.clicked.connect(lambda _, k=key: self._delete_model(k))
-        else:
-            status_lbl.setText("○ NOT INSTALLED")
-            status_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-            pbar.hide()
-            p_lbl.hide()
-            action_btn.setText("DOWNLOAD")
-            action_btn.setStyleSheet(f"""
-                QPushButton {{ background: #00140a; color: {C.GREEN};
-                    border: 1px solid {C.GREEN}; border-radius: 3px; padding: 0 10px; }}
-                QPushButton:hover {{ background: #002514; }}
-            """)
-            try: action_btn.clicked.disconnect()
-            except Exception: pass
-            action_btn.clicked.connect(lambda _, k=key: self._start_download(k))
-
-    def _update_storage_summary(self):
-        tot = self._manager.get_total_models_size_mb()
-        self._storage_lbl.setText(f"Disk used: {tot:.1f} MB in %LOCALAPPDATA%\\AssistantWorker\\models\\")
-
-    def _start_download(self, key: str):
-        from core.offline_fallback import CancellationToken
-        if key in self._active_threads:
-            return
-        from core.resource_governor import get_resource_governor
-        if len(self._active_threads) >= get_resource_governor().get_effective_policy().max_expensive_operations:
-            card = self._model_cards.get(key)
-            if card:
-                card["p_lbl"].setText("Finish or cancel the active download before starting another.")
-            return
-        global _MODEL_DOWNLOAD_CLEANUP_REGISTERED
-        if not _MODEL_DOWNLOAD_CLEANUP_REGISTERED:
-            import atexit
-            atexit.register(_finish_model_downloads)
-            QApplication.instance().aboutToQuit.connect(_cancel_model_downloads)
-            _MODEL_DOWNLOAD_CLEANUP_REGISTERED = True
-        token = CancellationToken()
-        self._cancel_tokens[key] = token
-        thread = _ModelDownloadThread(self._manager, key, token, parent=self)
-        _MODEL_DOWNLOADS.add(thread)
-        import weakref
-        reference = weakref.ref(thread)
-        def forget():
-            worker = reference()
-            if worker is not None:
-                _MODEL_DOWNLOADS.discard(worker)
-        thread.destroyed.connect(forget)
-        # Preserve the existing result signal while using QThread's real,
-        # zero-argument completion signal for native lifecycle cleanup.
-        QThread.finished.__get__(thread, type(thread)).connect(thread.deleteLater)
-        thread.progress.connect(self._on_download_progress)
-        thread.finished.connect(self._on_download_finished)
-        self._active_threads[key] = thread
-        thread.start()
-        self._refresh_card(key)
-
-    def _cancel_download(self, key: str):
-        token = self._cancel_tokens.get(key)
-        if token:
-            token.cancel()
-
-    def _delete_model(self, key: str):
-        self._manager.delete_model(key)
-        self._refresh_card(key)
-        self._update_storage_summary()
-
-    def _on_download_progress(self, key: str, dl: int, tot: int, pct: int):
-        card = self._model_cards.get(key)
-        if card:
-            card["pbar"].setValue(pct)
-            dl_mb = dl / (1024 * 1024)
-            tot_mb = tot / (1024 * 1024)
-            card["p_lbl"].setText(f"Downloading: {dl_mb:.1f} MB / {tot_mb:.1f} MB ({pct}%)")
-
-    def _on_download_finished(self, key: str, ok: bool, msg: str):
-        if key in self._active_threads:
-            del self._active_threads[key]
-        if key in self._cancel_tokens:
-            del self._cancel_tokens[key]
-        self._refresh_card(key)
-        self._update_storage_summary()
-        if not ok and key in self._model_cards:
-            self._model_cards[key]["p_lbl"].setText(msg)
-
-
-class MemoryOverlay(_HudOverlay):
-    """Everything Assistant Worker has stored about you, and when it learned it.
-
-    Memory used to be a 2200-character store that deleted its oldest entries
-    when full and mentioned it only on stdout. The cap is gone; this panel is
-    the other half of that change — a memory you cannot inspect is a memory you
-    cannot trust, and 'delete' has to be something the person can do."""
-
-    _OW = 520
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            MemoryOverlay {{
-                background: rgba(0, 6, 10, 246);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._OW)
-
-        self._lay = QVBoxLayout(self)
-        self._lay.setContentsMargins(20, 16, 20, 16)
-        self._lay.setSpacing(5)
-        self._rebuild()
-
-    def _clear_layout(self):
-        """Take every item out of the layout and detach it from the widget tree
-        in this call.
-
-        deleteLater() on its own is not enough: it queues destruction for the
-        next event-loop pass, and until then the old rows are still children of
-        this widget and still paint — which is what drew half of the previous
-        panel over the new one. setParent(None) removes them from the tree now;
-        deleteLater() then frees them safely."""
-        while self._lay.count():
-            item = self._lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                # hide() stops it painting in this frame; deleteLater() frees it
-                # safely afterwards. setParent(None) would also stop the paint,
-                # but it turns the widget into a top-level window for the moment
-                # between the two calls, which is not something to leave lying
-                # around inside a click handler.
-                w.hide()
-                w.deleteLater()
-                continue
-            sub = item.layout()
-            if sub is not None:
-                while sub.count():
-                    si = sub.takeAt(0)
-                    sw = si.widget()
-                    if sw is not None:
-                        sw.hide()
-                        sw.deleteLater()
-                sub.deleteLater()
-
-    def _settle(self, before):
-        """Size the panel to its content, re-centre it, and repaint what the old
-        size covered.
-
-        The re-size has to happen here rather than at the end of _rebuild
-        because Qt has not polished the freshly-created children at that point,
-        so the size hint it would read is the empty-layout one. Measured: a
-        first adjustSize() returned 32 px for a panel whose content needed 155,
-        and a second call — after the same widgets had been through the event
-        loop — returned 155. So this runs twice: once now, once on the next
-        turn, from _rebuild.
-
-        The re-centre and the repaint are needed because the overlay is placed
-        by hand and is in no layout: shrinking it leaves it off-centre and
-        leaves its former pixels on screen, since nothing tells the parent that
-        region changed. The repaint has to cover the union of the old and new
-        rectangles."""
-        self._lay.invalidate()
-        self._lay.activate()
-        self.updateGeometry()
-        self.adjustSize()
-
-        p = self.parentWidget()
-        if p is None:
-            self.update()
-            return
-        self.move(max(0, (p.width()  - self.width())  // 2),
-                  max(0, (p.height() - self.height()) // 2))
-        p.update(before.united(self.geometry()))
-        self.update()
-
-    def _rebuild(self):
-        before = self.geometry()
-        self._clear_layout()
-
-        from memory.memory_manager import all_entries_for_ui
-
-        hdr = QLabel("🧠  WHAT Assistant Worker REMEMBERS")
-        hdr.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        self._lay.addWidget(hdr)
-
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        self._lay.addWidget(sep)
-
-        rows = all_entries_for_ui()
-
-        cap = QLabel(f"{len(rows)} stored facts — newest first. "
-                     f"Kept in memory/long_term.json on this machine. "
-                     f"The AI you chose sees them when it answers you.")
-        cap.setWordWrap(True)
-        cap.setFont(QFont("Segoe UI", 7))
-        cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        self._lay.addWidget(cap)
-
-        if not rows:
-            empty = QLabel("Nothing stored yet.")
-            empty.setFont(QFont("Segoe UI", 9))
-            empty.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-            self._lay.addWidget(empty)
-        else:
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setFixedHeight(min(420, 34 * len(rows) + 10))
-            scroll.setStyleSheet(
-                f"QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 3px; "
-                f"background: transparent; }}"
-            )
-            inner = QWidget()
-            ilay  = QVBoxLayout(inner)
-            ilay.setContentsMargins(6, 6, 6, 6)
-            ilay.setSpacing(3)
-
-            for r in rows:
-                line = QHBoxLayout(); line.setSpacing(6)
-                txt = QLabel(f"<b>{r['key'].replace('_', ' ')}</b> "
-                             f"<span style='color:{C.TEXT_MED}'>— {r['value']}</span>")
-                txt.setWordWrap(True)
-                txt.setFont(QFont("Segoe UI", 8))
-                txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-                line.addWidget(txt, 1)
-
-                meta = QLabel(f"{r['category'][:4]} · {r['updated'] or '—'}")
-                meta.setFont(QFont("Segoe UI", 7))
-                meta.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-                line.addWidget(meta)
-
-                rm = QPushButton("✕")
-                rm.setFixedSize(20, 20)
-                rm.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-                rm.setCursor(Qt.CursorShape.PointingHandCursor)
-                rm.setToolTip("Forget this")
-                rm.setStyleSheet(f"""
-                    QPushButton {{ background: transparent; color: {C.TEXT_DIM};
-                        border: 1px solid {C.BORDER}; border-radius: 3px; }}
-                    QPushButton:hover {{ color: {C.RED}; border-color: {C.RED}; }}
-                """)
-                rm.clicked.connect(
-                    lambda _=False, c=r["category"], k=r["key"]: self._forget(c, k))
-                line.addWidget(rm)
-
-                holder = QWidget()
-                holder.setLayout(line)
-                ilay.addWidget(holder)
-
-            ilay.addStretch()
-            scroll.setWidget(inner)
-            self._lay.addWidget(scroll)
-
-        close = QPushButton("CLOSE")
-        forget_chat = QPushButton("CLEAR CONVERSATION HISTORY")
-        forget_chat.setToolTip("Forget the last chat with OpenAI, Claude or Ollama. "
-                               "Stored facts, tasks and notes are kept.")
-        for button in (forget_chat, close):
-            button.setFixedHeight(30)
-            button.setFont(QFont("Segoe UI", 9))
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setStyleSheet(f"""
-                QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                    border: 1px solid {C.BORDER}; border-radius: 3px; }}
-                QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-            """)
-            self._lay.addWidget(button)
-        from core.providers import history
-        self._forget_chat_btn = forget_chat
-        forget_chat.clicked.connect(lambda _=False: forget_chat.setText(history.clear().split(". ")[0]))
-        close.clicked.connect(self.hide)
-
-        self._settle(before)
-        # …and again once Qt has polished the new children, because the size
-        # hint is not final until then. Harmless when the first pass already
-        # got it right: _settle is idempotent.
-        QTimer.singleShot(0, lambda g=before: self._settle(g))
-
-    def _forget(self, category: str, key: str):
-        from memory.memory_manager import forget
-        forget(key, category)
-        # Rebuild on the NEXT event-loop turn, not inside this click handler.
-        # The rebuild destroys the very ✕ button that emitted this signal, and
-        # Qt is entitled to touch the sender after a slot returns; tearing it
-        # down mid-emission is how a widget ends up half-alive on screen.
-        QTimer.singleShot(0, self._rebuild)
-
-
-class ClipboardPanel(QWidget):
-    """Floating panel shown when text is copied — offers quick Jarvis actions."""
-
-    action_requested = pyqtSignal(str)
-    _W, _H = 326, 112
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            ClipboardPanel {{
-                background: rgba(0, 8, 14, 248);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._W)
-        self._clip_text = ""
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 7)
-        lay.setSpacing(4)
-
-        hdr = QHBoxLayout(); hdr.setSpacing(4)
-        icon_lbl = QLabel("◈  CLIPBOARD DETECTED")
-        icon_lbl.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-        icon_lbl.setStyleSheet(f"color: {C.ACC2}; background: transparent;")
-        hdr.addWidget(icon_lbl); hdr.addStretch()
-        x_btn = QPushButton("✕")
-        x_btn.setFixedSize(16, 16)
-        x_btn.setFont(QFont("Segoe UI", 8))
-        x_btn.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
-        x_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        x_btn.clicked.connect(self.hide)
-        hdr.addWidget(x_btn)
-        lay.addLayout(hdr)
-
-        self._preview = QLabel()
-        self._preview.setFont(QFont("Segoe UI", 8))
-        self._preview.setStyleSheet(f"""
-            color: {C.TEXT}; background: {C.PANEL2};
-            border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 6px;
-        """)
-        self._preview.setWordWrap(False)
-        self._preview.setFixedHeight(28)
-        lay.addWidget(self._preview)
-
-        btn_row = QHBoxLayout(); btn_row.setSpacing(4)
-        _bs = (f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT_MED}; "
-               f"border: 1px solid {C.BORDER}; border-radius: 2px; }}"
-               f"QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}")
-        for label, cmd_fmt in [
-            ("TRANSLATE", "Translate this text to English: {text}"),
-            ("SUMMARISE", "Summarise this: {text}"),
-            ("EXPLAIN",   "Explain this: {text}"),
-            ("FIX",       "Fix grammar and spelling: {text}"),
-        ]:
-            b = QPushButton(label)
-            b.setFixedHeight(22)
-            b.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setStyleSheet(_bs)
-            b.clicked.connect(lambda _, c=cmd_fmt: self._trigger(c))
-            btn_row.addWidget(b)
-        lay.addLayout(btn_row)
-
-        self._dismiss_timer = QTimer(self)
-        self._dismiss_timer.setSingleShot(True)
-        self._dismiss_timer.timeout.connect(self.hide)
-        self.hide()
-
-    def _trigger(self, cmd_fmt: str):
-        if self._clip_text:
-            self.action_requested.emit(cmd_fmt.format(text=self._clip_text[:800]))
-        self.hide()
-
-    def show_clipboard(self, text: str):
-        self._clip_text = text
-        preview = text[:58].replace('\n', ' ')
-        if len(text) > 58:
-            preview += "…"
-        self._preview.setText(f'"{preview}"')
-        self.show(); self.raise_()
-        self._dismiss_timer.start(8000)
-
-
-class PluginSettingsOverlay(QWidget):
-    """Floating overlay — renders per-plugin settings forms.
-
-    Fully generic: it iterates the settings schemas a plugin declared via its
-    PLUGIN_SETTINGS constant (delivered by PluginRegistry.settings_schemas) and
-    builds a form for each. It knows NOTHING about any specific plugin, so the
-    core stays clean and plugins remain pure drop-in — install a plugin that
-    declares fields (e.g. the 3D-printer suite) and its section appears here;
-    install none and this panel simply says there's nothing to configure.
-    """
-
-    _test_done = pyqtSignal(str, bool, str)   # namespace, ok, message
-    _OW = 460
-
-    def __init__(self, sections: list[dict], parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            PluginSettingsOverlay {{
-                background: rgba(0, 6, 10, 245);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        self._sections = sections or []
-        self._widgets: dict[tuple, object] = {}    # (namespace, key) -> input widget
-        self._types:   dict[tuple, str]    = {}     # (namespace, key) -> field type
-        self._status_labels: dict[str, QLabel] = {} # namespace -> status QLabel
-        self._test_done.connect(self._on_test_done)
-
-        self._fs = (f"QLineEdit {{ background: #000d12; color: {C.TEXT}; "
-                    f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px; }}"
-                    f"QLineEdit:focus {{ border: 1px solid {C.PRI}; }}")
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(22, 16, 22, 16)
-        root.setSpacing(8)
-
-        root.addWidget(self._lbl("⚙  PLUGIN SETTINGS", 12, True))
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        root.addWidget(sep)
-
-        if not self._sections:
-            root.addWidget(self._lbl(
-                "No configurable plugins are installed.\nDrop a plugin that needs "
-                "settings (like the 3D-printer suite) into the plugins folder and "
-                "it will show up here.", 9, color=C.TEXT_DIM))
-        else:
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QFrame.Shape.NoFrame)
-            scroll.setStyleSheet("QScrollArea { background: transparent; }")
-            inner = QWidget()
-            inner.setStyleSheet("background: transparent;")
-            form = QVBoxLayout(inner)
-            form.setContentsMargins(0, 0, 6, 0)
-            form.setSpacing(6)
-            for sec in self._sections:
-                self._build_section(form, sec)
-            form.addStretch(1)
-            scroll.setWidget(inner)
-            root.addWidget(scroll, 1)
-
-        # ── bottom buttons ───────────────────────────────────────────────────
-        btn_row = QHBoxLayout(); btn_row.setSpacing(8)
-        if self._sections:
-            save_btn = QPushButton("▸  SAVE")
-            save_btn.setFixedHeight(34)
-            save_btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-            save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            save_btn.setStyleSheet(f"""
-                QPushButton {{ background: transparent; color: {C.PRI};
-                    border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}
-                QPushButton:hover {{ background: {C.PRI_GHO}; border: 1px solid {C.PRI}; }}
-            """)
-            save_btn.clicked.connect(self._save_all)
-            btn_row.addWidget(save_btn)
-
-        close_btn = QPushButton("CLOSE")
-        close_btn.setFixedHeight(34)
-        close_btn.setFont(QFont("Segoe UI", 9))
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px; }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        close_btn.clicked.connect(self.hide)
-        btn_row.addWidget(close_btn)
-        root.addLayout(btn_row)
-
-    # ── helpers ───────────────────────────────────────────────────────────────
-    def _lbl(self, txt, fs=9, bold=False, color=C.PRI,
-             align=Qt.AlignmentFlag.AlignLeft):
-        w = QLabel(txt); w.setAlignment(align); w.setWordWrap(True)
-        w.setFont(QFont("Segoe UI", fs,
-                        QFont.Weight.Bold if bold else QFont.Weight.Normal))
-        w.setStyleSheet(f"color: {color}; background: transparent;")
-        return w
-
-    def _build_section(self, form: QVBoxLayout, sec: dict):
-        ns     = sec.get("namespace") or sec.get("plugin") or "plugin"
-        title  = sec.get("title") or ns
-        fields = sec.get("fields") or []
-        values = sec.get("values") or {}
-
-        form.addSpacing(4)
-        form.addWidget(self._lbl(title, 10, True, C.PRI))
-
-        for field in fields:
-            if not isinstance(field, dict) or not field.get("key"):
-                continue
-            key   = field["key"]
-            ftype = (field.get("type") or "text").lower()
-            label = field.get("label") or key
-            default = field.get("default")
-            stored  = values.get(key, default)
-
-            form.addWidget(self._lbl(label.upper(), 8, color=C.TEXT_DIM))
-
-            if ftype == "choice":
-                w = QComboBox()
-                w.addItems([str(o) for o in field.get("options", [])])
-                w.setFont(QFont("Segoe UI", 9))
-                w.setFixedHeight(30)
-                w.setStyleSheet(
-                    f"QComboBox {{ background: #000d12; color: {C.TEXT}; "
-                    f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 2px 8px; }}"
-                    f"QComboBox QAbstractItemView {{ background: #000d12; color: {C.TEXT}; "
-                    f"selection-background-color: {C.PRI_GHO}; }}")
-                if stored is not None:
-                    w.setCurrentText(str(stored))
-            elif ftype == "toggle":
-                w = QPushButton()
-                w.setCheckable(True)
-                w.setChecked(bool(stored))
-                w.setFixedHeight(28)
-                w.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-                w.setCursor(Qt.CursorShape.PointingHandCursor)
-                self._style_toggle(w)
-                w.toggled.connect(lambda _=False, b=w: self._style_toggle(b))
-            else:  # text / password
-                w = QLineEdit("" if stored is None else str(stored))
-                w.setFont(QFont("Segoe UI", 10))
-                w.setFixedHeight(30)
-                w.setStyleSheet(self._fs)
-                if field.get("placeholder"):
-                    w.setPlaceholderText(str(field["placeholder"]))
-                if ftype == "password":
-                    w.setEchoMode(QLineEdit.EchoMode.Password)
-
-            self._widgets[(ns, key)] = w
-            self._types[(ns, key)]   = ftype
-            form.addWidget(w)
-
-        # optional test/connect action button + status line
-        action = sec.get("action")
-        if isinstance(action, dict) and callable(action.get("run")):
-            form.addSpacing(2)
-            ab = QPushButton(str(action.get("label") or "TEST"))
-            ab.setFixedHeight(30)
-            ab.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-            ab.setCursor(Qt.CursorShape.PointingHandCursor)
-            ab.setStyleSheet(f"""
-                QPushButton {{ background: #00091a; color: {C.PRI};
-                    border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}
-                QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
-            """)
-            ab.clicked.connect(lambda _=False, n=ns: self._run_action(n))
-            form.addWidget(ab)
-
-        status = self._lbl("", 8, color=C.TEXT_DIM)
-        self._status_labels[ns] = status
-        form.addWidget(status)
-
-        line = QFrame(); line.setFrameShape(QFrame.Shape.HLine)
-        line.setStyleSheet(f"color: {C.BORDER}; margin: 4px 0;")
-        form.addWidget(line)
-
-    def _style_toggle(self, btn: QPushButton):
-        on = btn.isChecked()
-        btn.setText("ON" if on else "OFF")
-        if on:
-            btn.setStyleSheet(f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI}; "
-                              f"border: 1px solid {C.PRI}; border-radius: 3px; }}")
-        else:
-            btn.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.TEXT_MED}; "
-                              f"border: 1px solid {C.BORDER}; border-radius: 3px; }}")
-
-    # ── data ──────────────────────────────────────────────────────────────────
-    def _gather(self, ns: str) -> dict:
-        out = {}
-        for (n, key), w in self._widgets.items():
-            if n != ns:
-                continue
-            t = self._types.get((n, key), "text")
-            if t == "choice":
-                out[key] = w.currentText()
-            elif t == "toggle":
-                out[key] = w.isChecked()
-            else:
-                out[key] = w.text().strip()
-        return out
-
-    def _save_ns(self, ns: str):
-        from memory.config_manager import save_plugin_config
-        save_plugin_config(ns, self._gather(ns))
-
-    def _save_all(self):
-        for sec in self._sections:
-            ns = sec.get("namespace") or sec.get("plugin")
-            if ns:
-                self._save_ns(ns)
-                lbl = self._status_labels.get(ns)
-                if lbl:
-                    lbl.setText("Saved ✓")
-                    lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-
-    def _run_action(self, ns: str):
-        sec = next((s for s in self._sections
-                    if (s.get("namespace") or s.get("plugin")) == ns), None)
-        if not sec:
-            return
-        run_fn = (sec.get("action") or {}).get("run")
-        if not callable(run_fn):
-            return
-        self._save_ns(ns)                 # persist what the user typed before testing
-        values = self._gather(ns)
-        lbl = self._status_labels.get(ns)
-        if lbl:
-            lbl.setText("Testing…")
-            lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-
-        def worker():
-            try:
-                res = run_fn(values)
-                if isinstance(res, tuple) and len(res) == 2:
-                    ok, msg = bool(res[0]), str(res[1])
-                else:
-                    ok, msg = bool(res), str(res)
-            except Exception as e:
-                ok, msg = False, str(e)
-            self._test_done.emit(ns, ok, msg)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _on_test_done(self, ns: str, ok: bool, msg: str):
-        lbl = self._status_labels.get(ns)
-        if not lbl:
-            return
-        lbl.setText(msg)
-        color = C.PRI if ok else "#ff6b6b"
-        lbl.setStyleSheet(f"color: {color}; background: transparent;")
-
-
-class RemoteKeyOverlay(QWidget):
-    """Floating overlay — QR code for instant phone pairing + manual key fallback."""
-
-    closed = pyqtSignal()
-
-    _OW, _OH = 400, 465
-
-    def __init__(self, url: str, key: str, auto_login_url: str = "",
-                 manual_url: str = "", expiry_secs: int = 600, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            RemoteKeyOverlay {{
-                background: rgba(0, 4, 12, 0.95);
-                border: 1px solid {C.BORDER_B};
-                border-radius: 14px;
-            }}
-        """)
-        self._expiry          = time.time() + expiry_secs
-        self._on_new_key      = None
-        self._auto_login_url  = auto_login_url
-        self._manual_url      = manual_url or url
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 16, 24, 16)
-        lay.setSpacing(5)
-
-        def _lbl(txt, fs=9, bold=False, color=C.PRI,
-                 align=Qt.AlignmentFlag.AlignCenter):
-            w = QLabel(txt)
-            w.setAlignment(align)
-            w.setFont(QFont("Segoe UI", fs,
-                            QFont.Weight.Bold if bold else QFont.Weight.Normal))
-            w.setStyleSheet(f"color: {color}; background: transparent;")
-            w.setWordWrap(True)
-            return w
-
-        lay.addWidget(_lbl("◈  REMOTE ACCESS", 12, True))
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
-        lay.addWidget(sep)
-
-        # ── QR code ───────────────────────────────────────────────────────────
-        self._qr_label = QLabel()
-        self._qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._qr_label.setFixedSize(176, 176)
-        self._qr_label.setStyleSheet(
-            "background: white; border-radius: 10px; padding: 4px;"
-        )
-        qr_row = QHBoxLayout()
-        qr_row.addStretch()
-        qr_row.addWidget(self._qr_label)
-        qr_row.addStretch()
-        lay.addLayout(qr_row)
-
-        self._update_qr(auto_login_url)
-
-        lay.addWidget(_lbl("Scan with phone camera to connect instantly", 8, color=C.TEXT_DIM))
-
-        sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
-        sep2.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
-        lay.addWidget(sep2)
-
-        lay.addWidget(_lbl("Or enter manually:", 7, color=C.TEXT_DIM,
-                           align=Qt.AlignmentFlag.AlignLeft))
-
-        self._url_lbl = QLabel(self._manual_url)
-        self._url_lbl.setFont(QFont("Segoe UI", 8))
-        self._url_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
-        self._url_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._url_lbl.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
-        lay.addWidget(self._url_lbl)
-
-        self._key_lbl = QLabel(key)
-        self._key_lbl.setFont(QFont("Segoe UI", 28, QFont.Weight.Bold))
-        self._key_lbl.setStyleSheet(f"""
-            color: {C.ACC};
-            background: {C.PANEL2};
-            border: 1px solid {C.BORDER_B};
-            border-radius: 8px;
-            padding: 6px 4px;
-            letter-spacing: 10px;
-        """)
-        self._key_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self._key_lbl)
-
-        self._timer_lbl = QLabel()
-        self._timer_lbl.setFont(QFont("Segoe UI", 8))
-        self._timer_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-        self._timer_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self._timer_lbl)
-
-        btn_row = QHBoxLayout(); btn_row.setSpacing(8)
-        new_btn = QPushButton("NEW KEY")
-        new_btn.setFixedHeight(32)
-        new_btn.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        new_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: {C.PANEL}; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 5px;
-            }}
-            QPushButton:hover {{ background: {C.PRI_GHO}; border: 1px solid {C.PRI}; }}
-        """)
-        new_btn.clicked.connect(self._refresh_key)
-        btn_row.addWidget(new_btn)
-
-        close_btn = QPushButton("DISMISS")
-        close_btn.setFixedHeight(32)
-        close_btn.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 5px;
-            }}
-            QPushButton:hover {{ color: {C.TEXT}; border: 1px solid {C.BORDER_B}; }}
-        """)
-        close_btn.clicked.connect(self._do_close)
-        btn_row.addWidget(close_btn)
-        lay.addLayout(btn_row)
-
-        self._ctimer = QTimer(self)
-        self._ctimer.timeout.connect(self._tick)
-        self._ctimer.start(1000)
-        self._tick()
-
-    def set_new_key_callback(self, fn) -> None:
-        self._on_new_key = fn
-
-    def _update_qr(self, url: str) -> None:
-        if not url:
-            self._qr_label.setText("—")
-            return
-        try:
-            import qrcode as _qrmod
-            from io import BytesIO
-            qr = _qrmod.QRCode(
-                box_size=5, border=2,
-                error_correction=_qrmod.constants.ERROR_CORRECT_M,
-            )
-            qr.add_data(url)
-            qr.make(fit=True)
-            img = qr.make_image(fill_color="black", back_color="white")
-            buf = BytesIO()
-            img.save(buf, format="PNG")
-            px = QPixmap()
-            px.loadFromData(buf.getvalue())
-            self._qr_label.setPixmap(
-                px.scaled(170, 170,
-                          Qt.AspectRatioMode.KeepAspectRatio,
-                          Qt.TransformationMode.SmoothTransformation)
-            )
-        except ImportError:
-            self._qr_label.setText("pip install\nqrcode[pil]")
-            self._qr_label.setFont(QFont("Segoe UI", 8))
-            self._qr_label.setStyleSheet(
-                "color: #888; background: white; border-radius: 10px; padding: 4px;"
-            )
-        except Exception:
-            self._qr_label.setText(url[:28])
-            self._qr_label.setFont(QFont("Segoe UI", 7))
-            self._qr_label.setStyleSheet(
-                f"color: {C.PRI}; background: white; border-radius: 10px; padding: 4px;"
-            )
-
-    def _tick(self):
-        remaining = max(0, int(self._expiry - time.time()))
-        m, s = divmod(remaining, 60)
-        self._timer_lbl.setText(f"Key expires in  {m:02d}:{s:02d}")
-        if remaining == 0:
-            self._do_close()
-
-    def mark_connected(self) -> None:
-        """Call from any thread when a phone successfully connects."""
-        self._ctimer.stop()
-        self._key_lbl.setText("CONNECTED")
-        self._key_lbl.setStyleSheet(f"""
-            color: {C.GREEN};
-            background: rgba(34,197,94,0.08);
-            border: 2px solid rgba(34,197,94,0.4);
-            border-radius: 8px;
-            padding: 6px 4px;
-            letter-spacing: 4px;
-        """)
-        self._qr_label.setText("✓")
-        self._qr_label.setFont(QFont("Segoe UI", 54, QFont.Weight.Bold))
-        self._qr_label.setStyleSheet(
-            "color: #00ff88; background: #001a0d; border-radius: 10px;"
-        )
-        self._timer_lbl.setText("Phone connected — Assistant Worker ready")
-        self._timer_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
-
-    def _refresh_key(self):
-        if self._on_new_key:
-            result = self._on_new_key()
-            if result:
-                url    = result[0]
-                key    = result[1]
-                auto   = result[2] if len(result) >= 3 else ""
-                manual = result[3] if len(result) >= 4 else url
-                self._manual_url     = manual or url
-                self._url_lbl.setText(self._manual_url)
-                self._key_lbl.setText(key)
-                self._auto_login_url = auto
-                self._update_qr(auto or url)
-                self._expiry = time.time() + 600
-                self._key_lbl.setStyleSheet(f"""
-                    color: {C.ACC};
-                    background: {C.PANEL2};
-                    border: 1px solid {C.BORDER_B};
-                    border-radius: 8px;
-                    padding: 6px 4px;
-                    letter-spacing: 10px;
-                """)
-                self._timer_lbl.setStyleSheet(
-                    f"color: {C.TEXT_MED}; background: transparent;"
-                )
-                self._ctimer.start(1000)
-                self._tick()
-
-    def _do_close(self):
-        self._ctimer.stop()
-        self.hide()
-        self.closed.emit()
+def _saved_user_name() -> str:
+    """What to call the user: from the settings, or else what the assistant remembers."""
+    from memory.config_manager import get_user_name
+    from memory.memory_manager import load_memory
+    remembered = (load_memory().get("identity") or {}).get("name")
+    if isinstance(remembered, dict):
+        remembered = remembered.get("value")
+    return str(get_user_name() or remembered or "").strip()
 
 
 class AssistantWorkerWindow(QMainWindow):
@@ -3199,7 +992,10 @@ class AssistantWorkerWindow(QMainWindow):
     _wake_btns_sig   = pyqtSignal()          # wake state resolved off-thread
     _video_close_sig = pyqtSignal()
     _video_mute_sig  = pyqtSignal(bool)
-    _clipboard_sig  = pyqtSignal(str)        # clipboard text changed (thread-safe)
+    _phone_sig      = pyqtSignal()           # a phone has connected (thread-safe)
+    _phone_ready_sig = pyqtSignal(object)    # control from the phone has started (thread-safe)
+    _phone_file_sig = pyqtSignal(str)        # a file has come from the phone (thread-safe)
+    _ask_sig        = pyqtSignal(str)        # what the user typed somewhere else (thread-safe)
     _confirm_sig    = pyqtSignal(str, str)   # (title, detail) — irreversible-action gate
     _confirm_hide_sig = pyqtSignal()
     _wake_dl_sig    = pyqtSignal(bool, str)  # wake-word install finished (ok, message)
@@ -3207,9 +1003,11 @@ class AssistantWorkerWindow(QMainWindow):
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
     _transcript_sig = pyqtSignal(str)                  # live transcription text (thread-safe)
+    _caption_sig    = pyqtSignal(str, str)             # (who, words so far) while they are spoken
     _audio_sig      = pyqtSignal(float)
     _floating_sig   = pyqtSignal()
     _mode_sig       = pyqtSignal(object)               # online/offline/connecting/reconnecting mode badge (thread-safe)
+    _sample_sig     = pyqtSignal(bool)                 # the voice sample ended (whether it could be played)
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -3218,26 +1016,19 @@ class AssistantWorkerWindow(QMainWindow):
         # Load customization from config
         _cfg = _read_full_config()
         self._assistant_name: str = (_cfg.get("assistant_name") or "Assistant Worker").strip()
-        _display = self._assistant_name.upper()
 
         # Apply the saved UI colour BEFORE panels/stylesheets are built
         _ui_color = (_cfg.get("ui_color") or "").strip()
         if _ui_color and _ui_color.lower() != DEFAULT_UI_COLOR:
             apply_ui_accent(_ui_color)
 
-        self.setWindowTitle(f"{_display} — {APP_VERSION}")
+        self.setWindowTitle(self._assistant_name)
         from core.paths import get_icon_path
         icon_path = str(get_icon_path())
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
-        self.setMinimumSize(_MIN_W, _MIN_H)
-        self.resize(_DEFAULT_W, _DEFAULT_H)
-
-        screen = QApplication.primaryScreen().availableGeometry()
-        self.move(
-            (screen.width()  - _DEFAULT_W) // 2,
-            (screen.height() - _DEFAULT_H) // 2,
-        )
+        self.setAcceptDrops(True)
+        self._open_inside(QApplication.primaryScreen().availableGeometry())
 
         self.on_text_command   = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
@@ -3245,21 +1036,25 @@ class AssistantWorkerWindow(QMainWindow):
         self.on_voice_change   = None   # callable: () -> None — rebuild session with new voice
         self.on_audio_device_change = None  # callable: () -> None — reopen audio streams
         self.on_volume_change  = None   # callable: (pct: int) -> None — live PCM volume scaling
-        self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
+        self._confirm_overlay  = None   # the QuestionSheet, while one is on screen
         self.get_plugins       = None   # callable: () -> list[dict], set by JarvisLive
         self.get_plugin_settings = None # callable: () -> list[dict] settings schemas, set by JarvisLive
+        self.on_plugins_changed = None  # callable: () -> None — connect again with the plugins as they are now
         self.on_wake_toggle    = None   # callable: (enable: bool) -> str, set by JarvisLive
         self.on_wake_manual    = None   # callable: () -> None — manual sleep/wake
         self.on_push_to_talk   = None   # callable: (enable: bool) -> str scope
         self.ptt_hold          = None   # callable: (held: bool) -> None — windowed chord
         self.wake_get_state    = None   # callable: () -> dict {enabled, awake, ready}
         self._muted            = False
+        self._under_mute       = "READY"  # what the voice would be doing if the microphone were on
+        self._mode             = ""       # CLOUD, OFFLINE, CONNECTING or RECONNECTING, once known
         self._current_file: str | None = None
-        self._remote_overlay: RemoteKeyOverlay | None = None
-        self._customize_overlay: CustomizeOverlay | None = None
+        self._phone = None     # the panel that connects a phone, while it is open
+        self._show_on_phone = None  # called with what connected phones show too
+        self._status = dict(state="READY", words="", busy=False)  # the voice state, as phones get it
 
         # Instantiate HUD, but don't add to layout (it's hidden for now)
-        self.hud = HudCanvas(face_path, _display)
+        self.hud = HudCanvas(face_path, self._assistant_name)
         self.hud._tmr.stop()
         self._init_tray()
 
@@ -3269,7 +1064,6 @@ class AssistantWorkerWindow(QMainWindow):
         self._hud_cam_stack.hide()
 
         # Camera & video playback state
-        self._cam_live_lbl: QLabel | None = None
         self._video_player = None
         self._video_sound = None
         self._video_sound_out = None
@@ -3311,13 +1105,13 @@ class AssistantWorkerWindow(QMainWindow):
             self._avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._avatar.setStyleSheet(f"background: {C.DARK}; border-radius: 24px; color: {C.PRI}; font-weight: bold;")
 
-        # Voice Orb
-        self._voice_orb = VoiceOrbWidget()
-        self._voice_orb.setFixedSize(60, 60)
-        self._assistant_state = "ready"
+        self._assistant_state = "READY"
+        self._resting_state = "READY"  # what the voice goes back to after a turn or a task
 
         central = QWidget()
-        central.setStyleSheet(f"background: {C.BG};")
+        central.setObjectName("central")
+        central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        central.setStyleSheet(f"QWidget#central {{ background: {C.BG}; }}")
         self.setCentralWidget(central)
 
         # Main layout: Header at top, Horizontal split in center
@@ -3328,127 +1122,109 @@ class AssistantWorkerWindow(QMainWindow):
         # 1. Header (Top)
         root.addWidget(self._build_header())
 
-        # 2. Main Horizontal Split: Conversation (left ~72%) and Voice Panel (right ~28%)
+        # 2. The conversation, and the voice pane that opens on its right
         self._splitter = QSplitter(Qt.Orientation.Horizontal)
-        self._splitter.setStyleSheet(f"""
-            QSplitter::handle {{
-                background: {C.BORDER};
-                width: 2px;
-            }}
-            QSplitter::handle:hover {{
-                background: {C.PRI_DIM};
-            }}
-        """)
-
-        # Left Column: Conversation panel
+        self._splitter.setHandleWidth(1)
+        self._splitter.setStyleSheet(f"QSplitter::handle {{ background: {C.BORDER}; }}")
         left_col = QWidget()
-        left_col.setStyleSheet(f"background: {C.PANEL};")
         left_lay = QVBoxLayout(left_col)
         left_lay.setContentsMargins(0, 0, 0, 0)
         left_lay.setSpacing(0)
-
-        # Status Label
-        self._status_label = QLabel("Ready when you are")
-        self._status_label.setStyleSheet(f"color: {C.TEXT_DIM}; background: {C.DARK}; padding: 6px 16px; border-bottom: 1px solid {C.BORDER};")
+        self._status_label = QLabel()  # only there when something needs the user's attention
+        self._status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self._status_label.setWordWrap(True)
+        self._status_label.setFont(QFont(TEXT_FONT, 10))
+        self._status_label.setStyleSheet(f"color: {C.RED}; background: transparent; padding: 6px 24px;")
+        self._status_label.hide()
         left_lay.addWidget(self._status_label)
 
-        # Conversation log (main area)
+        said = QWidget()
+        said_lay = QVBoxLayout(said)
+        said_lay.setContentsMargins(0, 0, 0, 0)
+        said_lay.setSpacing(0)
         self._log = LogWidget()
-        left_lay.addWidget(self._log, stretch=1)
-
-        # Content Panel (briefings, quizzes, etc. - collapsible)
-        self._content_panel = self._build_content_panel()
-        self._conversation_panel = self._content_panel
-        left_lay.addWidget(self._content_panel)
-
-        self._quiz_panel = self._build_quiz_panel()
-        left_lay.addWidget(self._quiz_panel)
-
-        # Input Bar (at bottom of conversation)
-        left_lay.addWidget(self._build_input_bar())
-
-        self._content_area = left_col  # backward compatibility alias
-
-        # Right Column: Dedicated Voice Panel
-        self._voice_panel = self._build_voice_panel()
-
-        # Add to splitter with ~72% / 28% ratio
-        self._splitter.addWidget(left_col)
-        self._splitter.addWidget(self._voice_panel)
-        self._splitter.setSizes([700, 280])
-        self._splitter.setCollapsible(0, False)
-        self._splitter.setCollapsible(1, False)
-
-        root.addWidget(self._splitter, stretch=1)
+        said_lay.addWidget(self._log, stretch=1)
+        from widgets.result_cards import build_content_card, build_quiz_card
+        self._content_panel = build_content_card(self)
+        self._quiz_panel = build_quiz_card(self)
+        said_lay.addWidget(self._content_panel)
+        said_lay.addWidget(self._quiz_panel)
+        self._stage = Stage(said)
+        self._voice_orb = self._stage.line
+        left_lay.addWidget(self._stage, stretch=1)
 
         from widgets.agent_controls import AgentControls
         self._agent_controls = AgentControls(self)
-        left_lay.insertWidget(1, self._agent_controls.panel)
-        self._audio_sig.connect(self._receive_audio)
-        self._floating_sig.connect(self._agent_controls.show_floating)
-        self._input.setAccessibleName("Message Assistant Worker")
-        self._mic_btn.setAccessibleName("Toggle microphone")
-        self._talk_btn.setAccessibleName("Talk or stop voice")
-        self._log.setAccessibleName("Conversation")
-        # Quick-access drawer (floating overlay, built after central widget layout is done)
-        self._quick_drawer = self._build_quick_drawer()
-        self._ctrl_drawer = self._build_controls_drawer()
-        self._warm_wake_state()
-        self._update_autostart_btn(self._check_autostart())
-        from memory.config_manager import get_brief_enabled as _gbe
-        self._update_brief_btn(_gbe())
+        left_lay.addWidget(self._build_composer())
 
-        self._clock_tmr = QTimer(self)
-        self._clock_tmr.timeout.connect(self._tick_clock)
-        # Clock labels remain compatibility handles, but are no longer visible.
-        self._tick_clock()
+        self._voice_panel = self._build_voice_panel()
+        self._voice_panel.hide()
+        self._splitter.addWidget(left_col)
+        self._splitter.addWidget(self._voice_panel)
+        self._splitter.setStretchFactor(0, 1)
+        self._splitter.setStretchFactor(1, 0)
+        self._splitter.setCollapsible(0, False)
+        self._splitter.setCollapsible(1, False)
+        root.addWidget(self._splitter, stretch=1)
+
+        self._stage.name = _saved_user_name()
+        self._stage.refresh()
+        self._stage.chosen.connect(self._take_idea)
+        self._stage.stop.clicked.connect(self._agent_controls.stop)
+        self._stage.pause.clicked.connect(self._agent_controls.pause_or_continue)
+        self._agent_controls.task_changed.connect(self._stage.show_task)
+        self._agent_controls.task_changed.connect(self._tell_phone_task)
+        self._log.textChanged.connect(self._words_arrived)
+        self._audio_sig.connect(self._receive_audio)
+        self._floating_sig.connect(self._agent_controls.visit)
+        self._log.said.connect(self._show_final_words)
+        self._confirm_over = QTimer(self)
+        self._confirm_over.setSingleShot(True)
+        self._confirm_over.setInterval(int(confirm.TIMEOUT_SECONDS * 1000))
+        self._confirm_over.timeout.connect(self._confirm_expired)
+        self._log.setAccessibleName("Conversation")
+        self._settings = None  # the settings menu while it is open
+        self._wake_busy = False  # the wake word is being downloaded
+        self._warm_wake_state()
 
         self._current_mic_level = 0.0
         self._displayed_mic_pct = -1
-        self._mic_meter_tmr = QTimer(self)
-        self._mic_meter_tmr.timeout.connect(self._tick_mic_meter)
-        # Audio signals already refresh the meter; no idle polling is needed.
-
-        # Metric update timer
-        # self._metric_tmr = QTimer(self)
-        # self._metric_tmr.timeout.connect(self._update_metrics)
-        # self._metric_tmr.start(2000)
-        # self._update_metrics()
-
-        # NOTE: Removed metrics bar updates due to UI redesign.
-        # If metrics need to be restored later, re-implement in the new UI.
 
         self._log_sig.connect(self._log.append_log)
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
-        self._reconfig_sig.connect(self._show_setup)
+        self._reconfig_sig.connect(self._key_rejected)
+        self._phone_sig.connect(self._phone_connected)
+        self._phone_ready_sig.connect(self._phone_ready)
+        self._phone_file_sig.connect(self._file_from_phone)
+        self._ask_sig.connect(self._ask)
         self._camera_sig.connect(self._show_camera_frame)
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
         self._cam_stream_sig.connect(self._on_cam_stream)
         self._cam_frame_sig.connect(self._on_cam_frame)
-        self._wake_btns_sig.connect(self._refresh_wake_btns)
+        self._wake_btns_sig.connect(self._refresh_settings)
         self._video_open_sig.connect(self._on_video_open)
         self._video_close_sig.connect(self._on_video_close)
         self._video_mute_sig.connect(self._on_video_mute)
-        self._clipboard_sig.connect(self._show_clipboard_panel)
         self._wake_dl_sig.connect(self._on_wake_install_done)
         self._quiz_sig.connect(self._show_quiz)
         self._quiz_hide_sig.connect(self._hide_quiz)
         self._review_sig.connect(self._show_review)
         self._transcript_sig.connect(self._apply_transcript)
+        self._caption_sig.connect(self._show_caption)
         self._mode_sig.connect(self._apply_mode)
+        self._sample_sig.connect(self._on_sample_over)
         self._cam_stop = threading.Event()
 
-        # Camera preview overlay (child of central widget, positioned in resizeEvent)
-        self._cam_preview = _CameraPreview(self.centralWidget())
+        self._camera_view = CameraView(self._stage)
+        self._camera_view.turned_off.connect(self.stop_camera_stream)
 
-        # Clipboard panel (child of central widget, bottom-center)
-        self._clipboard_panel = ClipboardPanel(self.centralWidget())
-        self._clipboard_panel.action_requested.connect(self._on_clipboard_action)
+        self._clipboard_card = ClipboardCard(self._stage)
+        self._clipboard_card.chosen.connect(self._ask)
         QApplication.clipboard().dataChanged.connect(self._on_clipboard_changed)
 
-        self._overlay: SetupOverlay | None = None
+        self._overlay = None  # the SetupSheet, while it is open
         self._ready = self._check_config()
         if not self._ready:
             self._show_setup()
@@ -3457,42 +1233,48 @@ class AssistantWorkerWindow(QMainWindow):
         sc_mute.activated.connect(self._toggle_mute)
         sc_mute2 = QShortcut(QKeySequence("Ctrl+M"), self)
         sc_mute2.activated.connect(self._toggle_mute)
-        sc_talk = QShortcut(QKeySequence("Ctrl+Space"), self)
-        sc_talk.activated.connect(self._on_talk_clicked)
+        from memory.config_manager import get_push_to_talk_enabled
+        self._talk_key = QShortcut(QKeySequence("Ctrl+Space"), self)
+        self._talk_key.activated.connect(self._on_talk_clicked)
+        self._talk_key.setEnabled(not get_push_to_talk_enabled())
         sc_full = QShortcut(QKeySequence("F11"), self)
         sc_full.activated.connect(self._toggle_fullscreen)
         sc_intr = QShortcut(QKeySequence("Escape"), self)
-        sc_intr.activated.connect(self._do_interrupt)
+        sc_intr.activated.connect(self._escape)
+        if self._ready:
+            self._input.setFocus()  # typing can start at once
 
     def _init_tray(self):
-        self._tray = QSystemTrayIcon(self)
+        from core import autostart
         from core.paths import get_icon_path
+        self._tray = QSystemTrayIcon(self)
         icon_path = str(get_icon_path())
         if os.path.exists(icon_path):
             self._tray.setIcon(QIcon(icon_path))
         else:
             self._tray.setIcon(self.style().standardIcon(QApplication.style().StandardPixmap.SP_ComputerIcon))
-        self._tray.setToolTip("Assistant Worker")
-
+        self._tray.setToolTip(self._assistant_name)
         menu = QMenu()
-        open_action = menu.addAction("Open")
-        open_action.triggered.connect(self._restore_from_tray)
-
+        menu.addAction("Open").triggered.connect(self._restore_from_tray)
         menu.addSeparator()
-
-        from core.windows_startup import is_enabled
-        start_startup = menu.addAction("Start on Startup")
-        start_startup.setCheckable(True)
-        start_startup.setChecked(is_enabled())
-        start_startup.triggered.connect(lambda: self._toggle_startup(start_startup))
-
+        start = menu.addAction("Start with Windows" if _OS == "Windows" else "Start with the computer")
+        start.setCheckable(True)
+        start.triggered.connect(self._set_autostart)
+        menu.aboutToShow.connect(lambda: start.setChecked(autostart.is_enabled()))
         menu.addSeparator()
-        exit_action = menu.addAction("Exit")
-        exit_action.triggered.connect(self.exit_app)
-
+        menu.addAction("Quit").triggered.connect(self.exit_app)
         self._tray.setContextMenu(menu)
         self._tray.activated.connect(self._on_tray_activated)
         self._tray.show()
+
+    def _open_inside(self, screen):
+        """In the middle of the screen, and smaller than usual on a scaled laptop screen without room for more."""
+        room = screen.adjusted(8, 40, -8, -8)  # above the window comes its title bar
+        size = QSize(_DEFAULT_W, _DEFAULT_H).boundedTo(room.size())
+        self.setMinimumSize(QSize(_MIN_W, _MIN_H).boundedTo(size))
+        place = QRect(room.topLeft(), size)
+        place.moveCenter(room.center())
+        self.setGeometry(place)
 
     def _restore_from_tray(self):
         self.showNormal()
@@ -3502,6 +1284,24 @@ class AssistantWorkerWindow(QMainWindow):
     def _on_tray_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
             self._restore_from_tray()
+
+    def _tell_presence(self, away):
+        if hasattr(self, "_agent_controls") and not getattr(self, "_is_quitting", False):
+            self._agent_controls.window_away(away)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        own_title_bar(self)
+        self._tell_presence(self.isMinimized())
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._tell_presence(True)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._tell_presence(self.isMinimized() or not self.isVisible())
 
     def closeEvent(self, event):
         if getattr(self, "_is_quitting", False):
@@ -3539,78 +1339,17 @@ class AssistantWorkerWindow(QMainWindow):
         if app:
             app.quit()
 
-    def _toggle_startup(self, action):
-        from core.windows_startup import enable_startup, disable_startup
-        from memory.config_manager import save_start_on_startup
-        if action.isChecked():
-            enable_startup()
-            save_start_on_startup(True)
-        else:
-            disable_startup()
-            save_start_on_startup(False)
-
-    def set_assistant_state(self, state: str):
-        self._assistant_state = state
-        if hasattr(self, '_voice_orb'):
-            self._voice_orb.set_state(state)
-
-        status_text = "Ready when you are"
-        if state == "listening": status_text = "Listening..."
-        elif state == "sending": status_text = "Sending..."
-        elif state == "thinking": status_text = "Thinking..."
-        elif state == "speaking": status_text = "Speaking..."
-        elif state == "mic_off": status_text = "Mic Off"
-        elif state == "error": status_text = "Error"
-        self._status_label.setText(status_text)
-        # Update Mic button visibility if needed (would need to access it)
-
     # --- Live camera stream in HUD area ------------------------------------
     def _show_camera_frame(self, img_bytes: bytes) -> None:
-        """Show a webcam/screen capture frame in the small HUD overlay."""
-        px = QPixmap()
-        px.loadFromData(img_bytes)
-        if not px.isNull():
-            try:
-                lbl = getattr(self, "_cam_overlay_lbl", None) or getattr(self, "_cam_live_lbl", None)
-                if lbl is not None:
-                    w, h = lbl.width() or 160, lbl.height() or 120
-                    lbl.setPixmap(px.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio,
-                                            Qt.TransformationMode.SmoothTransformation))
-            except Exception:
-                pass
+        self._camera_view.show_frame(img_bytes, seconds=6)
 
     def _on_cam_stream(self, start: bool) -> None:
-        stack = getattr(self, "_hud_cam_stack", None)
-        lbl = getattr(self, "_cam_live_lbl", None)
-        if start:
-            if stack and stack.count() > 1:
-                stack.setCurrentIndex(1)
-        else:
-            if stack and stack.count() > 0:
-                stack.setCurrentIndex(0)
-            if lbl is not None:
-                try:
-                    lbl.clear()
-                except Exception:
-                    pass
+        if not start:
+            self._camera_view.hide()
 
     def _on_cam_frame(self, data: bytes) -> None:
-        lbl = getattr(self, "_cam_live_lbl", None)
-        if lbl is None:
-            return
-        px = QPixmap()
-        px.loadFromData(data)
-        if not px.isNull():
-            try:
-                w, h = lbl.width(), lbl.height()
-                if w > 1 and h > 1:
-                    lbl.setPixmap(
-                        px.scaled(w, h,
-                                  Qt.AspectRatioMode.KeepAspectRatio,
-                                  Qt.TransformationMode.SmoothTransformation)
-                    )
-            except Exception:
-                pass
+        if not self._cam_stop.is_set():
+            self._camera_view.show_frame(data)
 
     def start_camera_stream(self) -> None:
         self._cam_stop.clear()
@@ -3817,156 +1556,6 @@ class AssistantWorkerWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Icon generation — arc-reactor style, rendered with Pillow
     # ------------------------------------------------------------------
-    @staticmethod
-    def _build_assistant_worker_icon(out_path: Path) -> bool:
-        """
-        Render a Assistant Worker arc-reactor icon at 4× resolution and downsample
-        for crisp results at all sizes. Saves a multi-res .ico to out_path.
-        Returns True on success.
-        """
-        try:
-            import math
-            import PIL.Image
-            import PIL.ImageDraw
-            import PIL.ImageFilter
-        except ImportError:
-            return False
-
-        CYAN   = (0, 212, 255)
-        DIM    = (0, 100, 140)
-        DARK   = (0, 6, 10)
-        GLOW   = (0, 160, 200)
-        WHITE  = (220, 240, 255)
-
-        def _render(sz: int) -> PIL.Image.Image:
-            S  = sz * 4                     # draw at 4× then downscale
-            img = PIL.Image.new("RGBA", (S, S), (0, 0, 0, 0))
-            d   = PIL.ImageDraw.Draw(img)
-            cx = cy = S // 2
-
-            # ── filled background circle ──────────────────────────────────
-            R = S // 2 - 2
-            d.ellipse([cx-R, cy-R, cx+R, cy+R], fill=(*DARK, 255))
-
-            # ── outer border ring ─────────────────────────────────────────
-            lw = max(2, S // 40)
-            d.ellipse([cx-R, cy-R, cx+R, cy+R],
-                      outline=(*CYAN, 220), width=lw)
-
-            # ── mid decorative ring ───────────────────────────────────────
-            R2 = int(R * 0.72)
-            d.ellipse([cx-R2, cy-R2, cx+R2, cy+R2],
-                      outline=(*DIM, 180), width=max(1, lw // 2))
-
-            # ── 6 radial spokes (hex bolt) ────────────────────────────────
-            R_inner = int(R * 0.30)
-            R_outer = int(R * 0.62)
-            spoke_w = max(1, S // 80)
-            for i in range(6):
-                angle = math.radians(i * 60 - 30)
-                x1 = cx + int(R_inner * math.cos(angle))
-                y1 = cy + int(R_inner * math.sin(angle))
-                x2 = cx + int(R_outer * math.cos(angle))
-                y2 = cy + int(R_outer * math.sin(angle))
-                d.line([x1, y1, x2, y2], fill=(*GLOW, 200), width=spoke_w)
-
-            # ── 6 tick marks on outer ring ────────────────────────────────
-            for i in range(6):
-                angle = math.radians(i * 60)
-                for dr in range(lw * 2):
-                    rx = (R - lw - dr)
-                    d.point(
-                        [cx + int(rx * math.cos(angle)),
-                         cy + int(rx * math.sin(angle))],
-                        fill=(*WHITE, 220),
-                    )
-
-            # ── inner glowing ring ────────────────────────────────────────
-            Ri = int(R * 0.26)
-            d.ellipse([cx-Ri, cy-Ri, cx+Ri, cy+Ri],
-                      outline=(*CYAN, 255), width=max(2, lw))
-
-            # ── bright glow soft blur applied before core ─────────────────
-            # (draw a slightly larger cyan circle on a separate layer)
-            glow_layer = PIL.Image.new("RGBA", (S, S), (0, 0, 0, 0))
-            gd = PIL.ImageDraw.Draw(glow_layer)
-            Rc = int(R * 0.13)
-            gd.ellipse([cx-Rc*2, cy-Rc*2, cx+Rc*2, cy+Rc*2],
-                       fill=(*CYAN, 110))
-            glow_layer = glow_layer.filter(PIL.ImageFilter.GaussianBlur(S // 14))
-            img = PIL.Image.alpha_composite(img, glow_layer)
-            d   = PIL.ImageDraw.Draw(img)
-
-            # ── core dot ──────────────────────────────────────────────────
-            d.ellipse([cx-Rc, cy-Rc, cx+Rc, cy+Rc], fill=(*WHITE, 255))
-
-            # ── downscale to target size ──────────────────────────────────
-            return img.resize((sz, sz), PIL.Image.LANCZOS)
-
-        try:
-            sizes  = [256, 128, 64, 48, 32, 16]
-            frames = [_render(s) for s in sizes]
-            frames[0].save(
-                out_path,
-                format="ICO",
-                append_images=frames[1:],
-                sizes=[(s, s) for s in sizes],
-            )
-            return True
-        except Exception as e:
-            print(f"[Shortcut] ⚠️  Icon generation failed: {e}")
-            return False
-
-    @staticmethod
-    def _create_lnk_windows(lnk: str, target: str, args: str,
-                             work_dir: str, icon_loc: str) -> None:
-        """
-        Create a Windows .lnk shortcut WITHOUT launching PowerShell or cmd.
-        Tries win32com (pywin32) first; falls back to wscript.exe + VBScript.
-        wscript.exe is a GUI-mode host — it never opens a console window.
-        """
-        # ── Option 1: pywin32 (pure Python COM, zero subprocess) ──────────
-        try:
-            from win32com.client import Dispatch   # type: ignore
-            sh = Dispatch("WScript.Shell")
-            sc = sh.CreateShortCut(lnk)
-            sc.TargetPath       = target
-            sc.Arguments        = f'"{args}"'
-            sc.WorkingDirectory = work_dir
-            sc.Description      = "J.A.R.V.I.S AI Assistant"
-            sc.IconLocation     = icon_loc
-            sc.save()
-            return
-        except ImportError:
-            pass
-
-        # ── Option 2: wscript.exe + VBScript (always available on Windows,
-        #    GUI-mode executable — never opens a console window) ────────────
-        vbs = "\n".join([
-            'Set ws = CreateObject("WScript.Shell")',
-            f'Set sc = ws.CreateShortcut("{lnk}")',
-            f'sc.TargetPath = "{target}"',
-            f'sc.Arguments = Chr(34) & "{args}" & Chr(34)',
-            f'sc.WorkingDirectory = "{work_dir}"',
-            'sc.Description = "J.A.R.V.I.S AI Assistant"',
-            f'sc.IconLocation = "{icon_loc}"',
-            'sc.Save',
-        ])
-        import tempfile
-        fd, tmp = tempfile.mkstemp(suffix=".vbs")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(vbs)
-            proc = subprocess.Popen(
-                ["wscript.exe", "/nologo", tmp],
-                creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW,
-            )
-            proc.wait(timeout=10)
-        finally:
-            try:
-                os.unlink(tmp)
-            except Exception:
-                pass
 
     @staticmethod
     def _get_desktop_dir() -> Path:
@@ -4058,27 +1647,16 @@ class AssistantWorkerWindow(QMainWindow):
         script  = Path(__file__).resolve().parent / "main.py"
         python  = Path(sys.executable)
         desktop = self._get_desktop_dir()
-
-        # Arc-reactor icon (.ico — also exported as .png for Linux/macOS)
         ico_path = Path(__file__).resolve().parent / "config" / "jarvis.ico"
-        if not ico_path.exists():
-            self._build_jarvis_icon(ico_path)
 
         try:
             _os = platform.system()
 
             # ── Windows ───────────────────────────────────────────────────────
             if _os == "Windows":
-                pythonw  = python.parent / "pythonw.exe"
-                target   = str(pythonw if pythonw.exists() else python)
-                lnk      = str(desktop / "Assistant Worker.lnk")
-                legacy_lnk = desktop / "J.A.R.V.I.S.lnk"
-                if legacy_lnk.exists():
-                    try: legacy_lnk.unlink()
-                    except Exception: pass
-                icon_loc = str(ico_path) if ico_path.exists() else f"{target},0"
-                self._create_lnk_windows(lnk, target, str(script),
-                                         str(script.parent), icon_loc)
+                from core.windows_startup import make_shortcut
+                make_shortcut(desktop / "Assistant Worker.lnk")
+                (desktop / "J.A.R.V.I.S.lnk").unlink(missing_ok=True)  # from an earlier version
 
             # ── macOS — proper .app bundle (no Terminal window) ───────────────
             elif _os == "Darwin":
@@ -4150,10 +1728,11 @@ class AssistantWorkerWindow(QMainWindow):
                         png_path = ico_path  # fallback to .ico
 
                 icon_line = f"Icon={png_path}\n" if png_path.exists() else ""
-                desk = desktop / "J.A.R.V.I.S.desktop"
+                (desktop / "J.A.R.V.I.S.desktop").unlink(missing_ok=True)  # from an earlier version
+                desk = desktop / "Assistant Worker.desktop"
                 desk.write_text(
                     "[Desktop Entry]\n"
-                    "Name=J.A.R.V.I.S\n"
+                    "Name=Assistant Worker\n"
                     f"Exec={python} {script}\n"
                     f"Path={script.parent}\n"
                     "Type=Application\n"
@@ -4163,9 +1742,9 @@ class AssistantWorkerWindow(QMainWindow):
                 )
                 desk.chmod(desk.stat().st_mode | 0o755)
 
-            self._log.append_log("SYS: Desktop shortcut created.")
+            self._log.add(NOTE, "There is a shortcut on your desktop now.")
         except Exception as e:
-            self._log.append_log(f"ERR: Shortcut failed — {e}")
+            self._log.add(PROBLEM, f"The shortcut could not be made. {e}")
 
     def _toggle_fullscreen(self):
         if self.isFullScreen():
@@ -4175,44 +1754,6 @@ class AssistantWorkerWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        cw = self.centralWidget()
-        if self._overlay and self._overlay.isVisible():
-            ow, oh = 460, 390
-            self._overlay.setGeometry(
-                (cw.width()  - ow) // 2,
-                (cw.height() - oh) // 2,
-                ow, oh,
-            )
-        if self._remote_overlay and self._remote_overlay.isVisible():
-            ow, oh = RemoteKeyOverlay._OW, RemoteKeyOverlay._OH
-            self._remote_overlay.setGeometry(
-                (cw.width()  - ow) // 2,
-                (cw.height() - oh) // 2,
-                ow, oh,
-            )
-        if self._customize_overlay and self._customize_overlay.isVisible():
-            ow, oh = CustomizeOverlay._OW, CustomizeOverlay._OH
-            self._customize_overlay.setGeometry(
-                (cw.width()  - ow) // 2,
-                (cw.height() - oh) // 2,
-                ow, oh,
-            )
-        # Camera preview — bottom-right corner of the center/HUD area
-        pw = _CameraPreview._W
-        ph = self._cam_preview.height() or _CameraPreview._H
-        self._cam_preview.setGeometry(
-            cw.width() - _RIGHT_W - pw - 12,
-            cw.height() - ph - 28,
-            pw, ph,
-        )
-        # Clipboard panel — bottom-center
-        if hasattr(self, '_clipboard_panel') and self._clipboard_panel.isVisible():
-            self._position_clipboard_panel()
-        # Quick drawer — reposition if open
-        if hasattr(self, '_quick_drawer') and self._quick_drawer.isVisible():
-            self._position_quick_drawer()
-        if hasattr(self, '_ctrl_drawer') and self._ctrl_drawer.isVisible():
-            self._position_ctrl_drawer()
         self._fit_video()
 
     def _update_metrics(self):
@@ -4270,14 +1811,9 @@ class AssistantWorkerWindow(QMainWindow):
         from widgets.window_header import build_header
         return build_header(self)
 
-    def _tick_clock(self):
-        self._clock_lbl.setText(time.strftime("%H:%M:%S"))
-        self._date_lbl.setText(time.strftime("%a %d %b %Y"))
-
     def _tick_mic_meter(self):
-        self._voice_orb.set_audio_level(self._current_mic_level)
-        if hasattr(self, "_agent_controls"):
-            self._agent_controls.floating.orb.set_audio_level(self._current_mic_level)
+        for orb in self._orbs():
+            orb.set_audio_level(self._current_mic_level)
         if hasattr(self, "_mic_level_bar") and self._mic_level_bar:
             pct = int(self._current_mic_level * 100)
             if pct != self._displayed_mic_pct:
@@ -4359,133 +1895,119 @@ class AssistantWorkerWindow(QMainWindow):
         return w
     def _build_voice_panel(self):
         from widgets.voice_panel import build_voice_panel
-        return build_voice_panel(self, FileDropZone)
+        return build_voice_panel(self)
 
     def _build_right_panel(self) -> QWidget:
         """Backward compatibility shim."""
         return self._build_voice_panel()
 
-    def _build_input_bar(self) -> QWidget:
-        w = QWidget()
-        w.setFixedHeight(54)
-        w.setStyleSheet(f"background: {C.DARK}; border-top: 1px solid {C.BORDER};")
-        lay = QHBoxLayout(w)
-        lay.setContentsMargins(10, 6, 10, 6)
-        lay.setSpacing(8)
+    def _build_composer(self) -> QWidget:
+        """Type, talk, share the screen, attach a file, send."""
+        controls = self._agent_controls
+        self._composer = Composer(self._assistant_name)
+        self._input = self._input_field = self._composer.edit
+        self._send_btn = self._composer.send
+        self._composer.sent.connect(self._send)
+        self._input.file_given.connect(self._on_file_selected)
+        self._mic_btn = IconButton("mic", "", self._toggle_mute)
+        for control in (self._mic_btn, controls.chip, controls.live):
+            self._composer.add(control)
+        self._attach_btn = IconButton("attach", "Open a file for the assistant", self._browse_file)
+        self._float_btn = IconButton("float", "Float above other apps", controls.show_floating)
+        for control in (self._attach_btn, self._float_btn):
+            control.quiet = True
+            self._composer.add(control, at_end=True)
+        return self._composer
 
-        self._mic_btn = QPushButton("🎙")
-        self._mic_btn.setFixedSize(38, 38)
-        self._mic_btn.setFont(QFont("Segoe UI Emoji", 14))
-        self._mic_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._mic_btn.setToolTip("Toggle microphone (Ctrl+M / F4)")
-        self._mic_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: {C.PANEL}; color: {C.TEXT};
-                border: 1px solid {C.BORDER}; border-radius: 19px;
-            }}
-            QPushButton:hover {{
-                border-color: {C.PRI}; background: {C.PRI_GHO};
-            }}
-        """)
-        self._mic_btn.clicked.connect(self._toggle_mute)
-        lay.addWidget(self._mic_btn)
+    def _take_idea(self, words: str, whole: bool):
+        """An idea from the home screen: ask it, or start the sentence for the user."""
+        self._input.setText(words)
+        if whole:
+            self._send()
+        else:
+            self._input.setFocus()
 
-        self._input = QLineEdit()
-        self._input.setPlaceholderText("Message Assistant Worker… (Press Enter to send)")
-        self._input.setFont(QFont("Segoe UI", 9))
-        self._input.setFixedHeight(36)
-        self._input.setStyleSheet(f"""
-            QLineEdit {{
-                background: {C.PANEL}; color: {C.TEXT};
-                border: 1px solid {C.BORDER}; border-radius: 4px; padding: 4px 10px;
-            }}
-            QLineEdit:focus {{
-                border: 1px solid {C.PRI};
-            }}
-        """)
-        self._input.returnPressed.connect(self._send)
-        self._input_field = self._input  # backward compatibility alias
-        lay.addWidget(self._input, stretch=1)
+    def _words_arrived(self):
+        if not self._stage.docked() and self._log.messages():
+            self._stage.dock()
 
-        self._send_btn = QPushButton("Send")
-        self._send_btn.setFixedHeight(36)
-        self._send_btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        self._send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._send_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: {C.PANEL}; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 4px; padding: 0 14px;
-            }}
-            QPushButton:hover {{
-                background: {C.PRI_GHO}; border-color: {C.PRI}; color: {C.WHITE};
-            }}
-        """)
-        self._send_btn.clicked.connect(self._send)
-        lay.addWidget(self._send_btn)
+    def _toggle_voice_panel(self):
+        opening = self._voice_panel.isHidden()
+        self._voice_panel.setVisible(opening)
+        self._voice_btn.show_as(kind="on" if opening else "quiet")
+        if opening:
+            self._splitter.setSizes([max(1, self._splitter.width() - 300), 300])
 
-        return w
+    # ── A file dragged onto the window ───────────────────────────────────────
+
+    def dragEnterEvent(self, event):
+        if dropped_file(event.mimeData()) or event.mimeData().hasText():
+            event.acceptProposedAction()
+            self._composer.invite(bool(dropped_file(event.mimeData())))
+
+    def dragLeaveEvent(self, _event):
+        self._composer.invite(False)
+
+    def dropEvent(self, event):
+        self._composer.invite(False)
+        path = dropped_file(event.mimeData())
+        if path:
+            self._on_file_selected(path)
+        elif event.mimeData().hasText():
+            self._input.insertPlainText(event.mimeData().text())
+        event.acceptProposedAction()
+
+    def _browse_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Open a file for the assistant", str(Path.home()))
+        if path:
+            self._on_file_selected(path)
 
     def _on_talk_clicked(self):
-        """Talk / Stop Talking button handler."""
-        st = getattr(self, "_assistant_state", "READY").upper()
-        if st == "SPEAKING" or (hasattr(self, "hud") and self.hud and self.hud.speaking):
-            self._do_interrupt()
+        """Talk, or stop what the voice is doing."""
+        from memory.config_manager import get_push_to_talk_enabled
+        state = self._assistant_state
+        if self._mode in ("CONNECTING", "RECONNECTING"):
+            return
+        if state in _AT_WORK:
+            self._agent_controls.stop()
         elif self._muted:
             self._set_muted(False)
-            self._apply_state("LISTENING")
-        elif st == "LISTENING":
-            self._apply_state("READY")
+        elif get_push_to_talk_enabled():
+            self._ptt_hold(state != "LISTENING")
+        elif self._wake_state()["enabled"]:
+            self._tap_wake_manual()  # asleep: wake up; awake: back to sleep
+        elif state == "LISTENING":
+            self._set_muted(True)
         else:
             self._apply_state("LISTENING")
-            if hasattr(self, "_transcript_area") and self._transcript_area:
-                self._transcript_area.append("Listening for your voice…")
 
     def _on_test_voice_clicked(self):
-        """Play a short test voice greeting using EdgeTTS preview voice.
-        This tests the local EdgeTTS preview path, not the Gemini Live production voice.
-        """
-        # Gemini voice name → closest EdgeTTS neural voice mapping
-        _GEMINI_TO_EDGETTS = {
-            "Charon":  "en-US-GuyNeural",
-            "Puck":    "en-US-ChristopherNeural",
-            "Kore":    "en-US-JennyNeural",
-            "Fenrir":  "en-US-EricNeural",
-            "Aoede":   "en-US-AriaNeural",
-        }
-        _PREVIEW_PHRASE = "Hello Surag. This is Assistant Worker."
-
-        try:
-            from memory.config_manager import get_voice, get_tts_speed, get_tts_volume
-            vname = get_voice()
-            spd = get_tts_speed()
-            vol = get_tts_volume()
-        except Exception:
-            vname = "Charon"
-            spd = 1.0
-            vol = 100
-
-        edge_voice = _GEMINI_TO_EDGETTS.get(vname, "en-US-GuyNeural")
-        self._log.append_log(f"SYS: Testing voice preview ({vname} → {edge_voice}, speed {spd}x)…")
+        """Read a sentence aloud with the Edge voice closest to the chosen Gemini voice."""
+        from memory.config_manager import get_tts_speed, get_tts_volume, get_voice
+        voice = {"Charon": "en-US-GuyNeural", "Puck": "en-US-ChristopherNeural", "Kore": "en-US-JennyNeural",
+                 "Fenrir": "en-US-EricNeural", "Aoede": "en-US-AriaNeural"}.get(get_voice(), "en-US-GuyNeural")
+        rate, volume = round((get_tts_speed() - 1) * 100), get_tts_volume() - 100
+        name = _saved_user_name()
+        words = f"Hello{', ' + name if name else ''}. This is {self._assistant_name}."
+        self._test_voice_btn.setEnabled(False)
         self._apply_state("SPEAKING")
-        if hasattr(self, "_transcript_area") and self._transcript_area:
-            self._transcript_area.append(f"[Voice Preview - {vname}]: {_PREVIEW_PHRASE}")
 
-        def _speak_test():
+        def speak():
             try:
-                from core.tts import EdgeTTSEngine, clean_tts_text
-                # Convert speed scalar to EdgeTTS rate string (e.g. 1.2 → "+20%", 0.8 → "-20%")
-                rate_pct = int((spd - 1.0) * 100)
-                rate_str = f"{'+' if rate_pct >= 0 else ''}{rate_pct}%"
-                vol_pct = int(vol - 100)
-                vol_str = f"{'+' if vol_pct >= 0 else ''}{vol_pct}%"
-                engine = EdgeTTSEngine(voice=edge_voice, rate=rate_str, volume=vol_str)
-                engine.speak(clean_tts_text(_PREVIEW_PHRASE))
-            except Exception as e:
-                print(f"[VoiceTest] Error: {e}")
-            finally:
-                QTimer.singleShot(0, lambda: self._apply_state("READY"))
+                from core.tts import EdgeTTSEngine
+                EdgeTTSEngine(voice=voice, rate=f"{rate:+d}%", volume=f"{volume:+d}%").speak(words)
+                self._sample_sig.emit(True)
+            except Exception as error:
+                print(f"[Voice] Sample failed: {error}")
+                self._sample_sig.emit(False)
+        threading.Thread(target=speak, daemon=True).start()
 
-        threading.Thread(target=_speak_test, daemon=True).start()
+    def _on_sample_over(self, played: bool):
+        self._test_voice_btn.setEnabled(True)
+        if self._assistant_state == "SPEAKING":
+            self._apply_state(self._resting_state)
+        if not played:
+            self._log.add(PROBLEM, "The sample could not be played. It needs an internet connection and a speaker.")
 
     def _on_voice_combo_changed(self, voice_name: str):
         """Persist selected voice and trigger session rebuild if connected."""
@@ -4541,224 +2063,59 @@ class AssistantWorkerWindow(QMainWindow):
             if sb:
                 sb.setValue(sb.maximum())
 
-    def _apply_mode(self, mode: object):
-        """Thread-safe slot: update cloud/offline mode indicator badge and tray tooltip."""
-        if isinstance(mode, bool):
-            m = "CLOUD" if mode else "OFFLINE"
-        else:
-            m = str(mode or "CLOUD").upper().strip()
+    def _show_caption(self, speaker: str, words: str):
+        """Words appear in the conversation and on the live bar while they are being spoken."""
+        who = YOU if speaker == "you" else ASSISTANT
+        self._log.set_live(who, words)
+        self._agent_controls.floating.caption(speaker, words)
+        self._tell_phone("caption", speaker=_ON_PHONE[who], text=words)
 
-        if hasattr(self, "_voice_indicator_dot") and self._voice_indicator_dot:
-            asst = getattr(self, "_assistant_name", "Assistant Worker")
-            if m == "CLOUD":
-                self._voice_indicator_dot.setText("● CLOUD")
-                self._voice_indicator_dot.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
-                self._voice_indicator_dot.setToolTip("Cloud voice active (Gemini Live)")
-                if hasattr(self, "_tray") and self._tray:
-                    self._tray.setToolTip(f"{asst} — Cloud Mode (Gemini Live)")
-            elif m == "OFFLINE":
-                self._voice_indicator_dot.setText("● OFFLINE")
-                self._voice_indicator_dot.setStyleSheet("color: #f59e0b; background: transparent;")
-                self._voice_indicator_dot.setToolTip("Offline mode active (Local speech & actions)")
-                if hasattr(self, "_tray") and self._tray:
-                    self._tray.setToolTip(f"{asst} — Offline Mode (Local speech & actions)")
-            elif m == "CONNECTING":
-                self._voice_indicator_dot.setText("● CONNECTING")
-                self._voice_indicator_dot.setStyleSheet("color: #06b6d4; background: transparent;")
-                self._voice_indicator_dot.setToolTip("Connecting to Gemini Live...")
-                if hasattr(self, "_tray") and self._tray:
-                    self._tray.setToolTip(f"{asst} — Connecting to Gemini Live...")
-            elif m == "RECONNECTING":
-                self._voice_indicator_dot.setText("● RECONNECTING")
-                self._voice_indicator_dot.setStyleSheet("color: #a855f7; background: transparent;")
-                self._voice_indicator_dot.setToolTip("Reconnecting to cloud services...")
-                if hasattr(self, "_tray") and self._tray:
-                    self._tray.setToolTip(f"{asst} — Reconnecting to cloud services...")
+    def _show_final_words(self, who: int, words: str):
+        if who in (YOU, ASSISTANT):
+            self._agent_controls.floating.caption("you" if who == YOU else "assistant", words)
+        self._tell_phone("log", speaker=_ON_PHONE[who], text=words)
+
+    def _apply_mode(self, mode: object):
+        """Where the voice comes from, and whether the cloud can be reached."""
+        if isinstance(mode, bool):
+            mode = "CLOUD" if mode else "OFFLINE"
+        self._mode = str(mode or "CLOUD").upper().strip()
+        from core.providers.bridge import uses_other_provider
+        elsewhere = uses_other_provider()
+        words, more, place = {
+            "CONNECTING": ("Connecting to Gemini", "Connecting to Gemini Live", "Connecting to Gemini Live"),
+            "RECONNECTING": ("The connection was lost. Reconnecting.", "Reconnecting to cloud services",
+                             "Reconnecting to cloud services"),
+            "OFFLINE": ("Offline voice. Your speech is recognised on this PC, and only the text goes to your AI "
+                        "provider.", "Your voice stays on this PC", "Speech on this PC") if elsewhere else
+                       ("Offline voice. Your speech is recognised on this PC, and nothing is sent.",
+                        "Offline mode active. Simple commands work without the internet.", "Offline Mode"),
+        }.get(self._mode, ("Cloud voice. Gemini hears you and answers.", "Cloud voice active", "Cloud Mode"))
+        self._voice_indicator_dot.setText(words)
+        self._voice_indicator_dot.setToolTip(more)
+        self._tray.setToolTip(f"{self._assistant_name}: {place}")
+        self._connection_lbl.setText("Offline")
+        self._connection_lbl.setToolTip("Gemini cannot be reached or is switched off. Simple commands still work.")
+        self._connection_lbl.setVisible(self._mode == "OFFLINE" and not elsewhere)
+        if self._mode in ("CONNECTING", "RECONNECTING"):
+            self._apply_state(self._assistant_state)  # says so instead of "Thinking"
 
     def set_audio_level(self, level: float) -> None:
         try:
             level = float(level)
-            if math.isfinite(level):
-                self._current_mic_level = max(0.0, min(1.0, level))
-                if QThread.currentThread() == self.thread():
-                    self._receive_audio(self._current_mic_level)
         except (TypeError, ValueError):
             return
+        if math.isfinite(level):
+            # Sound arrives on the audio threads; the signal hops to the Qt thread.
+            self._audio_sig.emit(max(0.0, min(1.0, level)))
 
     def _receive_audio(self, level):
         self._current_mic_level = level
         self._tick_mic_meter()
-        self._voice_orb.set_audio_level(level)
-        if hasattr(self, "_agent_controls"):
-            self._agent_controls.floating.orb.set_audio_level(level)
 
-    def _build_quick_drawer(self) -> QWidget:
-        """Floating overlay panel shown when the ⚙ header button is toggled."""
-        _BTN_STYLE_PRI = f"""
-            QPushButton {{
-                background: #00091a; color: {C.PRI};
-                border: 1px solid {C.PRI_DIM}; border-radius: 3px;
-                text-align: left; padding: 0 8px;
-            }}
-            QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}
-        """
-        _BTN_STYLE_DIM = f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
-                text-align: left; padding: 0 8px;
-            }}
-            QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}
-        """
-
-        self._BTN_PRI, self._BTN_DIM = _BTN_STYLE_PRI, _BTN_STYLE_DIM
-        w = QWidget(self.centralWidget())
-        w.setObjectName("QuickDrawer")
-        w.setStyleSheet(f"""
-            QWidget#QuickDrawer {{
-                background: {C.DARK};
-                border: 1px solid {C.BORDER_B};
-                border-top: none;
-                border-radius: 0 0 6px 6px;
-            }}
-        """)
-        w.hide()
-
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(10, 8, 10, 10)
-        lay.setSpacing(5)
-
-        hdr = QLabel("◈ SETUP")
-        hdr.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; "
-                          f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 4px;")
-        lay.addWidget(hdr)
-
-        remote_btn = QPushButton("◉  REMOTE CONTROL")
-        remote_btn.setFixedHeight(30)
-        remote_btn.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        remote_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        remote_btn.setStyleSheet(_BTN_STYLE_PRI)
-        remote_btn.clicked.connect(self._open_remote)
-        lay.addWidget(remote_btn)
-
-        sc_btn = QPushButton("⊞  CREATE DESKTOP SHORTCUT")
-        sc_btn.setFixedHeight(26)
-        sc_btn.setFont(QFont("Segoe UI", 7))
-        sc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        sc_btn.setStyleSheet(_BTN_STYLE_DIM)
-        sc_btn.clicked.connect(self._create_desktop_shortcut)
-        lay.addWidget(sc_btn)
-
-        self._autostart_btn = QPushButton("◉  AUTO-START: OFF")
-        self._autostart_btn.setFixedHeight(26)
-        self._autostart_btn.setFont(QFont("Segoe UI", 7))
-        self._autostart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._autostart_btn.clicked.connect(self._toggle_autostart)
-        lay.addWidget(self._autostart_btn)
-
-        cust_btn = QPushButton("⚙  CUSTOMISE ASSISTANT")
-        cust_btn.setFixedHeight(26)
-        cust_btn.setFont(QFont("Segoe UI", 7))
-        cust_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        cust_btn.setStyleSheet(_BTN_STYLE_DIM)
-        cust_btn.clicked.connect(self._open_customize)
-        lay.addWidget(cust_btn)
-
-        audio_btn = QPushButton("🎧  AUDIO DEVICES")
-        audio_btn.setFixedHeight(26)
-        audio_btn.setFont(QFont("Segoe UI", 7))
-        audio_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        audio_btn.setStyleSheet(_BTN_STYLE_DIM)
-        audio_btn.clicked.connect(self._open_audio_devices)
-        lay.addWidget(audio_btn)
-
-        models_btn = QPushButton("📥  OFFLINE MODELS")
-        models_btn.setFixedHeight(26)
-        models_btn.setFont(QFont("Segoe UI", 7))
-        models_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        models_btn.setStyleSheet(_BTN_STYLE_DIM)
-        models_btn.clicked.connect(self._open_offline_models)
-        lay.addWidget(models_btn)
-
-        mem_btn = QPushButton("🧠  MEMORY")
-        mem_btn.setFixedHeight(26)
-        mem_btn.setFont(QFont("Segoe UI", 7))
-        mem_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        mem_btn.setStyleSheet(_BTN_STYLE_DIM)
-        mem_btn.clicked.connect(self._open_memory_panel)
-        lay.addWidget(mem_btn)
-
-        plugin_btn = QPushButton("🧩  PLUGINS")
-        plugin_btn.setFixedHeight(26)
-        plugin_btn.setFont(QFont("Segoe UI", 7))
-        plugin_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        plugin_btn.setStyleSheet(_BTN_STYLE_DIM)
-        plugin_btn.clicked.connect(self._open_plugin_manager)
-        lay.addWidget(plugin_btn)
-
-        settings_btn = QPushButton("⚙  PLUGIN SETTINGS")
-        settings_btn.setFixedHeight(26)
-        settings_btn.setFont(QFont("Segoe UI", 7))
-        settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        settings_btn.setStyleSheet(_BTN_STYLE_DIM)
-        settings_btn.clicked.connect(self._open_plugin_settings)
-        lay.addWidget(settings_btn)
-
-        w.adjustSize()
-        return w
-
-    def _build_controls_drawer(self) -> QWidget:
-        """The switches that get flicked every day, in their own panel."""
-        w = QWidget(self.centralWidget())
-        w.setObjectName("QuickDrawer")
-        w.setStyleSheet(self._quick_drawer.styleSheet())
-        w.hide()
-
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(10, 8, 10, 10)
-        lay.setSpacing(5)
-
-        hdr = QLabel("◈ CONTROLS")
-        hdr.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; "
-                          f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 4px;")
-        lay.addWidget(hdr)
-
-        def _row(button, style=None, height=26):
-            button.setFixedHeight(height)
-            button.setFont(QFont("Segoe UI", 7))
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            if style:
-                button.setStyleSheet(style)
-            lay.addWidget(button)
-            return button
-
-        fs_btn = _row(QPushButton("⛶  FULLSCREEN  [F11]"), self._BTN_DIM)
-        fs_btn.clicked.connect(self._toggle_fullscreen)
-
-        self._brief_btn = _row(QPushButton())
-        self._brief_btn.clicked.connect(self._toggle_brief)
-
-        self._wake_btn = _row(QPushButton())
-        self._wake_btn.clicked.connect(self._toggle_wake_word)
-        self._wake_sleep_btn = _row(QPushButton())
-        self._wake_sleep_btn.clicked.connect(self._tap_wake_manual)
-        # Neutral until the real state lands from the background warm-up.
-        self._wake_btn.setText("🎙  WAKE WORD")
-        self._wake_btn.setStyleSheet(self._BTN_DIM)
-        self._wake_sleep_btn.hide()
-
-        self._ptt_btn = _row(QPushButton())
-        self._ptt_btn.clicked.connect(self._toggle_ptt)
-        self._refresh_talk_btns()
-
-        self._hud_btn = _row(QPushButton())
-        self._hud_btn.clicked.connect(self._toggle_hud_style)
-        self._refresh_hud_btn()
-
-        w.adjustSize()
-        return w
+    def _orbs(self):
+        controls = getattr(self, "_agent_controls", None)
+        return (self._voice_orb, controls.floating.orb) if controls else (self._voice_orb,)
 
     def _warm_wake_state(self) -> None:
         """Work out the wake-word state off the UI thread, once.
@@ -4781,57 +2138,25 @@ class AssistantWorkerWindow(QMainWindow):
                 pass
         threading.Thread(target=work, daemon=True, name="wake-state-warm").start()
 
-    def _toggle_drawer(self, checked: bool):
-        if checked:
-            self._close_controls()
-            self._position_quick_drawer()
-            self._quick_drawer.show()
-            self._quick_drawer.raise_()
-        else:
-            self._quick_drawer.hide()
+    # ── Settings ─────────────────────────────────────────────────────────────
 
-    def _toggle_controls(self, checked: bool):
-        if checked:
-            self._close_setup()
-            self._refresh_wake_btns()   # cheap now: the state was warmed at boot
-            self._position_ctrl_drawer()
-            self._ctrl_drawer.show()
-            self._ctrl_drawer.raise_()
-        else:
-            self._ctrl_drawer.hide()
+    def _toggle_settings(self):
+        if self._settings is not None:
+            self._settings.dismiss()
+            return
+        from widgets.settings_panel import SettingsPanel
+        self._settings = SettingsPanel(self)
+        self._settings.closed.connect(self._settings_closed)
+        self._drawer_btn.show_as(kind="on")
+        self._settings.open()
 
-    def _close_setup(self):
-        if hasattr(self, "_quick_drawer"):
-            self._quick_drawer.hide()
-        if hasattr(self, "_drawer_btn"):
-            self._drawer_btn.setChecked(False)
+    def _settings_closed(self):
+        self._settings = None
+        self._drawer_btn.show_as(kind="quiet")
 
-    def _close_controls(self):
-        if hasattr(self, "_ctrl_drawer"):
-            self._ctrl_drawer.hide()
-        if hasattr(self, "_ctrl_btn"):
-            self._ctrl_btn.setChecked(False)
-
-    def _place_drawer(self, drawer, left: int):
-        _W = 220
-        drawer.setFixedWidth(_W)
-        drawer.adjustSize()
-        drawer.setGeometry(left, 54, _W, drawer.sizeHint().height())
-
-    def _position_quick_drawer(self):
-        if hasattr(self, "_quick_drawer"):
-            self._place_drawer(self._quick_drawer, 12)
-
-    def _position_ctrl_drawer(self):
-        # Under its own header button rather than under the other one's.
-        if hasattr(self, "_ctrl_drawer"):
-            left = 12
-            try:
-                left = max(12, self._ctrl_btn.mapTo(self.centralWidget(),
-                                                    QPoint(0, 0)).x() - 8)
-            except Exception:
-                pass
-            self._place_drawer(self._ctrl_drawer, left)
+    def _refresh_settings(self):
+        if self._settings is not None:
+            self._settings.refresh()
 
     def _build_input_row(self) -> QHBoxLayout:
         row = QHBoxLayout(); row.setSpacing(5)
@@ -4864,115 +2189,16 @@ class AssistantWorkerWindow(QMainWindow):
         row.addWidget(send)
         return row
 
-    def _build_content_panel(self) -> QWidget:
-        """
-        Collapsible panel below the HUD — shows search results, news, briefings.
-        Hidden by default; appears when show_content() is called.
-        """
-        w = QWidget()
-        w.setObjectName("ContentPanel")
-        w.setStyleSheet(f"""
-            QWidget#ContentPanel {{
-                background: {C.PANEL};
-                border-top: 1px solid {C.BORDER_B};
-            }}
-        """)
-        w.hide()
-
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 7, 12, 8)
-        lay.setSpacing(5)
-
-        # ── welcome display ──────────────────────────────────────────────────
-        self._welcome_lbl = QLabel(f"Good {(lambda h: 'morning' if h < 12 else 'afternoon' if h < 18 else 'evening')(int(time.strftime('%H')))}, Surag\nHow can I help you today?")
-        self._welcome_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._welcome_lbl.setStyleSheet(f"color: {C.TEXT}; font-size: 16px; padding: 20px;")
-        lay.addWidget(self._welcome_lbl)
-
-        hdr = QHBoxLayout(); hdr.setSpacing(4)
-        dot = QLabel("◈")
-        dot.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        dot.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        hdr.addWidget(dot)
-
-        self._content_title_lbl = QLabel("BRIEFING")
-        self._content_title_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        self._content_title_lbl.setStyleSheet(
-            f"color: {C.PRI}; background: transparent; letter-spacing: 1px;"
-        )
-        hdr.addWidget(self._content_title_lbl)
-        hdr.addStretch()
-
-        self._content_ts_lbl = QLabel("")
-        self._content_ts_lbl.setFont(QFont("Segoe UI", 7))
-        self._content_ts_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        hdr.addWidget(self._content_ts_lbl)
-
-        dismiss = QPushButton("DISMISS  ✕")
-        dismiss.setFont(QFont("Segoe UI", 7))
-        dismiss.setFixedHeight(18)
-        dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
-        dismiss.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_DIM};
-                border: 1px solid {C.BORDER}; border-radius: 2px; padding: 0 5px;
-            }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        dismiss.clicked.connect(w.hide)
-        hdr.addWidget(dismiss)
-        lay.addLayout(hdr)
-
-        # ── separator ─────────────────────────────────────────────────────────
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER};"); lay.addWidget(sep)
-
-        # ── text display ──────────────────────────────────────────────────────
-        self._content_display = QTextEdit()
-        self._content_display.setReadOnly(True)
-        self._content_display.setFont(QFont("Segoe UI", 8))
-        self._content_display.setMinimumHeight(60)
-        self._content_display.setMaximumHeight(260)
-        self._content_display.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
-        )
-        self._content_display.setStyleSheet(f"""
-            QTextEdit {{
-                background: {C.DARK};
-                color: {C.TEXT};
-                border: 1px solid {C.BORDER};
-                border-radius: 3px;
-                padding: 6px 8px;
-                selection-background-color: {C.PRI_GHO};
-            }}
-            QScrollBar:vertical {{
-                background: {C.BG}; width: 6px; border: none;
-            }}
-            QScrollBar::handle:vertical {{
-                background: {C.BORDER_B}; border-radius: 3px; min-height: 16px;
-            }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-                height: 0; border: none;
-            }}
-        """)
-        lay.addWidget(self._content_display)
-
-        return w
-
     def _show_content(self, title: str, text: str):
-        """Slot — runs on Qt main thread. Updates and shows the content panel."""
-        import time as _time
-        # The panel opens below the head, so the head looks down at it. It is a
-        # tiny thing that answers "did that land?" before you read a word.
-        self.hud.glance(0.0, -0.85, hold=1.3)
-        if hasattr(self, '_welcome_lbl'):
-            self._welcome_lbl.hide()
-        self._content_title_lbl.setText(title.upper()[:48])
-        self._content_ts_lbl.setText(_time.strftime("%H:%M:%S"))
+        """Slot, on the Qt thread: a search result, the news or a briefing."""
         self._content_display.setPlainText(text)
-        self._content_display.moveCursor(
-            self._content_display.textCursor().MoveOperation.Start
-        )
+        self._show_card(title)
+
+    def _show_card(self, title: str):
+        self._content_title_lbl.setText(title)
+        self._content_ts_lbl.setText(time.strftime("%H:%M"))
+        self._content_display.moveCursor(self._content_display.textCursor().MoveOperation.Start)
+        self._stage.dock()
         self._content_panel.show()
 
     # ── document review ──────────────────────────────────────────────────────
@@ -4998,65 +2224,30 @@ class AssistantWorkerWindow(QMainWindow):
                 .replace(">", "&gt;").replace("\n", "<br>"))
 
     def _show_review(self, title: str, summary: str, findings, unclear=None):
-        """Slot — Qt main thread. Lays a document review into the content panel."""
+        """Slot, on the Qt thread: a document review, laid out in the content card."""
         e = self._esc
-        parts = [f'<div style="color:{C.TEXT}; font-family:Courier New;">']
-
+        parts = [f'<div style="color:{C.TEXT};">']
         if summary:
-            parts.append(
-                f'<div style="color:{C.WHITE}; border-left:2px solid {C.PRI};'
-                f' padding-left:8px; margin-bottom:10px;">{e(summary)}</div>')
-
+            parts.append(f'<div style="color:{C.WHITE}; margin-bottom:10px;">{e(summary)}</div>')
         for f in (findings or []):
             key, mark = self._REVIEW_MARKS.get(f.get("severity"), ("PRI_DIM", "·"))
-            colour = getattr(C, key)
-            parts.append(f'<div style="margin-bottom:11px;">')
             parts.append(
-                f'<span style="color:{colour}; font-weight:bold;">{mark}</span> '
-                f'<span style="color:{C.WHITE}; font-weight:bold;">'
-                f'{e(f.get("heading"))}</span>')
+                f'<div style="margin-bottom:11px;">'
+                f'<span style="color:{getattr(C, key)}; font-weight:600;">{mark}</span> '
+                f'<span style="color:{C.WHITE}; font-weight:600;">{e(f.get("heading"))}</span>')
             if f.get("detail"):
-                parts.append(f'<div style="margin-left:12px;">{e(f["detail"])}</div>')
-            if f.get("quote"):
-                # The document's own wording, visually separated from the
-                # explanation so the two are never mistaken for each other.
-                parts.append(
-                    f'<div style="margin-left:12px; color:{C.TEXT_DIM};'
-                    f' border-left:1px solid {C.BORDER}; padding-left:7px;">'
-                    f'&ldquo;{e(f["quote"])}&rdquo;</div>')
+                parts.append(f'<div style="margin-left:16px;">{e(f["detail"])}</div>')
+            if f.get("quote"):  # the document's own words, never to be mistaken for the explanation
+                parts.append(f'<div style="margin-left:16px; color:{C.TEXT_DIM};">&ldquo;{e(f["quote"])}&rdquo;</div>')
             if f.get("suggestion"):
-                parts.append(
-                    f'<div style="margin-left:12px; color:{C.PRI};">'
-                    f'&rarr; {e(f["suggestion"])}</div>')
+                parts.append(f'<div style="margin-left:16px; color:{C.PRI};">{e(f["suggestion"])}</div>')
             parts.append('</div>')
-
         if unclear:
-            parts.append(
-                f'<div style="margin-top:6px; border-top:1px solid {C.BORDER};'
-                f' padding-top:7px; color:{C.TEXT_MED};">'
-                'The document does not settle:</div>')
-            for u in unclear:
-                parts.append(
-                    f'<div style="margin-left:12px; color:{C.TEXT_MED};">'
-                    f'&middot; {e(u)}</div>')
+            parts.append(f'<div style="margin-top:6px; color:{C.TEXT_MED};">The document does not settle:</div>')
+            parts += [f'<div style="margin-left:16px; color:{C.TEXT_MED};">{e(u)}</div>' for u in unclear]
         parts.append('</div>')
-
-        import time as _time
-        self.hud.glance(0.0, -0.85, hold=1.3)
-        if hasattr(self, '_welcome_lbl'):
-            self._welcome_lbl.hide()
-        # Left as written, not upper-cased. The other content-panel titles are
-        # the app's own English labels, but this one is the document's name in
-        # the user's language, and str.upper() applies English casing rules to
-        # it: Turkish "Sözleşmesi" comes back "SÖZLEŞMESI", having lost the
-        # dotted capital İ. Python has no locale-aware upper to reach for, and
-        # imposing one language's rules on all of them is the bug, not the fix.
-        self._content_title_lbl.setText((title or "Document")[:48])
-        self._content_ts_lbl.setText(_time.strftime("%H:%M:%S"))
         self._content_display.setHtml("".join(parts))
-        self._content_display.moveCursor(
-            self._content_display.textCursor().MoveOperation.Start)
-        self._content_panel.show()
+        self._show_card((title or "Document")[:48])
 
     # ── quiz panel ───────────────────────────────────────────────────────────
     # An interactive twin of the content panel. The plugin only ever hands over
@@ -5066,111 +2257,8 @@ class AssistantWorkerWindow(QMainWindow):
     # the tool call short (it returns the moment the board is up) and leaves the
     # talking to the assistant, in the user's own language.
 
-    def _quiz_btn(self, text: str, primary: bool = False) -> QPushButton:
-        b = QPushButton(text)
-        b.setFont(QFont("Segoe UI", 8))
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.setMinimumHeight(24)
-        edge = C.BORDER_B if primary else C.BORDER
-        col = C.PRI if primary else C.TEXT_MED
-        b.setStyleSheet(f"""
-            QPushButton {{
-                background: {C.PANEL2}; color: {col};
-                border: 1px solid {edge}; border-radius: 2px;
-                padding: 3px 9px; text-align: left;
-            }}
-            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.PRI_DIM}; }}
-            QPushButton:disabled {{ color: {C.TEXT_DIM}; border-color: {C.BORDER}; }}
-        """)
-        return b
-
-    def _build_quiz_panel(self) -> QWidget:
-        w = QWidget()
-        w.setObjectName("QuizPanel")
-        w.setMaximumHeight(260)
-        w.setStyleSheet(f"""
-            QWidget#QuizPanel {{
-                background: {C.PANEL};
-                border-top: 1px solid {C.BORDER_B};
-            }}
-        """)
-        w.hide()
-
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 7, 12, 8)
-        lay.setSpacing(6)
-
-        hdr = QHBoxLayout(); hdr.setSpacing(6)
-        dot = QLabel("◈")
-        dot.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        dot.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        hdr.addWidget(dot)
-
-        self._quiz_title_lbl = QLabel("QUIZ")
-        self._quiz_title_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        self._quiz_title_lbl.setStyleSheet(
-            f"color: {C.PRI}; background: transparent; letter-spacing: 1px;")
-        hdr.addWidget(self._quiz_title_lbl)
-        hdr.addStretch()
-
-        self._quiz_count_lbl = QLabel("")
-        self._quiz_count_lbl.setFont(QFont("Segoe UI", 7))
-        self._quiz_count_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        hdr.addWidget(self._quiz_count_lbl)
-
-        quit_btn = QPushButton("DISMISS  ✕")
-        quit_btn.setFont(QFont("Segoe UI", 7))
-        quit_btn.setFixedHeight(18)
-        quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        quit_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_DIM};
-                border: 1px solid {C.BORDER}; border-radius: 2px; padding: 0 5px;
-            }}
-            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-        """)
-        quit_btn.clicked.connect(self._hide_quiz)
-        hdr.addWidget(quit_btn)
-        lay.addLayout(hdr)
-
-        rule = QFrame(); rule.setFixedHeight(1)
-        rule.setStyleSheet(f"background: {C.BORDER};")
-        lay.addWidget(rule)
-
-        self._quiz_q_lbl = QLabel("")
-        self._quiz_q_lbl.setWordWrap(True)
-        self._quiz_q_lbl.setFont(QFont("Segoe UI", 9))
-        self._quiz_q_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
-        lay.addWidget(self._quiz_q_lbl)
-
-        self._quiz_answers = QWidget()
-        self._quiz_answers.setStyleSheet("background: transparent;")
-        self._quiz_answers_lay = QVBoxLayout(self._quiz_answers)
-        self._quiz_answers_lay.setContentsMargins(0, 2, 0, 0)
-        self._quiz_answers_lay.setSpacing(4)
-        lay.addWidget(self._quiz_answers)
-
-        self._quiz_note_lbl = QLabel("")
-        self._quiz_note_lbl.setWordWrap(True)
-        self._quiz_note_lbl.setFont(QFont("Segoe UI", 8))
-        self._quiz_note_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-        self._quiz_note_lbl.hide()
-        lay.addWidget(self._quiz_note_lbl)
-
-        foot = QHBoxLayout()
-        foot.addStretch()
-        self._quiz_next_btn = self._quiz_btn("NEXT  →", primary=True)
-        self._quiz_next_btn.setFixedWidth(110)
-        self._quiz_next_btn.clicked.connect(self._quiz_next)
-        self._quiz_next_btn.hide()
-        foot.addWidget(self._quiz_next_btn)
-        lay.addLayout(foot)
-
-        self._quiz = None
-        return w
-
     def _show_quiz(self, topic: str, questions, grader=None):
-        """Slot — Qt main thread. Puts a fresh quiz on the board."""
+        """Slot, on the Qt thread: puts a fresh quiz on the board."""
         if not questions:
             return
         self._quiz = {
@@ -5181,8 +2269,8 @@ class AssistantWorkerWindow(QMainWindow):
             "results": [],
             "answered": False,
         }
-        self._quiz_title_lbl.setText((topic or "quiz").upper()[:48])
-        self.hud.glance(0.0, -0.85, hold=1.3)
+        self._quiz_title_lbl.setText((topic or "Quiz")[:60])
+        self._stage.dock()
         self._quiz_panel.show()
         self._quiz_render()
 
@@ -5201,7 +2289,7 @@ class AssistantWorkerWindow(QMainWindow):
     def _quiz_render(self):
         q = self._quiz["questions"][self._quiz["i"]]
         n, total = self._quiz["i"] + 1, len(self._quiz["questions"])
-        self._quiz_count_lbl.setText(f"{n} / {total}")
+        self._quiz_count_lbl.setText(f"Question {n} of {total}")
         self._quiz_q_lbl.setText(q.get("question", ""))
         self._quiz_note_lbl.hide()
         self._quiz_next_btn.hide()
@@ -5209,31 +2297,21 @@ class AssistantWorkerWindow(QMainWindow):
         self._quiz_clear_answers()
 
         opts = q.get("options") or []
-        if opts:
-            for text in opts:
-                b = self._quiz_btn("   " + text)
-                b.clicked.connect(lambda _=False, t=text: self._quiz_submit(t))
-                self._quiz_answers_lay.addWidget(b)
-        else:
-            row = QWidget(); row.setStyleSheet("background: transparent;")
-            h = QHBoxLayout(row); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(6)
+        for text in opts:
+            answer = push(text.replace("&", "&&"), lambda t=text: self._quiz_submit(t))
+            answer.setStyleSheet("text-align: left;")
+            self._quiz_answers_lay.addWidget(answer)
+        if not opts:
+            line = QWidget()
+            h = QHBoxLayout(line)
+            h.setContentsMargins(0, 0, 0, 0)
             field = QLineEdit()
-            field.setFont(QFont("Segoe UI", 9))
-            field.setPlaceholderText("your answer")
-            field.setStyleSheet(f"""
-                QLineEdit {{
-                    background: {C.PANEL2}; color: {C.WHITE};
-                    border: 1px solid {C.BORDER}; border-radius: 2px; padding: 4px 7px;
-                }}
-                QLineEdit:focus {{ border-color: {C.PRI_DIM}; }}
-            """)
-            send = self._quiz_btn("ANSWER", primary=True)
-            send.setFixedWidth(90)
+            field.setPlaceholderText("Your answer")
+            field.setAccessibleName("Your answer")
             field.returnPressed.connect(lambda: self._quiz_submit(field.text()))
-            send.clicked.connect(lambda: self._quiz_submit(field.text()))
             h.addWidget(field, stretch=1)
-            h.addWidget(send)
-            self._quiz_answers_lay.addWidget(row)
+            h.addWidget(push("Answer", lambda: self._quiz_submit(field.text()), "primary"))
+            self._quiz_answers_lay.addWidget(line)
             field.setFocus()
 
     def _quiz_submit(self, given: str):
@@ -5262,20 +2340,20 @@ class AssistantWorkerWindow(QMainWindow):
                 wdg.setEnabled(False)
 
         if verdict is True:
-            mark, colour = "✓  correct", C.GREEN
+            mark, colour = "Correct", C.GREEN
         elif verdict is False:
-            mark, colour = "✕  " + str(q.get("answer", "")), C.RED
+            mark, colour = f"Not quite. The answer is {str(q.get('answer', '')).rstrip('.')}.", C.RED
         else:
-            # Open answers and near-miss gap-fills are Assistant Worker's to judge. Saying
+            # Open answers and near-miss gap-fills are the assistant's to judge. Saying
             # so is honest; marking it wrong here would be a guess.
-            mark, colour = "…  noted — I'll go over this one with you", C.ACC2
+            mark, colour = "Noted. We go over this one together at the end.", C.ACC
         note = q.get("note") or ""
         self._quiz_note_lbl.setText(mark + (("\n" + note) if note else ""))
         self._quiz_note_lbl.setStyleSheet(f"color: {colour}; background: transparent;")
         self._quiz_note_lbl.show()
 
         last = self._quiz["i"] >= len(self._quiz["questions"]) - 1
-        self._quiz_next_btn.setText("FINISH  →" if last else "NEXT  →")
+        self._quiz_next_btn.setText("See the result" if last else "Next question")
         self._quiz_next_btn.show()
         self._quiz_next_btn.setFocus()
 
@@ -5299,7 +2377,8 @@ class AssistantWorkerWindow(QMainWindow):
         self._quiz_panel.hide()
         self._quiz = None
 
-        self._log.append_log(f"QUIZ: {topic or 'quiz'} — {right}/{total} correct")
+        self._log.add(NOTE, f"{topic or 'Quiz'}: {right} of {total} correct"
+                            + (f", {unsure} still to be marked" if unsure else "") + ".")
 
         # Hand it back to Assistant Worker as a message, not as a tool return: the tool
         # call ended minutes ago. This is the same channel a dropped file uses.
@@ -5343,173 +2422,78 @@ class AssistantWorkerWindow(QMainWindow):
 
     def _on_file_selected(self, path: str):
         self._current_file = path
-        p    = Path(path)
-        cat  = _file_category(p)
-        icon, _ = _FILE_ICONS.get(cat, _FILE_ICONS["unknown"])
-        size = _fmt_size(p.stat().st_size)
-        self._file_hint.setText(f"{icon}  {p.name}  ·  {size}  ·  Tell {self._assistant_name} what to do with it")
-        self._log.append_log(f"FILE: {p.name} ({size}) loaded")
+        file = Path(path)
+        size = _fmt_size(file.stat().st_size)
+        self._log.add(NOTE, f"Opened {file.name}, {size}. Say what to do with it.")
         if self.on_text_command:
             msg = (
-                f"[FILE_UPLOADED] path={path} | name={p.name} | "
-                f"type={p.suffix.lstrip('.')} | size={size} | "
-                f"Briefly tell the user you can see the file '{p.name}' "
+                f"[FILE_UPLOADED] path={path} | name={file.name} | "
+                f"type={file.suffix.lstrip('.')} | size={size} | "
+                f"Briefly tell the user you can see the file '{file.name}' "
                 f"({size}) has been uploaded and ask what they'd like to do with it."
             )
             threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
 
-    def notify_phone_connected(self) -> None:
-        if self._remote_overlay and self._remote_overlay.isVisible():
-            self._remote_overlay.mark_connected()
+    def _phone_connected(self):
+        self._note_here("A phone is connected and can control the assistant.")
+        if self._phone is not None:
+            self._phone.show_connected()
+
+    def _phone_ready(self, show):
+        """Phones see the conversation so far, and from now on what happens here."""
+        self._show_on_phone = show
+        for who, words, live in self._log.messages():
+            if who in (YOU, ASSISTANT):
+                self._tell_phone("caption" if live else "log", speaker=_ON_PHONE[who], text=words)
+        self._tell_phone("status", **self._status)
+        self._tell_phone_task(self._agent_controls._task)
+        self._open_remote()
+
+    def _note_here(self, words):
+        """About the phone, which knows it already."""
+        show, self._show_on_phone = self._show_on_phone, None
+        self._log.add(NOTE, words)
+        self._show_on_phone = show
+
+    def _tell_phone(self, kind, **about):
+        if self._show_on_phone:
+            self._show_on_phone(dict(type=kind, **about))
+
+    def _tell_phone_task(self, task):
+        self._tell_phone("task", **(task or dict(words="", step=0, total=0, paused=False)))
+
+    def _file_from_phone(self, path):
+        """It may be one of many holiday pictures, so the assistant waits for a word about it."""
+        self._current_file = path
+        file = Path(path)
+        self._note_here(f"{file.name}, {_fmt_size(file.stat().st_size)}, has come from your phone. "
+                        "Say what to do with it.")
 
     def _open_remote(self):
+        """Show the code that connects a phone. If that has to start first, it comes up by itself then."""
         if not self.on_remote_clicked:
-            self._log.append_log("SYS: Dashboard not running — remote unavailable.")
+            self._log.add(PROBLEM, "Control from your phone is not available yet. Try again when the assistant is connected.")
             return
-        result = self.on_remote_clicked()
-        if not result:
-            self._log.append_log("SYS: Could not generate remote key.")
-            return
-        url    = result[0]
-        key    = result[1]
-        auto   = result[2] if len(result) >= 3 else ""
-        manual = result[3] if len(result) >= 4 else url
-        if self._remote_overlay:
-            self._remote_overlay._do_close()
-        cw  = self.centralWidget()
-        ow, oh = RemoteKeyOverlay._OW, RemoteKeyOverlay._OH
-        ov  = RemoteKeyOverlay(url, key, auto_login_url=auto, manual_url=manual,
-                               expiry_secs=600, parent=cw)
-        ov.set_new_key_callback(self.on_remote_clicked)
-        ov.setGeometry(
-            (cw.width()  - ow) // 2,
-            (cw.height() - oh) // 2,
-            ow, oh,
-        )
-        ov.closed.connect(lambda: setattr(self, '_remote_overlay', None))
-        ov.show()
-        self._remote_overlay = ov
-        self._log.append_log(f"SYS: Remote key generated — manual: {manual or url}")
+        keys = self.on_remote_clicked()
+        if not keys:
+            return  # the reason is in the conversation
+        from widgets.phone_sheet import PhoneSheet
+        if self._phone is not None:
+            self._phone.dismiss()
+        self._phone = PhoneSheet(self.centralWidget(), keys, self.on_remote_clicked)
+        self._phone.closed.connect(self._phone_closed)
+        self._phone.open()
 
-    # ── Auto-start ──────────────────────────────────────────────────────────────
+    def _phone_closed(self):
+        self._phone = None
 
-    def _check_autostart(self) -> bool:
-        """Returns True if auto-start is currently registered on this OS."""
+    def _set_autostart(self, on: bool):
+        from core import autostart
         try:
-            if _OS == "Windows":
-                import winreg
-                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                    r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ)
-                try:
-                    winreg.QueryValueEx(key, "Assistant Worker_AI")
-                    return True
-                except FileNotFoundError:
-                    return False
-                finally:
-                    winreg.CloseKey(key)
-            elif _OS == "Darwin":
-                p1 = Path.home() / "Library" / "LaunchAgents" / "com.assistantworker.assistant.plist"
-                p2 = Path.home() / "Library" / "LaunchAgents" / "com.jarvis.assistant.plist"
-                return p1.exists() or p2.exists()
-            else:
-                d1 = Path.home() / ".config" / "autostart" / "assistantworker.desktop"
-                d2 = Path.home() / ".config" / "autostart" / "jarvis.desktop"
-                return d1.exists() or d2.exists()
-        except Exception:
-            return False
-
-    def _toggle_autostart(self):
-        currently_on = self._check_autostart()
-        try:
-            script = str(Path(__file__).resolve().parent / "main.py")
-            if _OS == "Windows":
-                import winreg
-                reg = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                    r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_ALL_ACCESS)
-                if currently_on:
-                    winreg.DeleteValue(reg, "Assistant Worker_AI")
-                else:
-                    pythonw = Path(sys.executable).parent / "pythonw.exe"
-                    exe = str(pythonw if pythonw.exists() else sys.executable)
-                    winreg.SetValueEx(reg, "Assistant Worker_AI", 0, winreg.REG_SZ,
-                                      f'"{exe}" "{script}"')
-                winreg.CloseKey(reg)
-            elif _OS == "Darwin":
-                plist_dir = Path.home() / "Library" / "LaunchAgents"
-                plist_dir.mkdir(parents=True, exist_ok=True)
-                plist = plist_dir / "com.assistantworker.assistant.plist"
-                legacy_plist = plist_dir / "com.jarvis.assistant.plist"
-                if currently_on:
-                    plist.unlink(missing_ok=True)
-                    legacy_plist.unlink(missing_ok=True)
-                else:
-                    legacy_plist.unlink(missing_ok=True)
-                    plist.write_text(
-                        '<?xml version="1.0" encoding="UTF-8"?>\n'
-                        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-                        '<plist version="1.0"><dict>\n'
-                        '  <key>Label</key><string>com.assistantworker.assistant</string>\n'
-                        '  <key>ProgramArguments</key><array>\n'
-                        f'    <string>{sys.executable}</string>\n'
-                        f'    <string>{script}</string>\n'
-                        '  </array>\n'
-                        '  <key>RunAtLoad</key><true/>\n'
-                        '</dict></plist>\n'
-                    )
-            else:
-                desk_dir = Path.home() / ".config" / "autostart"
-                desk_dir.mkdir(parents=True, exist_ok=True)
-                desk = desk_dir / "assistantworker.desktop"
-                legacy_desk = desk_dir / "jarvis.desktop"
-                if currently_on:
-                    desk.unlink(missing_ok=True)
-                    legacy_desk.unlink(missing_ok=True)
-                else:
-                    legacy_desk.unlink(missing_ok=True)
-                    desk.write_text(
-                        "[Desktop Entry]\n"
-                        f"Name={self._assistant_name}\n"
-                        f"Exec={sys.executable} {script}\n"
-                        "Type=Application\nTerminal=false\n"
-                        "X-GNOME-Autostart-enabled=true\n"
-                    )
-            enabled = not currently_on
-            self._update_autostart_btn(enabled)
-            self._log.append_log(
-                f"SYS: Auto-start {'enabled' if enabled else 'disabled'}.")
-        except Exception as e:
-            self._log.append_log(f"ERR: Auto-start failed — {e}")
-
-    def _update_autostart_btn(self, enabled: bool):
-        if not hasattr(self, '_autostart_btn'):
-            return
-        if enabled:
-            self._autostart_btn.setText("◉  AUTO-START: ON")
-            self._autostart_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: #001a08; color: {C.GREEN};
-                    border: 1px solid {C.GREEN_D}; border-radius: 3px;
-                }}
-                QPushButton:hover {{ background: #002010; }}
-            """)
-        else:
-            self._autostart_btn.setText("◉  AUTO-START: OFF")
-            self._autostart_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: transparent; color: {C.TEXT_DIM};
-                    border: 1px solid {C.BORDER}; border-radius: 3px;
-                }}
-                QPushButton:hover {{ color: {C.TEXT}; border: 1px solid {C.BORDER_B}; }}
-            """)
-
-    def _toggle_brief(self):
-        from memory.config_manager import get_brief_enabled, save_brief_enabled
-        new_val = not get_brief_enabled()
-        save_brief_enabled(new_val)
-        self._update_brief_btn(new_val)
-
-    # ── Wake word settings ───────────────────────────────────────────────────
+            autostart.set_enabled(on)
+        except Exception as error:  # pywin32 raises its own kinds
+            print(f"[Autostart] {error}")
+            self._log.add(PROBLEM, "Windows did not allow the change, so nothing about the start was changed.")
 
     def _wake_state(self) -> dict:
         """Combined state for the two wake-word buttons. Readiness is a cheap,
@@ -5533,99 +2517,6 @@ class AssistantWorkerWindow(QMainWindow):
             pass
         return {"ready": ready, "enabled": enabled, "awake": True}
 
-    def _refresh_wake_btns(self):
-        if not hasattr(self, '_wake_btn'):
-            return
-        st = self._wake_state()
-        _on = f"""
-            QPushButton {{ background: #001a08; color: {C.GREEN};
-                border: 1px solid {C.GREEN_D}; border-radius: 3px;
-                text-align: left; padding: 0 8px; }}
-            QPushButton:hover {{ background: #002010; }}"""
-        _off = f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_DIM};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
-                text-align: left; padding: 0 8px; }}
-            QPushButton:hover {{ color: {C.TEXT}; border: 1px solid {C.BORDER_B}; }}"""
-        self._wake_btn.setEnabled(True)
-        if not st["ready"]:
-            self._wake_btn.setText("⬇  WAKE WORD: DOWNLOAD")
-            self._wake_btn.setStyleSheet(_off)
-            self._wake_sleep_btn.hide()
-        elif st["enabled"]:
-            self._wake_btn.setText("🎙  WAKE WORD: ON")
-            self._wake_btn.setStyleSheet(_on)
-            self._wake_sleep_btn.show()
-            self._wake_sleep_btn.setText("😴  SLEEP NOW" if st["awake"] else "👂  WAKE NOW")
-            self._wake_sleep_btn.setStyleSheet(_off)
-        else:
-            self._wake_btn.setText("🎙  WAKE WORD: OFF")
-            self._wake_btn.setStyleSheet(_off)
-            self._wake_sleep_btn.hide()
-
-    def _refresh_talk_btns(self):
-        """Repaint the push-to-talk row from the saved setting."""
-        if not hasattr(self, "_ptt_btn"):
-            return
-        from core.hotkey import chord_label
-        from memory.config_manager import get_push_to_talk_enabled
-        _on = f"""
-            QPushButton {{ background: #001a08; color: {C.GREEN};
-                border: 1px solid {C.GREEN_D}; border-radius: 3px;
-                text-align: left; padding: 0 8px; }}
-            QPushButton:hover {{ background: #002010; }}"""
-        _off = f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_DIM};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
-                text-align: left; padding: 0 8px; }}
-            QPushButton:hover {{ color: {C.TEXT}; border: 1px solid {C.BORDER_B}; }}"""
-
-        ptt = get_push_to_talk_enabled()
-        self._ptt_btn.setText(f"🎚  PUSH-TO-TALK: {chord_label()}" if ptt
-                              else "🎚  PUSH-TO-TALK: OFF")
-        self._ptt_btn.setStyleSheet(_on if ptt else _off)
-        self._ptt_btn.setToolTip(
-            "Microphone stays closed until you hold the key — nothing is sent "
-            "while you are not holding it." if ptt
-            else "Hold a key to talk instead of streaming the mic continuously.")
-
-
-    def _refresh_hud_btn(self):
-        from memory.config_manager import get_hud_style
-        face = get_hud_style() == "face"
-        # Neither state is "off", so both read as active — this is a choice
-        # between two things, not a switch with a disabled side.
-        style = f"""
-            QPushButton {{ background: {C.PANEL2}; color: {C.PRI};
-                border: 1px solid {C.BORDER_A}; border-radius: 3px;
-                text-align: left; padding: 0 8px; }}
-            QPushButton:hover {{ color: {C.WHITE}; border: 1px solid {C.BORDER_B}; }}"""
-        self._hud_btn.setText("🧑  HUD: ANIMATED FACE" if face
-                              else "◉  HUD: REACTOR CORE")
-        self._hud_btn.setStyleSheet(style)
-        self._hud_btn.setToolTip(
-            "An animated head that speaks your words and shows what Assistant Worker is "
-            "doing. Tap to switch to the reactor core."
-            if face else
-            "A reactor core that turns with the state and moves with your voice. "
-            "Tap to switch to the animated head.")
-
-    def _toggle_hud_style(self):
-        """Swap the centrepiece. Both objects stay in memory, so the change is
-        instant and switching back costs nothing."""
-        from memory.config_manager import get_hud_style, save_hud_style
-        want = "core" if get_hud_style() == "face" else "face"
-        save_hud_style(want)
-        try:
-            self.hud.hud_style = want
-            self.hud.update()
-        except Exception:
-            pass
-        self._refresh_hud_btn()
-        self._log.append_log(
-            "SYS: HUD switched to the animated face." if want == "face"
-            else "SYS: HUD switched to the reactor core.")
-
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,
                                            save_push_to_talk_enabled)
@@ -5636,11 +2527,13 @@ class AssistantWorkerWindow(QMainWindow):
             try:
                 scope = self.on_push_to_talk(want)
             except Exception as e:
-                self._log.append_log(f"ERR: Push-to-talk failed — {e}")
+                print(f"[Push to talk] {e}")
+                self._log.add(PROBLEM, "Push to talk could not be switched on.")
                 save_push_to_talk_enabled(False)
                 want = False
+        self._talk_key.setEnabled(not want)  # the same keys: held they talk, pressed they would stop
         self._apply_ptt_shortcut(want and scope != "global")
-        self._refresh_talk_btns()
+        self._refresh_settings()
 
     def _apply_ptt_shortcut(self, needed: bool):
         """Bind the chord inside the window when no global hook is available.
@@ -5687,95 +2580,52 @@ class AssistantWorkerWindow(QMainWindow):
                 pass
 
     def _toggle_wake_word(self):
-        st = self._wake_state()
-        if not st["ready"]:
-            # First time: download openwakeword + model in a worker thread.
-            self._wake_btn.setText("⬇  DOWNLOADING… (one-time)")
-            self._wake_btn.setEnabled(False)
-            def _work():
+        state = self._wake_state()
+        if not state["ready"]:
+            self._wake_busy = True
+            self._refresh_settings()
+
+            def work():
                 try:
                     from core.wake_word import install_and_download
-                    ok, msg = install_and_download(
-                        logger=lambda m: self._log_sig.emit(f"SYS: {m}"))
-                except Exception as e:
-                    ok, msg = False, str(e)
-                if ok and self.on_wake_toggle:
-                    try:
-                        self.on_wake_toggle(True)   # auto-enable after a successful download
-                    except Exception:
-                        pass
-                self._wake_dl_sig.emit(ok, msg)
-            threading.Thread(target=_work, daemon=True).start()
+                    ok, message = install_and_download(logger=lambda m: self._log_sig.emit(f"SYS: {m}"))
+                    if ok and self.on_wake_toggle:
+                        self.on_wake_toggle(True)
+                except Exception as error:
+                    ok, message = False, str(error)
+                self._wake_dl_sig.emit(ok, message)
+            threading.Thread(target=work, daemon=True).start()
             return
-        # Already downloaded → just flip enabled/disabled through JarvisLive.
         if self.on_wake_toggle:
             try:
-                self.on_wake_toggle(not st["enabled"])
-            except Exception:
-                pass
-        self._refresh_wake_btns()
+                self.on_wake_toggle(not state["enabled"])
+            except Exception as error:
+                print(f"[Wake] {error}")
+        self._refresh_settings()
 
     def _on_wake_install_done(self, ok: bool, msg: str):
-        self._log_sig.emit(f"SYS: {'Wake word ready.' if ok else 'Wake word setup failed: ' + msg}")
-        self._refresh_wake_btns()
+        from core.wake_word import WAKE_PHRASE
+        self._wake_busy = False
+        self._log.add(*((NOTE, f"The wake word is on. Say “{WAKE_PHRASE}” to wake me up.") if ok
+                        else (PROBLEM, f"The wake word could not be set up: {msg}")))
+        self._refresh_settings()
 
     def _tap_wake_manual(self):
         if self.on_wake_manual:
             try:
                 self.on_wake_manual()
-            except Exception:
-                pass
-        self._refresh_wake_btns()
-
-    def _update_brief_btn(self, enabled: bool):
-        if not hasattr(self, '_brief_btn'):
-            return
-        if enabled:
-            self._brief_btn.setText("☀  MORNING BRIEF: ON")
-            self._brief_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: #001a08; color: {C.GREEN};
-                    border: 1px solid {C.GREEN_D}; border-radius: 3px;
-                    text-align: left; padding: 0 8px;
-                }}
-                QPushButton:hover {{ background: #002010; }}
-            """)
-        else:
-            self._brief_btn.setText("☀  MORNING BRIEF: OFF")
-            self._brief_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: transparent; color: {C.TEXT_DIM};
-                    border: 1px solid {C.BORDER}; border-radius: 3px;
-                    text-align: left; padding: 0 8px;
-                }}
-                QPushButton:hover {{ color: {C.TEXT}; border: 1px solid {C.BORDER_B}; }}
-            """)
+            except Exception as error:
+                print(f"[Wake] {error}")
+        self._refresh_settings()
 
     # ── Customization ────────────────────────────────────────────────────────────
 
     def _open_customize(self):
-        cfg = _read_full_config()
-        if self._customize_overlay:
-            self._customize_overlay.hide()
-        cw = self.centralWidget()
-        ov = CustomizeOverlay(
-            cfg.get("assistant_name", "Assistant Worker") or "Assistant Worker",
-            cfg.get("user_name", ""),
-            cfg.get("ui_color", "") or DEFAULT_UI_COLOR,
-            cfg.get("voice_name", ""),
-            parent=cw,
-        )
-        ow, oh = CustomizeOverlay._OW, CustomizeOverlay._OH
-        oh = min(oh, cw.height() - 16)
-        ov.setGeometry(
-            (cw.width()  - ow) // 2,
-            (cw.height() - oh) // 2,
-            ow, oh,
-        )
-        ov.on_preview = self._preview_ui_color
-        ov.saved.connect(self._apply_name_update)
-        ov.show()
-        self._customize_overlay = ov
+        config = _read_full_config()
+        sheet = LookSheet(self.centralWidget(), self._assistant_name, config.get("user_name") or "",
+                          config.get("ui_color"), config.get("voice_name"), self._preview_ui_color)
+        sheet.saved.connect(self._apply_name_update)
+        sheet.open()
 
     def _preview_ui_color(self, hex_color: str):
         """Live preview — paints the whole interface the new colour (does NOT write to config)."""
@@ -5787,15 +2637,7 @@ class AssistantWorkerWindow(QMainWindow):
                            voice: str = ""):
         """Update all name/theme-dependent UI elements and persist to config."""
         self._assistant_name = name.strip() or "Assistant Worker"
-        display = self._assistant_name.upper()
-        self.setWindowTitle(f"{display} — {APP_VERSION}")
-        self._title_lbl.setText(display)
-        if display in ("Assistant Worker", "J.A.R.V.I.S"):
-            self._sub_lbl.setText("Just A Rather Very Intelligent System")
-        else:
-            self._sub_lbl.setText("Personal AI Assistant")
-        self._log._ai_name_lc = self._assistant_name.lower()
-        self.hud._assistant_name = display
+        self._show_names(user_name.strip())
 
         color_changed = False
         if ui_color:
@@ -5821,41 +2663,56 @@ class AssistantWorkerWindow(QMainWindow):
             if ui_color:
                 data["ui_color"] = ui_color.strip().lower()
             API_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
-            self._log.append_log(f"SYS: Identity updated — {display}")
+            self._log.append_log(f"SYS: Identity updated — {self._assistant_name}")
             if color_changed:
                 self._log.append_log(f"SYS: UI colour applied — {ui_color}")
             if voice_changed:
                 self._log.append_log(f"SYS: Voice set — {voice}")
         except Exception as e:
-            self._log.append_log(f"ERR: Config save failed — {e}")
+            self._log.add(PROBLEM, f"The settings could not be saved. {e}")
 
         if voice_changed and self.on_voice_change:
             self.on_voice_change()
 
-    def _centre_overlay(self, ov) -> None:
-        """Place a floating overlay in the middle of the HUD and show it."""
-        cw = self.centralWidget()
-        ov.adjustSize()
-        ov.setGeometry(
-            max(0, (cw.width()  - ov.width())  // 2),
-            max(0, (cw.height() - ov.height()) // 2),
-            ov.width(), ov.height(),
-        )
-        ov.show()
-        ov.raise_()
+    def _show_names(self, user_name: str):
+        """What the assistant is called, and who it greets."""
+        self.setWindowTitle(self._assistant_name)
+        self._title_lbl.setText(self._assistant_name)
+        self._composer.rename(self._assistant_name)
+        self._log._ai_name_lc = self._assistant_name.lower()
+        self.hud._assistant_name = self._assistant_name
+        self._stage.name = user_name
+        self._stage.refresh()
 
     # ── Audio devices ────────────────────────────────────────────────────────
 
     def _open_audio_devices(self):
-        ov = AudioDeviceOverlay(parent=self.centralWidget())
-        ov.picked.connect(self._on_audio_devices_applied)
-        self._centre_overlay(ov)
-        self._audio_overlay = ov            # keep a reference so it isn't GC'd
+        from widgets.audio_sheet import AudioSheet
+        sheet = AudioSheet(self.centralWidget(), self._open_offline_models)
+        sheet.picked.connect(self._on_audio_devices_applied)
+        sheet.open()
 
     def _open_offline_models(self):
-        ov = OfflineModelsOverlay(parent=self.centralWidget())
-        self._centre_overlay(ov)
-        self._models_overlay = ov
+        sheet = OfflineModelsOverlay(self.centralWidget(), self._on_model_loaded)
+        sheet.chosen.connect(self._restart_offline_voice)
+        return sheet.open()
+
+    def _on_model_loaded(self, key: str, ok: bool, message: str):
+        """A speech model was downloaded, or not. By now its panel may be closed."""
+        from core.offline_fallback import ModelManager
+        from memory.config_manager import get_offline_stt_model, save_offline_stt_model
+        if ok:
+            if not ModelManager().is_installed(get_offline_stt_model()):
+                save_offline_stt_model(key)
+            self._log.add(NOTE, "The speech model is there. I understand you without the internet now.")
+            self._restart_offline_voice()
+        elif not any(isinstance(sheet, OfflineModelsOverlay) for sheet in open_sheets(self.centralWidget())):
+            self._log.add(PROBLEM, f"The speech model was not downloaded. {message}")
+
+    def _restart_offline_voice(self):
+        """Speech recognised on this PC begins again with the chosen model. Gemini's voice is not affected."""
+        if self._mode == "OFFLINE" and self.on_audio_device_change:
+            self.on_audio_device_change()
 
     def _on_audio_devices_applied(self):
         self._log.append_log("SYS: Audio devices updated.")
@@ -5869,98 +2726,81 @@ class AssistantWorkerWindow(QMainWindow):
         open_planner(self)
 
     def _open_memory_panel(self):
-        ov = MemoryOverlay(parent=self.centralWidget())
-        self._centre_overlay(ov)
-        self._memory_overlay = ov
+        from widgets.memory_sheet import MemorySheet
+        MemorySheet(self.centralWidget()).open()
 
     # ── Irreversible-action confirmation ─────────────────────────────────────
 
     def _show_confirm_banner(self, title: str, detail: str):
+        from widgets.question_sheet import QuestionSheet
         self._hide_confirm_banner()
-        ov = ConfirmBanner(title, detail, parent=self.centralWidget())
-        ov.answered.connect(self._on_confirm_answered)
-        self._centre_overlay(ov)
-        self._confirm_overlay = ov
+        question = QuestionSheet(self.centralWidget(), title, detail)
+        question.answered.connect(self._on_confirm_answered)
+        self._confirm_overlay = question.open()
+        self._confirm_over.start()
+        self._agent_controls.ask(title, detail)
+        self._tell_phone("question", text=title)  # it can only be answered here
+
+    def _confirm_expired(self):
+        """Nobody answered. The action can no longer run, so the question must not stay."""
+        self._on_confirm_answered(False)
+        self._log.add(NOTE, "Nobody answered the question, so nothing was done.")
 
     def _hide_confirm_banner(self):
-        ov = getattr(self, "_confirm_overlay", None)
-        if ov is not None:
-            ov.hide()
-            ov.deleteLater()
-            self._confirm_overlay = None
+        self._confirm_over.stop()
+        self._agent_controls.floating.end_question()
+        question, self._confirm_overlay = self._confirm_overlay, None
+        if question is not None:
+            question.dismiss()
+            self._tell_phone("question", text="")
 
     def _on_confirm_answered(self, accepted: bool):
         # Tear the banner down first: core.confirm.resolve() may be about to
         # shut the machine down, and a live widget mid-callback is not where you
         # want to be when that happens.
         self._hide_confirm_banner()
+        self._agent_controls.answered(bool(accepted))
         try:
-            from core.confirm import resolve
-            resolve(bool(accepted))
+            confirm.resolve(bool(accepted))
         except Exception as e:
-            self._log.append_log(f"ERR: Confirmation failed — {e}")
+            self._log.add(PROBLEM, f"Your answer could not be passed on. {e}")
 
     def _open_plugin_manager(self):
-        plugins = self.get_plugins() if self.get_plugins else []
-        cw = self.centralWidget()
-        ov = PluginManagerOverlay(plugins, parent=cw)
-        ov.adjustSize()
-        ov.setGeometry(
-            (cw.width()  - ov.width())  // 2,
-            (cw.height() - ov.height()) // 2,
-            ov.width(), ov.height(),
-        )
-        ov.show()
-        ov.raise_()
-        self._plugin_manager_overlay = ov   # keep a reference so it isn't GC'd
+        from widgets.plugins_sheet import PluginsSheet
+        sheet = PluginsSheet(self.centralWidget(), self.get_plugins() if self.get_plugins else [],
+                             self.get_plugin_settings() if self.get_plugin_settings else [])
+        sheet.changed.connect(self._plugins_changed)
+        sheet.open()
 
-    def _open_plugin_settings(self):
-        sections = self.get_plugin_settings() if self.get_plugin_settings else []
-        cw = self.centralWidget()
-        ov = PluginSettingsOverlay(sections, parent=cw)
-        ow = PluginSettingsOverlay._OW
-        oh = min(560, cw.height() - 16)
-        ov.setGeometry(
-            (cw.width()  - ow) // 2,
-            (cw.height() - oh) // 2,
-            ow, oh,
-        )
-        ov.show()
-        ov.raise_()
-        self._plugin_settings_overlay = ov   # keep a reference so it isn't GC'd
+    def _plugins_changed(self):
+        """The assistant learns which plugins there are when it connects."""
+        if self.on_plugins_changed:
+            self.on_plugins_changed()
 
     # ── Clipboard intelligence ───────────────────────────────────────────────────
 
     def _on_clipboard_changed(self):
         try:
-            text = QApplication.clipboard().text().strip()
-            if len(text) >= 10:
-                self._clipboard_sig.emit(text)
-        except Exception:
-            pass
-
-    def _show_clipboard_panel(self, text: str):
-        self._clipboard_panel.show_clipboard(text)
-        self._position_clipboard_panel()
-
-    def _position_clipboard_panel(self):
-        cw = self.centralWidget()
-        pw = ClipboardPanel._W
-        ph = self._clipboard_panel.sizeHint().height() or ClipboardPanel._H
-        x = (cw.width() - pw) // 2
-        y = cw.height() - ph - 6
-        self._clipboard_panel.setGeometry(x, y, pw, ph)
-        self._clipboard_panel.raise_()
-
-    def _on_clipboard_action(self, cmd: str):
-        if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(cmd,), daemon=True).start()
+            data = QApplication.clipboard().mimeData()
+            text = "" if data is None or is_secret(data) else data.text().strip()
+        except RuntimeError:  # it changed again in the meantime
+            return
+        if len(text) >= 10 and self._ready and not open_sheets(self.centralWidget()):
+            self._clipboard_card.show_text(text)
 
     # ────────────────────────────────────────────────────────────────────────────
 
     def _do_interrupt(self):
         if self.on_interrupt:
             self.on_interrupt()
+
+    def _escape(self):
+        """Close what is on top; with nothing on top, stop the assistant."""
+        sheets = open_sheets(self.centralWidget())
+        if sheets:
+            sheets[-1].leave()
+        else:
+            self._do_interrupt()
 
     def _toggle_mute(self):
         # A deliberate press settles the question: whatever the video did, or is
@@ -5976,134 +2816,71 @@ class AssistantWorkerWindow(QMainWindow):
         self.hud.muted = muted
         self._style_mute_btn()
         if muted:
+            self._under_mute = self._resting_state
             self._apply_state("MUTED")
-            self._log.append_log("SYS: Microphone muted." + (f" {note}" if note else ""))
         else:
-            self._apply_state("LISTENING")
-            self._log.append_log("SYS: Microphone active." + (f" {note}" if note else ""))
+            self._apply_state(self._under_mute)
+        self._log.append_log(f"SYS: Microphone {'muted' if muted else 'active'}." + (f" {note}" if note else ""))
 
     def _style_mute_btn(self):
-        if self._muted:
-            if hasattr(self, "_mute_btn") and self._mute_btn:
-                self._mute_btn.setText("🔇  MICROPHONE MUTED")
-                self._mute_btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: #140006; color: {C.MUTED_C};
-                        border: 1px solid {C.MUTED_C}; border-radius: 3px;
-                    }}
-                """)
-            if hasattr(self, "_mic_status_badge") and self._mic_status_badge:
-                self._mic_status_badge.setText("🔇 MUTED")
-                self._mic_status_badge.setStyleSheet(f"color: {C.MUTED_C}; background: transparent;")
-            if hasattr(self, "_mic_btn") and self._mic_btn:
-                self._mic_btn.setText("🔇")
-                self._mic_btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: #20000a; color: {C.MUTED_C};
-                        border: 1px solid {C.MUTED_C}; border-radius: 19px;
-                    }}
-                """)
-        else:
-            if hasattr(self, "_mute_btn") and self._mute_btn:
-                self._mute_btn.setText("🎙  MICROPHONE ACTIVE")
-                self._mute_btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: #00140a; color: {C.GREEN};
-                        border: 1px solid {C.GREEN}; border-radius: 3px;
-                    }}
-                    QPushButton:hover {{ background: #001f10; }}
-                """)
-            if hasattr(self, "_mic_status_badge") and self._mic_status_badge:
-                self._mic_status_badge.setText("🎙 MIC ACTIVE")
-                self._mic_status_badge.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
-            if hasattr(self, "_mic_btn") and self._mic_btn:
-                self._mic_btn.setText("🎙")
-                self._mic_btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: {C.PANEL}; color: {C.TEXT};
-                        border: 1px solid {C.BORDER}; border-radius: 19px;
-                    }}
-                    QPushButton:hover {{
-                        border-color: {C.PRI}; background: {C.PRI_GHO};
-                    }}
-                """)
+        name = "Turn the microphone on (Ctrl+M)" if self._muted else "Turn the microphone off (Ctrl+M)"
+        self._mic_btn.show_as("mic_off" if self._muted else "mic", name, "danger" if self._muted else "plain")
+        self._mic_status_badge.setText("Microphone muted" if self._muted else "Microphone active")
 
     def _send(self):
-        txt = self._input.text().strip()
-        if not txt: return
-        self._input.clear()
-        self._log.append_log(f"You: {txt}")
-        self._apply_transcript(f"You: {txt}")
-        if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
+        text = self._input.text().strip()
+        if text:
+            self._input.clear()
+            self._ask(text)
 
-    def _apply_state(self, state: str):
+    def _ask(self, text: str):
+        """Pass on what the user wants without having said it."""
+        self._log.add(YOU, text)
+        self._apply_transcript(f"You: {text}")
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command, args=(text,), daemon=True).start()
+
+    def assistant_is_present(self) -> bool:
+        """Whether the assistant can hear the user right now."""
+        return self._ready and self._resting_state in ("READY", "LISTENING")
+
+    def _resting_words(self) -> str:
+        """While the assistant sleeps: how to wake it."""
+        from core.hotkey import chord_label
+        from core.wake_word import WAKE_PHRASE
+        from memory.config_manager import get_push_to_talk_enabled
+        wake = self._wake_state()
+        if wake["enabled"] and not wake["awake"]:
+            return f"Say “{WAKE_PHRASE}”"
+        return f"Hold {chord_label()} to talk" if get_push_to_talk_enabled() else ""
+
+    def _apply_state(self, state: str, words: str = ""):
+        """Show a voice state; `words` replaces its usual name on screen."""
         st = (state or "READY").upper()
+        if self._muted and st in ("READY", "LISTENING", "SLEEPING"):
+            self._under_mute, st = st, "MUTED"
+        if st in ("READY", "LISTENING", "SLEEPING", "MUTED"):
+            self._resting_state = st
+        connecting = self._mode in ("CONNECTING", "RECONNECTING") and st in ("THINKING", "SLEEPING")
+        busy = st in _AT_WORK and not connecting
+        there = words  # a phone also has a connection of its own, so it is told which one this is about
+        if connecting:
+            words, there = words or self._mode.capitalize(), words or f"{self._mode.capitalize()} to Gemini"
+        self._status = dict(state=st, words=there, busy=busy)
+        self._tell_phone("status", **self._status)
+        if st == "SLEEPING":
+            words = words or self._resting_words()
         self._assistant_state = st
-        if hasattr(self, "_agent_controls"):
-            self._agent_controls.voice_state(st)
-        if hasattr(self, "hud") and self.hud:
-            self.hud.state    = st
-            self.hud.speaking = (st == "SPEAKING")
-        if hasattr(self, "_voice_orb") and self._voice_orb:
-            self._voice_orb.set_state(st)
-        if hasattr(self, "_voice_state_label") and self._voice_state_label:
-            color_map = {
-                "READY":      C.PRI,
-                "LISTENING":  C.GREEN,
-                "THINKING":   C.CYAN,
-                "PROCESSING": C.CYAN,
-                "SPEAKING":   C.CYAN,
-                "MUTED":      C.MUTED_C,
-                "MIC OFF":    C.MUTED_C,
-                "ERROR":      C.RED if hasattr(C, "RED") else "#ff4444",
-            }
-            color = color_map.get(st, C.PRI)
-            label_text = {
-                "READY":      "READY",
-                "LISTENING":  "LISTENING…",
-                "THINKING":   "THINKING…",
-                "PROCESSING": "PROCESSING…",
-                "SPEAKING":   "SPEAKING…",
-                "MUTED":      "MUTED",
-                "MIC OFF":    "MIC OFF",
-                "ERROR":      "ERROR",
-            }.get(st, st)
-            self._voice_state_label.setText(label_text)
-            self._voice_state_label.setStyleSheet(f"color: {color}; background: transparent; padding: 2px;")
-        if hasattr(self, "_talk_btn") and self._talk_btn:
-            if st == "SPEAKING":
-                self._talk_btn.setText("⏹  STOP TALKING")
-                self._talk_btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: #20000a; color: {C.MUTED_C};
-                        border: 1px solid {C.MUTED_C}; border-radius: 6px;
-                        letter-spacing: 1px;
-                    }}
-                    QPushButton:hover {{ background: #300010; }}
-                """)
-            elif st == "LISTENING":
-                self._talk_btn.setText("⏹  STOP")
-                self._talk_btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: #001e10; color: {C.GREEN};
-                        border: 1px solid {C.GREEN}; border-radius: 6px;
-                        letter-spacing: 1px;
-                    }}
-                    QPushButton:hover {{ background: #002e18; }}
-                """)
-            else:
-                self._talk_btn.setText("🎤  TALK")
-                self._talk_btn.setStyleSheet(f"""
-                    QPushButton {{
-                        background: {C.PANEL}; color: {C.PRI};
-                        border: 1px solid {C.PRI}; border-radius: 6px;
-                        letter-spacing: 1px;
-                    }}
-                    QPushButton:hover {{ background: {C.PRI_GHO}; color: {C.WHITE}; }}
-                """)
-        if hasattr(self, "_status_lbl") and self._status_lbl:
-            self._status_lbl.setText(f"STATUS: {st}")
+        self._agent_controls.voice_state(st, words)
+        self.hud.state    = st
+        self.hud.speaking = (st == "SPEAKING")
+        self._stage.show_state(st, words, busy=busy)
+        self._voice_state_label.setText(
+            words or ("Muted" if st == "MUTED" else state_words(self._voice_orb.state())))
+        stops = st == "LISTENING" or busy
+        self._talk_btn.setText("Stop" if stops else "Talk")
+        self._talk_btn.setAccessibleName(self._talk_btn.text())
+        set_kind(self._talk_btn, "" if stops else "primary")
 
     def _check_config(self) -> bool:
         if not API_FILE.exists(): return False
@@ -6115,31 +2892,38 @@ class AssistantWorkerWindow(QMainWindow):
         except Exception:
             return False
 
-    def _show_setup(self):
-        ov = SetupOverlay(self.centralWidget())
-        cw = self.centralWidget()
-        ow, oh = 460, 390
-        ov.setGeometry(
-            (cw.width()  - ow) // 2,
-            (cw.height() - oh) // 2,
-            ow, oh,
-        )
-        ov.done.connect(self._on_setup_done)
-        ov.offline_selected.connect(self._on_offline_setup)
-        ov.show()
-        self._overlay = ov
+    def _show_setup(self, rejected: bool = False):
+        """Ask for a key, or for the way to go on without one. The opening waits until that is done."""
+        from widgets.setup_sheet import SetupSheet
+        system = {"Darwin": "mac", "Windows": "windows"}.get(_OS, "linux")
+        if self._overlay is not None:
+            self._overlay.dismiss()
+        self._stage.hold()
+        sheet = SetupSheet(self.centralWidget(), _saved_user_name(), rejected)
+        sheet.done.connect(lambda key, name: self._on_setup_done(key, system, name))
+        sheet.offline.connect(lambda name: self._on_offline_setup(system, name))
+        sheet.other.connect(lambda name: self._on_other_setup(system, name))
+        self._overlay = sheet.open()
 
-    def _on_setup_done(self, key: str, os_name: str):
-        if not self._save_setup_config(os_name, key=key):
-            return
-        self._finish_setup(os_name)
+    def _key_rejected(self):
+        self._show_setup(rejected=True)
 
-    def _on_offline_setup(self, os_name: str):
-        if not self._save_setup_config(os_name, offline=True):
-            return
-        self._finish_setup(os_name, offline=True)
+    def _on_setup_done(self, key: str, os_name: str, name: str = ""):
+        if self._save_setup_config(os_name, key=key, name=name):
+            self._finish_setup(os_name)
 
-    def _save_setup_config(self, os_name, key=None, offline=False):
+    def _on_offline_setup(self, os_name: str, name: str = ""):
+        if self._save_setup_config(os_name, offline=True, name=name):
+            self._finish_setup(os_name)
+
+    def _on_other_setup(self, os_name: str, name: str = ""):
+        """OpenAI, Claude or Ollama: the dialog for it asks what it needs."""
+        from widgets.ai_provider_dialog import open_ai_provider_dialog
+        if (self._save_setup_config(os_name, name=name)
+                and open_ai_provider_dialog(self, getattr(self, "on_ai_provider_changed", None))):
+            self._finish_setup(os_name)
+
+    def _save_setup_config(self, os_name, key=None, offline=False, name=""):
         """Merge setup/recovery choices without resetting the user's preferences."""
         import tempfile
         temporary = None
@@ -6152,6 +2936,8 @@ class AssistantWorkerWindow(QMainWindow):
                 config["gemini_api_key"] = key
             if offline:
                 config["voice_mode"] = "offline"
+            if name:
+                config["user_name"] = name
             API_FILE.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=API_FILE.parent,
                     prefix=".assistant-worker-config-", suffix=".tmp", delete=False) as stream:
@@ -6160,8 +2946,11 @@ class AssistantWorkerWindow(QMainWindow):
             temporary.replace(API_FILE)
             return True
         except (OSError, ValueError):
-            self._status_label.setText("Setup could not save settings. Check the configuration file and try again.")
-            self._log.append_log("Setup could not save settings; existing settings were left unchanged.")
+            problem = f"Setup could not save the settings. Nothing was changed. Check that this file can be written: {API_FILE}"
+            self._status_label.setText(problem)
+            self._status_label.show()
+            if self._overlay is not None:
+                self._overlay.show_problem(problem)
             return False
         finally:
             if temporary is not None:
@@ -6170,18 +2959,31 @@ class AssistantWorkerWindow(QMainWindow):
                 except OSError:
                     pass
 
-    def _finish_setup(self, os_name, offline=False):
+    def _finish_setup(self, os_name):
         self._ready = True
-        if self._overlay:
-            self._overlay._key_input.clear()
-            self._overlay.hide()
-            self._overlay.deleteLater()
+        if self._overlay is not None:
+            self._overlay.key.clear()
+            self._overlay.dismiss()
             self._overlay = None
-        self._apply_state("READY" if offline else "LISTENING")
-        if offline:
-            self._apply_mode("OFFLINE")
-        self._assistant_name = _read_full_config().get("assistant_name", "Assistant Worker") or "Assistant Worker"
+        from core.providers.bridge import uses_other_provider
+        config = _read_full_config()
+        here = config.get("voice_mode") == "offline" or uses_other_provider()  # speech is recognised on this PC
+        self._apply_mode("OFFLINE" if here else "CONNECTING")
+        self._apply_state("READY" if here else "THINKING")
+        self._assistant_name = config.get("assistant_name") or "Assistant Worker"
+        self._show_names(_saved_user_name())
+        self._status_label.hide()
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
+        self._input.setFocus()
+        if here and self._speech_model_is_missing():
+            self._open_offline_models().closed.connect(self._stage.open)
+        else:
+            self._stage.open()
+
+    def _speech_model_is_missing(self) -> bool:
+        from core.offline_fallback import ModelManager
+        from memory.config_manager import get_offline_stt_model
+        return not ModelManager().is_installed(get_offline_stt_model())
 
 
 class _RootShim:
@@ -6193,15 +2995,31 @@ class _RootShim:
         pass
 
 
+def _delete_window(window_ref) -> None:
+    from PyQt6 import sip
+    window = window_ref()
+    if window is not None and QApplication.instance() is not None and not sip.isdeleted(window):
+        sip.delete(window)
+
+
+# Held until Python exits. Releasing the application object makes PyQt free every open
+# window at once, which can crash on Windows; at exit _delete_window has run by then.
+_application = None
+
+
 class AssistantWorkerUI:
     def __init__(self, face_path: str, size=None):
-        self._app = QApplication.instance() or QApplication(sys.argv)
+        global _application
+        _application = self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
         from core.paths import get_icon_path
         icon_path = str(get_icon_path())
         if os.path.exists(icon_path):
             self._app.setWindowIcon(QIcon(icon_path))
         self._win = AssistantWorkerWindow(face_path)
+        # Runs before PyQt's own exit cleanup, which can crash Python on Windows
+        # by touching widgets that a still open window has already freed.
+        atexit.register(_delete_window, weakref.ref(self._win))
         self.root = _RootShim(self._app)
         self._win.show()
 
@@ -6224,7 +3042,7 @@ class AssistantWorkerUI:
 
     @property
     def current_file(self) -> str | None:
-        return self._win._drop_zone.current_file()
+        return self._win._current_file
 
     @property
     def on_text_command(self):
@@ -6277,7 +3095,7 @@ class AssistantWorkerUI:
     def show_confirm(self, title: str, detail: str) -> None:
         """Thread-safe: raise the irreversible-action gate. Called from action
         handlers running in executor threads, so it goes through a signal."""
-        self._win._confirm_sig.emit(str(title)[:120], str(detail)[:300])
+        self._win._confirm_sig.emit(str(title)[:120], str(detail))
 
     def hide_confirm(self) -> None:
         """Thread-safe: take the gate down."""
@@ -6334,6 +3152,10 @@ class AssistantWorkerUI:
         """Thread-safe: append text to live transcription display in voice panel."""
         self._win._transcript_sig.emit(str(text))
 
+    def set_caption(self, speaker: str, words: str) -> None:
+        """Thread-safe: words so far from "you" or the "assistant"; empty words drop the line."""
+        self._win._caption_sig.emit(str(speaker), str(words))
+
     def set_cloud_mode(self, mode: bool | str, detail: str = "") -> None:
         """Thread-safe: update cloud/offline mode indicator badge."""
         if isinstance(mode, bool):
@@ -6380,12 +3202,31 @@ class AssistantWorkerUI:
         for Assistant Worker's own speech. `at` is the wall-clock time the batch begins to
         sound, not the time of the call. See HudCanvas.push_visemes()."""
         try:
-            self._win.hud.push_visemes(frames, hop, at)
+            for orb in self._win._orbs():
+                orb.push_visemes(frames, hop, at)
         except Exception:
             pass
 
     def notify_phone_connected(self) -> None:
-        self._win.notify_phone_connected()
+        self._win._phone_sig.emit()
+
+    def phone_control_ready(self, show) -> None:
+        """Thread-safe: control from the phone has started, so its code can be shown.
+        From now on `show(message)` gets what connected phones show too."""
+        self._win._phone_ready_sig.emit(show)
+
+    def home_words(self) -> dict:
+        """Greeting and outlook for this moment, as the phone shows them too."""
+        from widgets.stage import greeting, outlook
+        return dict(greeting=greeting(self._win._stage.name), outlook=outlook())
+
+    def ask(self, text: str) -> None:
+        """Thread-safe: words from the phone, as if they were typed in the window."""
+        self._win._ask_sig.emit(text)
+
+    def file_from_phone(self, path: str) -> None:
+        """Thread-safe: a file has arrived. Requests about "this file" mean it from now on."""
+        self._win._phone_file_sig.emit(path)
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)

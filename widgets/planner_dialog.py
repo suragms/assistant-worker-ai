@@ -5,12 +5,11 @@ import threading
 from datetime import datetime
 
 from PyQt6.QtCore import QDateTime, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QDateTimeEdit, QDialog, QLineEdit, QScrollArea,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import QApplication, QCheckBox, QDateTimeEdit, QLineEdit, QVBoxLayout, QWidget
 
 from core import planner
 from theme import C
-from widgets.ui_kit import Dropdown, card, label, push, row, sheet
+from widgets.ui_kit import Dialog, Dropdown, card, label, push, row, sheet
 
 REPEATS = [("Once", "none"), ("Every day", "daily"), ("Every weekday", "weekdays"),
            ("Every week", "weekly"), ("Every month", "monthly")]
@@ -29,7 +28,7 @@ def _extra_sheet() -> str:
     """
 
 
-class PlannerDialog(QDialog):
+class PlannerDialog(Dialog):
     _changed = pyqtSignal()        # the store may change on any thread
     _finished = pyqtSignal(str, bool)
 
@@ -38,19 +37,7 @@ class PlannerDialog(QDialog):
         self.setWindowTitle("Planner")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setStyleSheet(sheet() + _extra_sheet())
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 12)
-        outer.setSpacing(8)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        page = QWidget()
-        page.setObjectName("page")
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 4)
-        layout.setSpacing(12)
-        scroll.setWidget(page)
-        outer.addWidget(scroll)
+        layout = self.add_page()
         layout.addWidget(label("Planner", "title"))
         layout.addWidget(label("Stored on this PC. You can also ask: \u201cadd milk to my list\u201d or "
                                "\u201cwhat's my day?\u201d", "hint"))
@@ -96,8 +83,7 @@ class PlannerDialog(QDialog):
         self._removed = None
         footer = row(self.status, self.undo, push("Close", self.close))
         footer.setStretch(0, 1)
-        footer.setContentsMargins(24, 0, 24, 0)
-        outer.addLayout(footer)
+        self.add_footer(footer)
 
         # Queued, so a list is never rebuilt inside the signal of one of its own rows.
         self._changed.connect(self.refresh, Qt.ConnectionType.QueuedConnection)
@@ -105,8 +91,7 @@ class PlannerDialog(QDialog):
         self._notify = self._changed.emit
         planner.subscribe(self._notify)
         self.refresh()
-        available = self.screen().availableGeometry().height() if self.screen() else 768
-        self.resize(600, min(780, available - 80))
+        self.fit(600, 780)
 
     def done(self, result):
         planner.unsubscribe(self._notify)

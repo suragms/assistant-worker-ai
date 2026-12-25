@@ -159,3 +159,25 @@ def test_live_weather_answers():
     if not report:
         pytest.skip("Open-Meteo could not be reached")
     assert report.startswith("Weather in London")
+
+
+def test_exits_cleanly_every_time():
+    """The exit crash was random, about one in six, so one clean exit proves nothing."""
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    code = """
+import main
+from core.paths import FACE_MODEL_PATH
+ui = main.AssistantWorkerUI(str(FACE_MODEL_PATH))
+runtime = main.AssistantWorkerLive(ui)
+runtime.stop()
+ui._win._agent_controls.shutdown()
+ui._win._tray.hide()
+"""
+
+    def leave(_):
+        return subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1],
+                              capture_output=True, text=True, errors="replace", timeout=90)
+    with ThreadPoolExecutor(4) as pool:
+        failed = [r for r in pool.map(leave, range(40)) if r.returncode]
+    assert not failed, f"{len(failed)} of 40 crashed: {failed[0].returncode} {failed[0].stderr[-800:]}"

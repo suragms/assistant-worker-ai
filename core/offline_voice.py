@@ -12,9 +12,10 @@ import time
 
 class OfflineVoiceService:
     def __init__(self, manager, on_text, on_status, can_listen, on_level=lambda level: None,
-                 on_audio=lambda pcm: None):
+                 on_audio=lambda pcm: None, on_speaking=lambda speaking: None):
         self.manager, self.on_text, self.on_status = manager, on_text, on_status
         self.can_listen, self.on_level, self.on_audio = can_listen, on_level, on_audio
+        self.on_speaking = on_speaking
         self.audio = queue.Queue(maxsize=32)
         self.speech = queue.Queue(maxsize=8)
         self._stop = threading.Event()
@@ -23,6 +24,7 @@ class OfflineVoiceService:
         self.recognizer = None
         self._speaking = False
         self._quiet_until = 0.
+        self._elsewhere_until = 0.  # until then another microphone is in use
         self._input_generation = object()
 
     def start(self):
@@ -58,17 +60,29 @@ class OfflineVoiceService:
             self.speech.put_nowait((text, volume))
             return True
         except queue.Full:
-            self.on_status("Local speech is busy; the response is available in the conversation.")
+            self.on_status("I am still speaking, so this answer is only written here.")
             return False
 
     def _callback(self, indata, frames, timing, status):
         if self._stop.is_set():
             return
         self.on_audio(indata)
-        if self._speaking or time.monotonic() < self._quiet_until or not self.can_listen():
+        if not self._elsewhere() and self.can_listen():
+            self._take(bytes(indata))
+
+    def hear(self, pcm):
+        """Sound from another microphone, such as a phone's. The computer's own rests meanwhile."""
+        self._elsewhere_until = time.monotonic() + 1
+        self._take(pcm)
+
+    def _elsewhere(self):
+        return time.monotonic() < self._elsewhere_until
+
+    def _take(self, pcm):
+        if self._speaking or time.monotonic() < self._quiet_until:
             return
         try:
-            self.audio.put_nowait(bytes(indata))
+            self.audio.put_nowait(pcm)
         except queue.Full:
             pass  # Bounded latency under overload; no callback blocking.
 
@@ -79,26 +93,27 @@ class OfflineVoiceService:
             import sounddevice as sd
             from core import audio_devices
             from core.stt import VoskSTT, WhisperSTT
-            from memory.config_manager import get_input_device, get_offline_stt_backend
+            from memory.config_manager import get_input_device, get_offline_stt_backend, get_offline_stt_model
             from core.paths import MODELS_DIR
             backend = get_offline_stt_backend()
             # Offline mode must never download a model implicitly.
+            missing = "Its speech model is missing. Download one in the settings under Offline voice and models."
             if backend == "vosk":
                 model = MODELS_DIR / "vosk-model-small-en-us-0.15"
                 if not (model / "am" / "final.mdl").is_file():
-                    raise RuntimeError("Download Vosk English Small in Settings → Offline models.")
+                    raise RuntimeError(missing)
                 self.recognizer = VoskSTT(str(model))
             else:
-                model = MODELS_DIR / "whisper-tiny"
-                if not (model / "model.bin").is_file():
-                    raise RuntimeError("Download Whisper Tiny in Settings → Offline models, or select Vosk.")
-                self.recognizer = WhisperSTT("tiny", local_files_only=True)
+                name = get_offline_stt_model()
+                if not (MODELS_DIR / name / "model.bin").is_file():
+                    raise RuntimeError(missing)
+                self.recognizer = WhisperSTT(name.removeprefix("whisper-"), local_files_only=True)
             if self._stop.is_set():
                 return
             stream = sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1024,
                                        device=audio_devices.resolve(get_input_device(), "input"), callback=self._callback)
             stream.start()
-            self.on_status(f"Offline microphone ready ({backend}).")
+            self.on_status(f"SYS: Offline microphone ready ({backend}).")
             chunks, silent_blocks, voiced = [], 0, False
             last_generation = self._input_generation
             while not self._stop.is_set():
@@ -120,7 +135,7 @@ class OfflineVoiceService:
                     pcm = self.audio.get(timeout=.1)
                 except queue.Empty:
                     continue
-                if not self.can_listen() or generation is not self._input_generation:
+                if not (self._elsewhere() or self.can_listen()) or generation is not self._input_generation:
                     chunks, silent_blocks, voiced = [], 0, False
                     self._clear_audio()
                     continue
@@ -146,7 +161,8 @@ class OfflineVoiceService:
                 stream.stop()
                 stream.close()
                 stream = None
-            self.on_status(f"Offline speech input unavailable: {exc} Install the selected engine and model (requirements-offline.txt supplies Vosk); text commands remain available.")
+            hint = " Install requirements-offline.txt." if isinstance(exc, ImportError) else ""
+            self.on_status(f"ERR: I cannot listen offline. {str(exc).rstrip('.')}.{hint} Typing works.")
             # Still service explicit spoken responses when the microphone/model
             # is unavailable; no repeated model-loading loop.
             while not self._stop.is_set():
@@ -179,9 +195,11 @@ class OfflineVoiceService:
 
     def _speak(self, text, volume):
         self._speaking = True
+        self.on_speaking(True)
         try:
             self.manager.speak(text, volume)
         finally:
             self._speaking = False
+            self.on_speaking(False)
             self._quiet_until = time.monotonic() + .3
             self._clear_audio()

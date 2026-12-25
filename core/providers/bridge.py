@@ -86,5 +86,4 @@ class ProviderBridge:
         self.app.ui.set_transcript(line)
         if getattr(self.app, "_offline_active", False):
             self.app._offline_voice.speak(reply, int(self.app._target_volume * 100))
-        if not self.app.ui.muted:
-            self.app.ui.set_state("LISTENING")
+        self.app.ui.set_state("LISTENING")

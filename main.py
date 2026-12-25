@@ -62,6 +62,7 @@ for _stream in ("stdout", "stderr"):
 # ─────────────────────────────────────────────────────────────────────────────
 
 import asyncio
+import contextlib
 import re
 import threading
 import time
@@ -126,12 +127,15 @@ from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
 from core.viseme               import VisemeStream
 from core.wake_word            import (
-    WakeWordDetector, is_ready as wake_is_ready, install_and_download as wake_install,
+    WAKE_PHRASE, WakeWordDetector, is_ready as wake_is_ready, install_and_download as wake_install,
 )
 
 # How long the assistant stays awake with no user speech before it auto-sleeps
 # again (wake-word mode only).
 WAKE_SLEEP_TIMEOUT = 120.0   # seconds (2 minutes)
+_ASLEEP = f"I am asleep. Say “{WAKE_PHRASE}” or press Talk to wake me up."
+_NOT_CONNECTED = ("I am not connected to Gemini, so I cannot answer that yet. Simple things already work: "
+                  "reminders, tasks, notes, opening an app and the volume.")
 
 from core.paths import (
     get_bundle_dir, resource_path, PROMPT_PATH, CONFIG_FILE as API_CONFIG_PATH,
@@ -669,10 +673,11 @@ class AssistantWorkerLive:
                 owner._wake_detector.feed(np.frombuffer(pcm, dtype=np.int16))
         self._offline_voice = OfflineVoiceService(
             self._offline_mgr, offline_text,
-            lambda message, ui=ui: ui.write_log(f"Offline voice: {message}"),
+            lambda message, ui=ui: ui.write_log(message),
             can_listen,
             self.ui.set_audio_level,
             feed_wake,
+            lambda speaking, ui=ui: ui.set_state("SPEAKING" if speaking else "LISTENING"),
         )
         self._offline_active      = False
         self._reconnect_event: asyncio.Event | None = None
@@ -685,6 +690,11 @@ class AssistantWorkerLive:
                 if method:
                     method(keep_context=False, reason="AI provider")
             window.on_ai_provider_changed = provider_changed
+            def plugins_changed():
+                method = reconnect()
+                if method:
+                    method(keep_context=True, reason="plugins")
+            window.on_plugins_changed = plugins_changed
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
 
         # ── Session resumption ─────────────────────────────────────────
@@ -787,7 +797,7 @@ class AssistantWorkerLive:
         return True
 
     def _on_wake_detected(self) -> None:
-        """Called from the detector thread when 'Hey Assistant Worker' is heard."""
+        """Called from the detector thread when the wake phrase is heard."""
         self.wake(reason="wake word")
 
     def wake(self, reason: str = "wake word") -> None:
@@ -795,8 +805,7 @@ class AssistantWorkerLive:
             return
         self._awake = True
         self._last_user_speech = time.monotonic()   # start the auto-sleep clock now
-        if not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        self.ui.set_state("LISTENING")
         self.ui.write_log(f"SYS: Awake — {reason}.")
 
     def sleep(self, reason: str = "timeout") -> None:
@@ -805,7 +814,7 @@ class AssistantWorkerLive:
         self._awake = False
         self.set_speaking(False)
         self.ui.set_state("SLEEPING")
-        self.ui.write_log(f"SYS: Sleeping — {reason}. Say 'Hey {self._asst_name}' to wake me.")
+        self.ui.write_log(f"SYS: Sleeping — {reason}. Say '{WAKE_PHRASE}' to wake me.")
 
     async def _run_sleep_watch(self) -> None:
         """Auto-sleep after the configured silence window (wake-word mode only)."""
@@ -943,14 +952,13 @@ class AssistantWorkerLive:
             if self._loop and self._loop.is_running():
                 asyncio.run_coroutine_threadsafe(self._start_dashboard(), self._loop)
             self.ui.write_log(
-                "Remote Control is starting. Open Remote Control again when it is ready. "
-                "If unavailable, install requirements-optional.txt."
+                "Control from your phone is starting."
             )
             return None
         key    = self._dashboard.new_key()
         url    = self._dashboard.get_url()
         manual = self._dashboard.get_manual_url()
-        return url, key, f"{url}/auto-login?key={key}", manual
+        return url, key, f"{url}/login#{key}", manual  # what stands behind the # stays on the phone
 
     def _tool_declarations(self) -> list:
         return (TOOL_DECLARATIONS
@@ -977,7 +985,7 @@ class AssistantWorkerLive:
         get_runtime().steer(text)
         if uses_other_provider():
             if self._wake_enabled and not self._awake:
-                self.ui.write_log(f"SYS: I'm asleep — say 'Hey {self._asst_name}' or tap WAKE NOW first.")
+                self.ui.write_log(_ASLEEP)
                 return
             self._providers.submit(text)
             return
@@ -991,12 +999,13 @@ class AssistantWorkerLive:
                     vol = int(getattr(self, "_target_volume", 1.0) * 100)
                     self._offline_voice.speak(resp, vol)
                     return
+            self.ui.write_log(_NOT_CONNECTED)
             return
         # Respect wake-word sleep: a typed command must not be answered while
         # asleep either (the sleep gate is not just for the mic). Wake first with
-        # "Hey {self._asst_name}" or the WAKE NOW button.
+        # the wake phrase or the Talk button.
         if self._wake_enabled and not self._awake:
-            self.ui.write_log(f"SYS: I'm asleep — say 'Hey {self._asst_name}' or tap WAKE NOW first.")
+            self.ui.write_log(_ASLEEP)
             return
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
@@ -1043,10 +1052,8 @@ class AssistantWorkerLive:
             # still needs it to recognise our own voice. It is dropped when the
             # tail expires. What the guard learned about the room always stays.
             self._out_level = 0.0
-        if value:
-            self.ui.set_state("SPEAKING")
-        elif not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        # The window shows "Microphone off" instead of "Listening" while it is muted.
+        self.ui.set_state("SPEAKING" if value else "LISTENING")
 
     def set_push_to_talk(self, enabled: bool) -> str:
         """Turn hold-to-talk on or off. Returns the scope actually achieved."""
@@ -1068,9 +1075,8 @@ class AssistantWorkerLive:
         # focused. Reporting it must never be able to undo the thing it reports.
         try:
             self.ui.write_log(
-                f"SYS: Push-to-talk on — hold {self._ptt.label}"
-                + ("." if scope == "global"
-                   else " (works while this window is focused)."))
+                f"SYS: Push-to-talk on — hold {self._ptt.label}." if scope == "global"
+                else f"Push to talk works only while this window is in front. Hold {self._ptt.label} to talk.")
         except Exception:
             pass
         return scope
@@ -1097,6 +1103,14 @@ class AssistantWorkerLive:
         get_runtime().control("stop")
         self._offline_voice.cancel_speech()
         self._interrupted = True
+        self._cut_speech()
+        self.set_speaking(False)
+        if self._turn_done_event:
+            self._turn_done_event.clear()
+        self.ui.write_log("SYS: Interrupted — listening...")
+
+    def _cut_speech(self) -> None:
+        """Drop the audio that is still waiting to be played."""
         q = self.audio_in_queue
         if q:
             drained = 0
@@ -1108,7 +1122,6 @@ class AssistantWorkerLive:
                     break
             if drained:
                 print(f"[ASSISTANT] ✋ Interrupted — {drained} audio chunks discarded")
-        self.set_speaking(False)
         # Flush sounddevice hardware/OS buffer immediately so speech cuts off with zero hangover
         if self._out_stream:
             try:
@@ -1119,9 +1132,12 @@ class AssistantWorkerLive:
         # The words we were about to mouth are never going to be spoken now.
         self._visemes.reset()
         self._play_cursor = 0.0     # next batch starts a fresh timeline
-        if self._turn_done_event:
-            self._turn_done_event.clear()
-        self.ui.write_log("SYS: Interrupted — listening...")
+
+    def _caption(self, speaker: str, words: str) -> None:
+        """Show words while they are being spoken; empty words drop the line."""
+        show = getattr(getattr(self, "ui", None), "set_caption", None)
+        if show:
+            show(speaker, words)
 
     def speak(self, text: str):
         if not self._loop or not self.session:
@@ -1136,7 +1152,7 @@ class AssistantWorkerLive:
 
     def speak_error(self, tool_name: str, error: str):
         short = str(error)[:120]
-        self.ui.write_log(f"ERR: {tool_name} — {short}")
+        self.ui.write_log(f"ERR: {tool_name.replace('_', ' ').capitalize()} did not work. {short}")
         self.speak(f"Sir, {tool_name} encountered an error. {short}")
 
     def _build_config(self) -> Any:
@@ -1343,8 +1359,7 @@ class AssistantWorkerLive:
             if key and value:
                 update_memory({category: {key: {"value": value}}})
                 print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
-            if not self.ui.muted:
-                self.ui.set_state("LISTENING")
+            self.ui.set_state("LISTENING")
             return get_genai_types().FunctionResponse(
                 id=fc.id, name=name,
                 response={"result": "ok", "silent": True}
@@ -1464,7 +1479,7 @@ class AssistantWorkerLive:
                         and not r.startswith("Search failed")):
                     _mode  = args.get("mode", "search")
                     _query = args.get("query") or ", ".join(args.get("items", []))
-                    _label = f"{_mode.upper()} — {_query[:38]}" if _query else _mode.upper()
+                    _label = f"{_mode.capitalize()}: {_query[:38]}" if _query else _mode.capitalize()
                     self.ui.show_content(_label, r)
 
             else:
@@ -1482,8 +1497,7 @@ class AssistantWorkerLive:
             traceback.print_exc()
             self.speak_error(name, e)
 
-        if not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        self.ui.set_state("LISTENING")
 
         print(f"[ASSISTANT] 📤 {name} → {str(result)[:80]}")
 
@@ -1638,9 +1652,7 @@ class AssistantWorkerLive:
                 print(f"[ASSISTANT] 🎤 Input device: {_mic_name}")
             elif _mic_name:
                 print(f"[ASSISTANT] ⚠️  Mic '{_mic_name}' unavailable — using default")
-                self.ui.write_log(
-                    f"SYS: Previous microphone '{_mic_name}' unavailable. Using default audio device."
-                )
+                self.ui.write_log(f"The microphone “{_mic_name}” is not available, so I use the standard one.")
             try:
                 _mic_stream = _open_mic(_mic_dev)
                 self._mic_stream = _mic_stream
@@ -1652,9 +1664,7 @@ class AssistantWorkerLive:
                 if _mic_dev is None:
                     raise
                 print(f"[ASSISTANT] ⚠️  Mic '{_mic_name}' failed: {_e} — using default")
-                self.ui.write_log(
-                    f"SYS: Previous microphone '{_mic_name}' unavailable. Using default audio device."
-                )
+                self.ui.write_log(f"The microphone “{_mic_name}” is not available, so I use the standard one.")
                 _mic_stream = _open_mic(None)
                 self._mic_stream = _mic_stream
 
@@ -1768,8 +1778,9 @@ class AssistantWorkerLive:
                             # out_buf had been flushed and emptied, the repeat
                             # sailed straight back in, which logged the answer
                             # twice AND made the avatar mouth it twice.
-                            if txt and not _is_repeat_chunk(txt, out_buf):
+                            if txt and not self._interrupted and not _is_repeat_chunk(txt, out_buf):
                                 out_buf.append(txt)
+                                self._caption("assistant", " ".join(out_buf))
                                 # Hand the words to the mouth as they arrive, so
                                 # the avatar can form the consonants the audio
                                 # alone cannot show. Pure string work — it adds
@@ -1783,9 +1794,15 @@ class AssistantWorkerLive:
                                 if heard.add(txt):
                                     get_runtime().begin_request()
                                 in_buf.append(txt)
+                                self._caption("you", " ".join(in_buf))
                                 if not self._agent_control_command(heard.text) and heard.is_correction:
                                     get_runtime().steer(heard.text)
                                 self._last_user_speech = time.monotonic()
+
+                        if getattr(sc, "interrupted", False):
+                            # The user started talking over the answer. The server has
+                            # dropped the rest of it, so what is queued here must go too.
+                            self._cut_speech()
 
                         if sc.turn_complete:
                             heard.end_turn()
@@ -1796,6 +1813,12 @@ class AssistantWorkerLive:
                             # flag and skip all further processing for that turn.
                             if self._interrupted:
                                 self._interrupted = False
+                                # These words are on screen already: keep what was said.
+                                if in_buf:
+                                    self.ui.write_log(f"You: {' '.join(in_buf)}")
+                                if out_buf:
+                                    self.ui.write_log(f"{self._asst_name}: {' '.join(out_buf)}…")
+                                self._caption("assistant", "")
                                 in_buf  = []
                                 out_buf = []
                                 self._visemes.reset()
@@ -1809,12 +1832,6 @@ class AssistantWorkerLive:
                                     self.ui.set_transcript(f"You: {full_in}")
                                 self._session_log.append(f"User: {full_in}")
                                 self._compact_session_history()
-                                if self._dashboard:
-                                    asyncio.create_task(self._dashboard.broadcast({
-                                        "type": "log", "speaker": "user",
-                                        "text": full_in,
-                                        "ts": datetime.now().isoformat(),
-                                    }))
                             in_buf = []
 
                             full_out = " ".join(out_buf).strip()
@@ -1831,12 +1848,7 @@ class AssistantWorkerLive:
                                     self.ui.set_transcript(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
                                 self._compact_session_history()
-                                if self._dashboard:
-                                    asyncio.create_task(self._dashboard.broadcast({
-                                        "type": "log", "speaker": "Assistant Worker",
-                                        "text": full_out,
-                                        "ts": datetime.now().isoformat(),
-                                    }))
+                            self._caption("assistant", "")  # a repeat that was not logged
                             out_buf = []
 
                             if self._vision_close_pending:
@@ -1897,9 +1909,7 @@ class AssistantWorkerLive:
             print(f"[ASSISTANT] 🔊 Output device: {_spk_name}")
         elif _spk_name:
             print(f"[ASSISTANT] ⚠️ Output device '{_spk_name}' unavailable — using default")
-            self.ui.write_log(
-                f"SYS: Previous output device '{_spk_name}' unavailable. Using default audio device."
-            )
+            self.ui.write_log(f"The speaker “{_spk_name}” is not available, so I use the standard one.")
 
         def _open_spk(dev):
             st = sd.RawOutputStream(
@@ -1921,17 +1931,15 @@ class AssistantWorkerLive:
             # cost the user their voice. Fall back to the default and say so.
             if _spk_dev is not None:
                 print(f"[ASSISTANT] ⚠️  Output device '{_spk_name}' failed: {_e} — using default")
-                self.ui.write_log(
-                    f"SYS: Previous output device '{_spk_name}' unavailable. Using default audio device."
-                )
+                self.ui.write_log(f"The speaker “{_spk_name}” is not available, so I use the standard one.")
                 try:
                     stream = _open_spk(None)
                 except Exception as _e2:
                     print(f"[ASSISTANT] ❌ Default output device also failed: {_e2}")
-                    self.ui.write_log("SYS: Audio output unavailable.")
+                    self.ui.write_log("ERR: No speaker can be used, so you will only read my answers.")
             else:
                 print(f"[ASSISTANT] ❌ Audio output failed: {_e}")
-                self.ui.write_log("SYS: Audio output unavailable.")
+                self.ui.write_log("ERR: No speaker can be used, so you will only read my answers.")
 
         self._out_stream = stream
 
@@ -2188,7 +2196,7 @@ class AssistantWorkerLive:
                 )
                 if not failed:
                     # Show on UI content panel immediately
-                    self.ui.show_content("NEWS — top world news today", news_text)
+                    self.ui.show_content("World news today", news_text)
 
                     p2 = (
                         f"[BRIEFING] Here are today's top news headlines:\n{news_text}\n\n"
@@ -2349,60 +2357,57 @@ class AssistantWorkerLive:
     # ── Phone audio relay ────────────────────────────────────────────────────────
 
     async def _relay_phone_audio(self) -> None:
-        """Forward phone mic PCM chunks from dashboard queue into the Gemini Live session."""
+        """What the phone's microphone hears goes the way of the computer's own, which rests meanwhile."""
         q = self._dashboard._phone_audio_queue
         while True:
             try:
-                chunk = await asyncio.wait_for(q.get(), timeout=1.0)
+                sound = await asyncio.wait_for(q.get(), timeout=1.0)
             except asyncio.TimeoutError:
-                # No audio for 1 s → phone mic inactive, give PC mic back
-                self._phone_active = False
+                self._phone_active = False  # nothing for a second: the phone's microphone is off
                 continue
-            self._phone_active = True   # phone is streaming — silence PC mic
+            if not self._phone_active:
+                self._phone_active = True
+                self.wake(reason="the phone")
             with self._speaking_lock:
                 speaking = self._is_speaking
-            if not speaking and not self.ui.muted:
-                try:
-                    self.out_queue.put_nowait(chunk)
-                except asyncio.QueueFull:
-                    pass
+            if speaking or self._tail_active():
+                continue  # the phone would only hear the answer from the speakers
+            for start in range(0, len(sound), CHUNK_SIZE * 2):  # in the pieces that a microphone here gives
+                piece = sound[start:start + CHUNK_SIZE * 2]
+                if self._offline_active:
+                    self._offline_voice.hear(piece)
+                else:
+                    self._enqueue_microphone({"data": piece, "mime_type": "audio/pcm"})
+            self.ui.set_audio_level(_pcm_level(np.frombuffer(sound, dtype=np.int16)))
 
     def _on_phone_connected(self) -> None:
-        self.ui.write_log("SYS: Phone connected via Remote Dashboard.")
         self.ui.notify_phone_connected()
+
+    def _tell_phones(self, message: dict) -> None:
+        """From the window's thread: connected phones show it too."""
+        loop, server = self._loop, self._dashboard
+        if loop is not None and server is not None:
+            with contextlib.suppress(RuntimeError):  # the loop has just ended
+                loop.call_soon_threadsafe(server.show, message)
 
     # ── dashboard command relay ─────────────────────────────────────────────
 
     async def _process_dashboard_commands(self) -> None:
+        """What is typed on the phone counts as typed here, and it also wakes the assistant."""
         while True:
+            text = await self._dashboard._command_queue.get()
             try:
-                text = await asyncio.wait_for(
-                    self._dashboard._command_queue.get(), timeout=0.5
-                )
-                if not text:
+                if self._agent_control_command(text):  # "stop" does not wait for a connection
+                    self.ui.write_log(f"You: {text}")
                     continue
-                # Wait up to 8s for session to become ready after a wake
-                for _ in range(80):
-                    if self.session:
+                for _ in range(80):  # it may just be connecting
+                    if self.session or self._offline_active:
                         break
                     await asyncio.sleep(0.1)
-                if self.session:
-                    # A remote command is deliberate control and the phone user
-                    # has no desktop WAKE button — so it wakes Assistant Worker if asleep.
-                    if self._wake_enabled and not self._awake:
-                        self.wake(reason="remote command")
-                    await self.session.send_client_content(
-                        turns={"role": "user", "parts": [{"text": text}]},
-                        turn_complete=True,
-                    )
-                    self.ui.write_log(f"[Web]: {text}")
-                else:
-                    print(f"[Dashboard] Dropped command (no session): {text}")
-            except asyncio.TimeoutError:
-                pass
+                self.wake(reason="the phone")
+                self.ui.ask(text)
             except Exception as e:
-                print(f"[Dashboard] Command error: {e}")
-                await asyncio.sleep(0.5)
+                self.ui.write_log(f"ERR: What came from the phone could not be passed on. {e}")
 
     # ── main loop ───────────────────────────────────────────────────────────
 
@@ -2452,14 +2457,29 @@ class AssistantWorkerLive:
         self._dashboard_starting = True
         try:
             from dashboard.server import DashboardServer
-            self._dashboard = DashboardServer()
-            self._dashboard.set_connect_callback(self._on_phone_connected)
-            self._dashboard_tasks = [asyncio.create_task(self._dashboard.serve()),
-                                     asyncio.create_task(self._process_dashboard_commands())]
-            self.ui.write_log("Remote Control is ready. Open Remote Control to connect your phone.")
+            server = DashboardServer(self._asst_name)
+            server.home = self.ui.home_words
+            server.on_connect = self._on_phone_connected
+            server.on_control = self._agent_control_command
+            server.on_file = self.ui.file_from_phone
+            serving = asyncio.create_task(server.serve())
+            self._dashboard_tasks = [serving]
+            while not server.running():  # until then neither its address nor its certificate is certain
+                if serving.done():
+                    raise serving.exception() or RuntimeError("It ended right after the start.")
+                await asyncio.sleep(.05)
+            self._dashboard = server
+            self._dashboard_tasks += [asyncio.create_task(self._process_dashboard_commands()),
+                                      asyncio.create_task(self._relay_phone_audio())]
+            self.ui.phone_control_ready(self._tell_phones)
+        except ImportError as exc:
+            self._dashboard = None
+            print(f"[Dashboard] {exc}")
+            self.ui.write_log("ERR: Control from your phone is not part of this installation. "
+                              "It needs the packages in requirements-optional.txt.")
         except Exception as exc:
             self._dashboard = None
-            self.ui.write_log(f"Remote Control unavailable: {exc}")
+            self.ui.write_log(f"ERR: Control from your phone could not start. {exc}")
         finally:
             self._dashboard_starting = False
 
@@ -2533,9 +2553,14 @@ class AssistantWorkerLive:
                     if not getattr(self, "_briefing_done", False):
                         self._briefing_done = True
                         asyncio.create_task(self._send_startup_briefing())
+                    self._reconnect_event.clear()
                     while not self._stopped.is_set() and (
                             get_voice_mode() == "offline" or uses_other_provider()):
-                        await asyncio.sleep(1.0)
+                        try:
+                            await asyncio.wait_for(self._reconnect_event.wait(), 1.0)
+                            break  # another microphone, speech model or provider: start again with it
+                        except TimeoutError:
+                            pass
                     await self._stop_offline_voice()
                     self._offline_active = False
                     continue
@@ -2602,19 +2627,16 @@ class AssistantWorkerLive:
                         self.ui.write_log("SYS: Reconnected — conversation restored.")
 
                     # Wake word: if enabled, come up ASLEEP (mic gated, silent)
-                    # until the user says "Hey Assistant Worker" or taps wake in the UI.
+                    # until the user says the wake phrase or taps Talk in the UI.
                     if self._wake_enabled:
                         self._ensure_wake_detector()
                         self._awake = False
                         self.ui.set_state("SLEEPING")
-                        self.ui.write_log(f"SYS: {self._asst_name} online — sleeping. Say 'Hey {self._asst_name}' to wake me.")
+                        self.ui.write_log(f"SYS: {self._asst_name} online — sleeping. Say '{WAKE_PHRASE}' to wake me.")
                     else:
                         self._awake = True
                         self.ui.set_state("LISTENING")
                         self.ui.write_log(f"SYS: {self._asst_name} online.")
-
-                    if self._dashboard:
-                        await self._dashboard.broadcast({"type": "status", "state": "active"})
 
                     self._reconnect_event.clear()  # ignore requests from before this session
                     tg.create_task(self._watch_reconnect())
@@ -2627,8 +2649,6 @@ class AssistantWorkerLive:
                     tg.create_task(self._run_background_monitor())
                     tg.create_task(self._run_proactive_mode())
                     tg.create_task(self._run_sleep_watch())
-                    if self._dashboard:
-                        tg.create_task(self._relay_phone_audio())
 
                     # Morning briefing — fires once per process launch (if enabled).
                     # Skipped in wake-word mode: it comes up asleep, and a briefing
@@ -2673,7 +2693,7 @@ class AssistantWorkerLive:
                     or "NOT_FOUND" in str(e)
                 ):
                     print("[ASSISTANT] 🔗 Resumption handle rejected — starting a fresh session")
-                    self.ui.write_log("SYS: Could not restore the conversation — starting fresh.")
+                    self.ui.write_log("The connection was lost for too long. I no longer know what we talked about before.")
                     self._resume_handle = None
                     self._conn_backoff = 0
                     continue
@@ -2693,7 +2713,7 @@ class AssistantWorkerLive:
                         f"SYS: Switching to {nxt.split('/')[-1]} — the previous "
                         f"model is out of quota."
                         if nxt != live_model else
-                        "SYS: Every live model is rate-limited — retrying.")
+                        "ERR: The Gemini limit of your key is used up for now. I keep trying.")
                     self._conn_backoff = 0 if nxt != live_model else 15
                     if nxt == live_model:
                         await asyncio.sleep(self._conn_backoff)
@@ -2731,7 +2751,7 @@ class AssistantWorkerLive:
 
                 # Invalid API key — stop hammering the API, prompt re-configuration
                 if "API key not valid" in err_str or "1007" in err_str:
-                    self.ui.write_log("ERR: API key invalid — please re-enter your key.")
+                    self.ui.write_log("ERR: Gemini did not accept the API key. Enter it again.")
                     self.ui.set_state("SLEEPING")
                     self.ui.prompt_reconfig()
                     while not self.ui._win._ready:
@@ -2776,9 +2796,10 @@ class AssistantWorkerLive:
                             continue
                     else:
                         self.ui.write_log(
-                            f"NET: Connection failed — retrying in {delay}s. "
-                            "(a VPN may be required)"
-                        )
+                            "ERR: I cannot reach Gemini and keep trying. Check the internet connection. "
+                            "Some networks need a VPN for it."
+                            if self._reconnect_attempt == 1 else
+                            f"SYS: Connection failed — retrying in {delay}s.")
                 else:
                     if hasattr(self, "_offline_mgr"):
                         self._offline_mgr.backoff.reset()
@@ -2799,9 +2820,6 @@ class AssistantWorkerLive:
             while getattr(self, "_is_speaking", False) or self._tail_active():
                 await asyncio.sleep(0.1)
             self.ui.set_state("SLEEPING")
-
-            if self._dashboard:
-                await self._dashboard.broadcast({"type": "status", "state": "sleeping"})
 
             delay = getattr(self, "_conn_backoff", 5)
             self.ui.set_cloud_mode("RECONNECTING")

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, QSettings, Qt
 from PyQt6.QtGui import QKeyEvent, QWheelEvent
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 
 from core.screen_context import ScreenScope
 from widgets import ai_provider_dialog, command_bar, motion, privacy_dialog
@@ -173,7 +173,8 @@ def test_stop_sharing_is_not_undone_by_apply(app, tmp_path):
         stream=SimpleNamespace(enabled=False), set_scope=Mock(),
         executor=SimpleNamespace(adapter=SimpleNamespace(point_clicks=False, speed="Calm")))
     controls = SimpleNamespace(window=window, runtime=runtime, show_highlights=False,
-                               governor=Mock(), set_reduce_motion=Mock())
+                               governor=Mock(), set_reduce_motion=Mock(), frame=Mock(),
+                               resource_words="Balanced, normal load")
     dialog = hidden(privacy_dialog.PrivacyDialog(
         controls, lambda: QSettings(str(tmp_path / "p.ini"), QSettings.Format.IniFormat)))
     assert dialog.scope.currentData() == ScreenScope.WINDOW.value
@@ -181,11 +182,14 @@ def test_stop_sharing_is_not_undone_by_apply(app, tmp_path):
                         Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
     QApplication.sendEvent(dialog.scope, wheel)
     assert dialog.scope.currentData() == ScreenScope.WINDOW.value  # scrolling must not widen sharing
+    assert any("Balanced, normal load" in words.text() for words in dialog.findChildren(QLabel))
+    dialog.performance.setCurrentText("ECO")
     dialog.reduced.setChecked(True)
     dialog.stop_sharing()
     dialog.apply()
     assert [call.args[0] for call in runtime.set_scope.call_args_list] == [ScreenScope.OFF, ScreenScope.OFF.value]
     controls.set_reduce_motion.assert_called_once_with(True)
+    controls.governor.set_mode.assert_called_once_with("ECO")
     assert policy.excluded_processes == ("bank*",)
     assert runtime.executor.adapter.speed == "Calm"
     window.deleteLater()

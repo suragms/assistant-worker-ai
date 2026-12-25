@@ -1,44 +1,32 @@
-"""Compact navigation with compatibility handles for the window facade."""
-from PyQt6.QtCore import Qt
+"""The top row of the main window: who you talk to, and where everything else is."""
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import QWidget, QHBoxLayout, QLabel, QPushButton, QMenu
-from theme import C
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
+
+from theme import C, DISPLAY_FONT, TEXT_FONT
+from widgets.icons import PillButton
 
 
 def build_header(window):
     header = QWidget()
-    header.setFixedHeight(56)
-    header.setStyleSheet(f"background:{C.DARK}; color:{C.TEXT}; border:none;")
+    header.setFixedHeight(54)
     layout = QHBoxLayout(header)
-    layout.setContentsMargins(20, 8, 20, 8)
+    layout.setContentsMargins(24, 10, 14, 6)
+    layout.setSpacing(4)
     window._title_lbl = QLabel(window._assistant_name)
-    window._title_lbl.setFont(QFont("Segoe UI", 14, QFont.Weight.DemiBold))
+    window._title_lbl.setFont(QFont(DISPLAY_FONT, 13, QFont.Weight.DemiBold))
+    window._title_lbl.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
     layout.addWidget(window._title_lbl)
+    window._connection_lbl = QLabel()  # only says something when the cloud is not there
+    window._connection_lbl.setFont(QFont(TEXT_FONT, 10))
+    window._connection_lbl.setStyleSheet(f"color: {C.ACC}; background: transparent; padding-left: 8px;")
+    window._connection_lbl.hide()
+    layout.addWidget(window._connection_lbl)
     layout.addStretch()
-    memory = QPushButton("Memory")
-    memory.setMinimumHeight(32)
-    memory.clicked.connect(window._open_memory_panel)
-    layout.addWidget(memory)
-    planner = QPushButton("Planner")
-    planner.setMinimumHeight(32)
-    planner.clicked.connect(window._open_planner)
-    layout.addWidget(planner)
-    window._drawer_btn = QPushButton("Settings")
-    window._drawer_btn.setMinimumHeight(32)
-    window._drawer_btn.setAccessibleName("Settings")
-    menu = QMenu(window._drawer_btn)
-    for text, callback in (("General & startup", lambda: window._toggle_drawer(True)),
-                           ("Voice & devices", window._open_audio_devices),
-                           ("Offline models", window._open_offline_models),
-                           ("Screen, privacy & appearance", lambda: window._agent_controls.settings()),
-                           ("Customize assistant", window._open_customize),
-                           ("Developer logs", lambda: window._agent_controls.logs())):
-        menu.addAction(text, callback)
-    window._drawer_btn.setMenu(menu)
+    for text, icon, callback in (("Planner", "tick_list", window._open_planner),
+                                 ("Memory", "bookmark", window._open_memory_panel)):
+        layout.addWidget(PillButton(text, callback, icon, "quiet"))
+    window._voice_btn = PillButton("Voice", window._toggle_voice_panel, "voice", "quiet")
+    window._drawer_btn = PillButton("Settings", window._toggle_settings, "sliders", "quiet")
+    layout.addWidget(window._voice_btn)
     layout.addWidget(window._drawer_btn)
-    # Old customization and clock methods may still update these handles.
-    for name in ("_clock_lbl", "_date_lbl", "_sub_lbl", "_header_orb_placeholder"):
-        label = QLabel(header)
-        label.hide()
-        setattr(window, name, label)
     return header

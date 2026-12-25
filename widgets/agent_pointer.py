@@ -6,7 +6,7 @@ from PyQt6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import QWidget
 
 from widgets import motion
-from widgets.screens import Placement
+from widgets.screens import OVERLAY, Placement, hide_from_capture
 
 _ARROW = QPolygonF([QPointF(*p) for p in ((0, 0), (0, 21), (5.6, 16.4), (9.4, 25), (13.4, 23.2), (9.6, 14.8), (17, 14.4))])
 # The window starts past the tip, so it never covers the point that is about to be clicked.
@@ -16,9 +16,7 @@ _REST_MS = 1600
 
 class AgentPointer(QWidget):
     def __init__(self):
-        super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
-                         Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowTransparentForInput |
-                         Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(None, OVERLAY)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFixedSize(26, 32)
@@ -40,7 +38,7 @@ class AgentPointer(QWidget):
         offset = place.origin + QPointF(_CLEAR, _CLEAR)
         self.move((begin + offset).toPoint())
         self.show()
-        self._exclude_from_capture()
+        hide_from_capture(self)
         self.raise_()
         self._animation = motion.animate(
             self, int(seconds * 1000), lambda t: self.move((begin + (goal - begin) * t + offset).toPoint()),
@@ -55,13 +53,6 @@ class AgentPointer(QWidget):
         self._animation = None
         self.timer.stop()
         super().hideEvent(event)
-
-    def _exclude_from_capture(self):
-        try:
-            import ctypes
-            ctypes.windll.user32.SetWindowDisplayAffinity(int(self.winId()), 0x11)
-        except Exception:
-            pass  # Windows older than 10 version 2004
 
     def paintEvent(self, _event):
         painter = QPainter(self)

@@ -424,6 +424,7 @@ class AgentRuntime:
             self.plan_active = False
         if self._take_redirect() and done < total and status in ("completed", "stopped"):
             status, message = "redirected", self.REDIRECTED
+        self.emit({"plan": status})  # over, or waiting for an answer
         return {"status": status, "completed_steps": done, "total_steps": total, "message": message}
 
     REDIRECTED = ("The user gave a new instruction while this was running. The remaining steps were not run. "
@@ -453,12 +454,12 @@ class AgentRuntime:
 
     def _resume_after(self, actions, index, control):
         def resume(result):
-            if result.status != "completed" or control.cancelled.is_set():
-                return
-            if index + 1 < len(actions):
-                self._run_steps(actions, index + 1)
-            else:
+            if result.status == "completed" and not control.cancelled.is_set():
+                if index + 1 < len(actions):
+                    self._run_steps(actions, index + 1)
+                    return
                 self.last_steps = [routines.step_of(a) for a in actions]
+            self.emit({"plan": result.status})
         return resume
 
     def _wait_to_continue(self, control):

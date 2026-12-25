@@ -141,16 +141,16 @@ def test_ui_and_voice_panel():
     # 7. Mute toggling and badge synchronization
     print("[7/8] Testing mute toggling and badge updates...")
     assert not win._muted
-    assert "ACTIVE" in win._mic_status_badge.text()
+    assert "ACTIVE" in win._mic_status_badge.text().upper()
     win._toggle_mute()
     app.processEvents()
     assert win._muted
-    assert "MUTED" in win._mic_status_badge.text()
-    assert "MUTED" in win._voice_state_label.text()
+    assert "MUTED" in win._mic_status_badge.text().upper()
+    assert "MUTED" in win._voice_state_label.text().upper()
     win._toggle_mute()
     app.processEvents()
     assert not win._muted
-    assert "ACTIVE" in win._mic_status_badge.text()
+    assert "ACTIVE" in win._mic_status_badge.text().upper()
     print("  -> Mute toggle synchronization verified.")
 
     # 8. Keyboard shortcuts

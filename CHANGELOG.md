@@ -17,14 +17,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "What's my day?" briefing with reminders, open tasks and weather
 - OpenAI, Claude and Ollama know the date and your saved facts, and resume the last conversation
 - Verified key presses, shortcuts, double-click, right-click, copy and paste
+- Live words: what you say and what the assistant answers appear while they are being spoken
+- Live bar above any app with the words, the current step, what is shared, pause, stop and
+  permission questions. It shrinks to the orb and keeps its place
+- A thin frame around the window or screen that is being shared
+- Home screen with a greeting, the next reminder, open tasks and things to try, and a short opening
 
 ### Changed
-- Voice orb redrawn as a glass sphere whose horizon line shows listening, thinking and speaking by shape
-- Floating voice card, command bar (Ctrl+F9), on-screen marks, AI provider and privacy dialogs redesigned
+- New main window: conversation, message box and one lit line whose shape shows listening, thinking,
+  speaking and acting; the voice pane, settings, memory and all questions open inside the window
+- First start in plain words: enter a Gemini key, choose another provider, or go on without one
+- Control from the phone rebuilt on the same design: live words, talk button, task steps, pause, stop, files
+- The orb is a glass sphere, and the app has a new icon to match
+- Command bar (Ctrl+F9), on-screen marks, AI provider, privacy and planner dialogs redesigned
 - Command bar suggests routines, window commands and recent requests; Enter still runs exactly what you typed
-- "Reduce motion" now covers the orb, command bar, marks, switches and floating card
+- "Reduce motion" now covers everything that moves
+- "System" appearance follows Windows at once, and title bars have the colour of their window
 
 ### Fixed
+- Phone: answers were shown as your own words, its microphone was never heard, typed requests were lost
+  without Gemini, "stop" stopped nothing, and a lost connection stayed lost
+- Phone control works in the installed app. When another program uses its port, the panel says so; before,
+  that ended the voice session as well
+- "Stop" left the microphone open; the voice sample could get stuck; the camera had no picture on screen
+- The Gemini key was not found by web search and screenshots, and could not be changed later
+- Offline voice ignored a newly chosen microphone and never used the larger speech model
+- Requests typed before the connection stands get an answer instead of silence
+- The chosen colour was lost after a restart; "Start with Windows" did not always start
+- On a laptop with a small or scaled screen the message box lay behind the taskbar, and a dialog could be
+  taller than the screen
+- Crashes while closing the app or a dialog
 - Saying "stop" now works while a voice task is running; it was only heard afterwards
 - Esc twice also silences the voice, and allows a full second between presses
 - Two reminders for the same minute no longer replace each other
