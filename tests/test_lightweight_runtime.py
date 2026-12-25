@@ -633,7 +633,8 @@ def test_first_launch_offline_setup_and_key_recovery_preserve_settings(tmp_path,
         recovered = json.loads(path.read_text())
         assert recovered["tts_volume"] == 42 and recovered["custom"] == {"keep": True}
         assert recovered["voice_mode"] == "offline"
-        assert recovered["gemini_api_key"] == "fixed-fixture-key"
+        from core import secret_store  # the stored form is encrypted on Windows
+        assert secret_store.reveal(recovered["gemini_api_key"]) == "fixed-fixture-key"
     finally:
         window._agent_controls.shutdown()
         window._tray.hide()
