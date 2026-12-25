@@ -80,10 +80,15 @@ def _file_size_str(path: Path) -> str:
     if size < 1024**3:     return f"{size/1024**2:.1f} MB"
     return f"{size/1024**3:.1f} GB"
 
-def _output_path(src: Path, suffix: str, new_ext: str = None) -> Path:
+def _output_path(src: Path, suffix: str, new_ext: str = None, *, replace: bool = False) -> Path:
+    """Beside the source. A name already in use gets a number, so an earlier file is kept;
+    `replace` is for the one save the user is asked about (see core/legacy_policy.py)."""
     ext  = new_ext or src.suffix
-    name = f"{src.stem}_{suffix}{ext}"
-    return src.parent / name
+    out, number = src.parent / f"{src.stem}_{suffix}{ext}", 1
+    while not replace and out.exists():
+        number += 1
+        out = src.parent / f"{src.stem}_{suffix}_{number}{ext}"
+    return out
 
 def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     try:
@@ -509,7 +514,7 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
         result   = response.text.strip()
 
         if action in ("fix", "optimize", "document") and params.get("save", True):
-            out = _output_path(path, action)
+            out = _output_path(path, action, replace=True)
             code_match = re.search(r"```(?:\w+)?\n(.*?)```", result, re.DOTALL)
             code_to_save = code_match.group(1) if code_match else result
             out.write_text(code_to_save, encoding="utf-8")

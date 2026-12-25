@@ -214,7 +214,7 @@ def _processing(operation, parameters):
                         replaces=False)
     if operation in ("fix", "optimize", "document") and parameters.get("save", True):
         from actions.file_processor import _output_path
-        return _writing(lambda: _output_path(Path(source), operation))
+        return _writing(lambda: _output_path(Path(source), operation, replace=True))
     return None
 
 

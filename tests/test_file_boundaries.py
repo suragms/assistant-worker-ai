@@ -174,3 +174,15 @@ def test_flight_results_name_is_a_plain_name(home, monkeypatch):
     saved = Path(flight_finder._save_to_desktop("x", "../../..\\evil", "a/b:c?"))
     assert saved.parent == home / "Desktop" and saved.read_text() == "x"
     assert file_safety.is_plain_name(saved.name)
+
+
+def test_a_conversion_never_replaces_a_file(tmp_path):
+    Image = pytest.importorskip("PIL.Image")
+    source, theirs = tmp_path / "photo.png", tmp_path / "photo_converted.jpg"
+    Image.new("RGB", (4, 4)).save(source)
+    theirs.write_text("my own file")
+    answers = [file_processor.file_processor({"file_path": str(source), "action": "convert", "format": "jpg"})
+               for _ in range(2)]
+    assert theirs.read_text() == "my own file"
+    assert "photo_converted_2.jpg" in answers[0] and "photo_converted_3.jpg" in answers[1]
+    assert Image.open(tmp_path / "photo_converted_2.jpg").size == (4, 4)
