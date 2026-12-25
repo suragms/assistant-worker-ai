@@ -24,6 +24,7 @@ _MOMENT = .02     # seconds between two remembered sound levels
 _PAST = int(_SPAN / _FLOW / _MOMENT) + 2
 _GAPS = 7.5, 18.0  # pixels between two points of the curve, for ripples and for swells
 _TALLEST = 30.0   # highest wave, in pixels
+_GLOW = (13, .02), (9, .035), (6, .06), (3.5, .1)  # width and strength; in steps too small to see an edge
 
 # rest: height in pixels without sound, loud: how much sound raises it (0 … 1),
 # swell: 0 short ripples … 1 long swells, way: -1 into the orb, 1 out of it.
@@ -326,7 +327,7 @@ class Horizon(VoiceOrbWidget):
         turning = state in _TURNING
         strength = .55 if turning or state in ("IDLE", "INTERRUPTED") else 1.0
         silent = self._quiet and self._timer.isActive()  # waves of one or two pixels: a straight glow will do
-        for width, light in ((11, .07), (5, .17)):
+        for width, light in _GLOW if silent else _GLOW[1:]:  # on a wave the faintest step is not seen
             painter.setPen(self._pen(length, tint, light * strength * (1 if dark else .8), width))
             if silent:
                 painter.drawLine(QPointF(0, 0), QPointF(length, 0))

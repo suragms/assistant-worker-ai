@@ -182,7 +182,7 @@ const LitLine = (() => {
         }
       }
       const strength = ['listening', 'speaking'].includes(state) ? 1 : .6;
-      for (const [width, glow] of [[11, .07], [5, .17]]) {
+      for (const [width, glow] of [[13, .02], [9, .035], [6, .06], [3.5, .1]]) {  // steps too small to see an edge
         pen.strokeStyle = fade(tint, glow * strength);
         pen.lineWidth = width;
         pen.stroke();
