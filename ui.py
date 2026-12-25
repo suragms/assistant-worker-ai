@@ -14,7 +14,7 @@ import weakref
 from pathlib import Path
 
 import psutil
-from core import confirm, secret_store
+from core import confirm, safe_store, secret_store
 from core.runtime_environment import configure_native_threads
 configure_native_threads()
 
@@ -1364,7 +1364,7 @@ class AssistantWorkerWindow(QMainWindow):
             cam_idx = 0
             try:
                 import json as _j
-                cfg = _j.loads((CONFIG_DIR / "api_keys.json").read_text())
+                cfg = _j.loads((CONFIG_DIR / "api_keys.json").read_text(encoding="utf-8"))
                 cam_idx = int(cfg.get("camera_index", 0))
             except Exception:
                 pass
@@ -2656,13 +2656,14 @@ class AssistantWorkerWindow(QMainWindow):
                 save_voice(voice)
                 voice_changed = True
 
-        try:
-            data = _read_full_config()
+        def change(data):
             data["assistant_name"] = self._assistant_name
             data["user_name"] = user_name.strip()
             if ui_color:
                 data["ui_color"] = ui_color.strip().lower()
-            API_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+
+        try:
+            safe_store.update_json(API_FILE, change)
             self._log.append_log(f"SYS: Identity updated — {self._assistant_name}")
             if color_changed:
                 self._log.append_log(f"SYS: UI colour applied — {ui_color}")
@@ -2926,25 +2927,19 @@ class AssistantWorkerWindow(QMainWindow):
 
     def _save_setup_config(self, os_name, key=None, offline=False, name=""):
         """Merge setup/recovery choices without resetting the user's preferences."""
-        import tempfile
-        temporary = None
         try:
-            config = json.loads(API_FILE.read_text(encoding="utf-8")) if API_FILE.exists() else {}
-            if not isinstance(config, dict):
-                raise ValueError("Invalid settings document")
-            config["os_system"] = os_name
-            if key is not None:
-                config["gemini_api_key"] = secret_store.protect(key)
-            if offline:
-                config["voice_mode"] = "offline"
-            if name:
-                config["user_name"] = name
-            API_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=API_FILE.parent,
-                    prefix=".assistant-worker-config-", suffix=".tmp", delete=False) as stream:
-                temporary = Path(stream.name)
-                json.dump(config, stream, indent=4)
-            temporary.replace(API_FILE)
+            with safe_store.lock:  # nothing else may change the settings between the read and the write
+                config = json.loads(API_FILE.read_text(encoding="utf-8")) if API_FILE.exists() else {}
+                if not isinstance(config, dict):
+                    raise ValueError("Invalid settings document")
+                config["os_system"] = os_name
+                if key is not None:
+                    config["gemini_api_key"] = secret_store.protect(key)
+                if offline:
+                    config["voice_mode"] = "offline"
+                if name:
+                    config["user_name"] = name
+                safe_store.write_json(API_FILE, config)
             return True
         except (OSError, ValueError):
             problem = f"Setup could not save the settings. Nothing was changed. Check that this file can be written: {API_FILE}"
@@ -2953,12 +2948,6 @@ class AssistantWorkerWindow(QMainWindow):
             if self._overlay is not None:
                 self._overlay.show_problem(problem)
             return False
-        finally:
-            if temporary is not None:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
     def _finish_setup(self, os_name):
         self._ready = True

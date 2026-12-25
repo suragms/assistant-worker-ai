@@ -14,6 +14,7 @@ import sys
 
 import numpy as np
 
+from core import safe_store
 from memory import config_manager as settings
 
 try:
@@ -43,9 +44,10 @@ def _load_config() -> dict:
 def _save_config_key(key: str, value) -> None:
     try:
         # The keys are in the same file: one that cannot be read must not be written either.
-        cfg = json.loads(settings.CONFIG_FILE.read_text(encoding="utf-8"))
-        cfg[key] = value
-        settings.CONFIG_FILE.write_text(json.dumps(cfg, indent=4), encoding="utf-8")
+        with safe_store.lock:
+            cfg = json.loads(settings.CONFIG_FILE.read_text(encoding="utf-8"))
+            cfg[key] = value
+            safe_store.write_json(settings.CONFIG_FILE, cfg)
     except Exception as e:
         print(f"[Vision] ⚠️  Could not save config key '{key}': {e}")
 

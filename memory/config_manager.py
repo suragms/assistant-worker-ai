@@ -2,7 +2,7 @@ import json
 import sys
 from pathlib import Path
 
-from core import secret_store
+from core import safe_store, secret_store
 
 try:
     from core.paths import CONFIG_FILE, CONFIG_DIR, USER_DATA_DIR
@@ -25,48 +25,32 @@ def _protected(values: dict) -> dict:
             for k, v in values.items()}
 
 
+def _change(change) -> None:
+    """Read, change and write the settings as one step. A damaged file is kept aside first."""
+    safe_store.update_json(CONFIG_FILE, change)
+
+
 def protect_stored_keys() -> None:
     """Encrypt keys that an earlier version saved readable. A file that cannot be read stays as it is."""
     try:
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        locked = _protected(data)
-        if locked == data:
-            return
-        temporary = CONFIG_FILE.with_suffix(".tmp")
-        temporary.write_text(json.dumps(locked, indent=4), encoding="utf-8")
-        temporary.replace(CONFIG_FILE)
+        with safe_store.lock:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+            locked = _protected(data)
+            if locked != data:
+                safe_store.write_json(CONFIG_FILE, locked)
     except (OSError, ValueError, AttributeError) as error:
         print(f"[Config] Stored keys were left as they are: {error}")
 
-
-def ensure_config_dir() -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
 def config_exists() -> bool:
     return CONFIG_FILE.exists()
 
 def save_api_keys(gemini_api_key: str) -> None:
-    ensure_config_dir()
-
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-
-    data["gemini_api_key"] = secret_store.protect(gemini_api_key.strip())
-
-    CONFIG_FILE.write_text(
-        json.dumps(data, indent=2),
-        encoding="utf-8"
-    )
+    _patch_config(gemini_api_key=gemini_api_key.strip())
 
 def load_api_keys() -> dict:
-    if not CONFIG_FILE.exists():
-        return {}
     try:
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        data = safe_store.read_json(CONFIG_FILE, {})
         for name in SECRET_NAMES:
             if name in data:
                 data[name] = secret_store.reveal(data[name])
@@ -95,16 +79,8 @@ def get_user_name() -> str:
 
 def save_assistant_config(assistant_name: str, user_name: str) -> None:
     """Persist assistant name and user name to config."""
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    data["assistant_name"] = assistant_name.strip() or "Assistant Worker"
-    data["user_name"] = user_name.strip()
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    _patch_config(assistant_name=assistant_name.strip() or "Assistant Worker",
+                  user_name=user_name.strip())
 
 
 # ── Assistant voice ──────────────────────────────────────────────────────────
@@ -124,16 +100,8 @@ def get_voice() -> str:
 def save_voice(voice_name: str) -> None:
     """Persist the chosen Live voice. Unknown names collapse to the default so a
     bad value can never reach the API and break the session."""
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
     v = (voice_name or "").strip()
-    data["voice_name"] = v if v in AVAILABLE_VOICES else DEFAULT_VOICE
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    _patch_config(voice_name=v if v in AVAILABLE_VOICES else DEFAULT_VOICE)
 
 
 def get_tts_speed() -> float:
@@ -176,15 +144,7 @@ def get_wake_word_enabled() -> bool:
 
 
 def save_wake_word_enabled(enabled: bool) -> None:
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    data["wake_word_enabled"] = bool(enabled)
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    _patch_config(wake_word_enabled=bool(enabled))
 
 
 def get_push_to_talk_enabled() -> bool:
@@ -270,18 +230,10 @@ def get_turn_tuning() -> dict:
 
 
 def save_turn_tuning(values: dict) -> None:
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    cur = data.get("turn_tuning")
-    cur = dict(cur) if isinstance(cur, dict) else {}
-    cur.update(values or {})
-    data["turn_tuning"] = cur
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    def change(data):
+        current = data.get("turn_tuning")
+        data["turn_tuning"] = {**(current if isinstance(current, dict) else {}), **(values or {})}
+    _change(change)
 
 
 def get_proactive_audio_enabled() -> bool:
@@ -320,15 +272,7 @@ def save_media_resolution(value: str) -> None:
 
 def _save_flag(key: str, value) -> None:
     """Read-modify-write one key without disturbing the rest of the config."""
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    data[key] = bool(value) if isinstance(value, bool) else value
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    _patch_config(**{key: bool(value) if isinstance(value, bool) else value})
 
 
 def get_brief_enabled() -> bool:
@@ -336,15 +280,7 @@ def get_brief_enabled() -> bool:
 
 
 def save_brief_enabled(enabled: bool) -> None:
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    data["morning_brief_enabled"] = enabled
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    _patch_config(morning_brief_enabled=enabled)
 
 
 def get_start_on_startup() -> bool:
@@ -363,20 +299,8 @@ def save_start_on_startup(enabled: bool) -> None:
 # so unplugging a headset degrades to the built-in speakers instead of crashing.
 
 def _patch_config(**fields) -> None:
-    """Read-modify-write one or more keys in api_keys.json.
-
-    Every setter in this file open-coded this. Collapsing it here means a new
-    setting is one line, and there is one place where a corrupt config file is
-    handled instead of nine."""
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    data.update(_protected(fields))
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    """Read-modify-write one or more keys in api_keys.json. Every setter goes through here."""
+    _change(lambda data: data.update(_protected(fields)))
 
 
 AI_SETTING_NAMES = ("ai_provider", "gemini_api_key", "openai_api_key", "openai_model", "openai_url",
@@ -481,36 +405,17 @@ def get_plugin_setting(namespace: str, key: str, default=None):
 def save_plugin_config(namespace: str, values: dict) -> None:
     """Merge `values` into a namespace's stored config (read-modify-write, like
     every other helper here). Only the provided keys are touched."""
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    pc = data.get("plugin_config")
-    if not isinstance(pc, dict):
-        pc = {}
-    cur = pc.get(namespace)
-    if not isinstance(cur, dict):
-        cur = {}
-    cur.update(values)
-    pc[namespace] = cur
-    data["plugin_config"] = pc
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    def change(data):
+        plugins = data.get("plugin_config")
+        plugins = plugins if isinstance(plugins, dict) else {}
+        current = plugins.get(namespace)
+        plugins[namespace] = {**(current if isinstance(current, dict) else {}), **values}
+        data["plugin_config"] = plugins
+    _change(change)
 
 
 def save_plugin_enabled(plugin_name: str, enabled: bool) -> None:
-    ensure_config_dir()
-    data: dict = {}
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-    plugins_cfg = data.get("plugins_enabled")
-    if not isinstance(plugins_cfg, dict):
-        plugins_cfg = {}
-    plugins_cfg[plugin_name] = enabled
-    data["plugins_enabled"] = plugins_cfg
-    CONFIG_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    def change(data):
+        plugins = data.get("plugins_enabled")
+        data["plugins_enabled"] = {**(plugins if isinstance(plugins, dict) else {}), plugin_name: enabled}
+    _change(change)

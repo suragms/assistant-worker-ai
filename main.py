@@ -121,7 +121,7 @@ from core.providers import history as chat_history
 from core.providers.bridge   import ProviderBridge, uses_other_provider
 from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
-from core                      import secret_store
+from core                      import safe_store, secret_store
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
@@ -2559,6 +2559,7 @@ class AssistantWorkerLive:
             done = self._action_done,
         )
         set_trim_notifier(self.ui.write_log)
+        safe_store.set_problem_listener(lambda text: self.ui.write_log(f"SYS: {text}"))
 
         # Tell the device picker the exact rates the streams open at, from the
         # constants that actually open them — so it can never list a device that

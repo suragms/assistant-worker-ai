@@ -1,10 +1,10 @@
 import json
 import re
 from datetime import datetime
-from threading import Lock
 from pathlib import Path
 import sys
 
+from core import safe_store
 from memory import privacy
 
 
@@ -18,7 +18,7 @@ except ImportError:
 
     BASE_DIR    = get_base_dir()
     MEMORY_PATH = BASE_DIR / "memory" / "long_term.json"
-_lock            = Lock()
+_lock            = safe_store.lock  # held for a read, a change and a write that belong together
 MAX_VALUE_LENGTH = 380
 
 # ── Why there are two very different numbers here ────────────────────────────
@@ -59,21 +59,16 @@ def _empty_memory() -> dict:
     }
 
 def load_memory() -> dict:
-    if not MEMORY_PATH.exists():
+    try:
+        data = safe_store.read_json(MEMORY_PATH, {})
+    except OSError as e:
+        print(f"[Memory] ⚠️ Load error: {e}")
         return _empty_memory()
-    with _lock:
-        try:
-            data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                base = _empty_memory()
-                for key in base:
-                    if key not in data:
-                        data[key] = {}
-                return data
-            return _empty_memory()
-        except Exception as e:
-            print(f"[Memory] ⚠️ Load error: {e}")
-            return _empty_memory()
+    return {**_empty_memory(), **data}
+
+def _current() -> dict:
+    """The memory for a change. A file that cannot be read raises, so it is never written over."""
+    return {**_empty_memory(), **safe_store.read_json(MEMORY_PATH, {})}
 
 def _all_entries(memory: dict) -> list[tuple]:
     entries = []
@@ -122,13 +117,7 @@ def _trim_to_limit(memory: dict) -> dict:
 def save_memory(memory: dict) -> None:
     if not isinstance(memory, dict):
         return
-    memory = _trim_to_limit(memory)
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with _lock:
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+    safe_store.write_json(MEMORY_PATH, _trim_to_limit(memory))
 
 
 def _truncate_value(val: str) -> str:
@@ -187,11 +176,18 @@ def update_memory(memory_update: dict, checked: bool = True) -> dict:
             if _trim_notifier:  # the value itself is never repeated
                 _trim_notifier(f"SYS: Not remembered: “{key}” looks like a {kind}. Passwords, keys, PINs and "
                                "card numbers are not kept.")
-    memory = load_memory()
-    if _recursive_update(memory, memory_update):
-        save_memory(memory)
-        print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
-    return memory
+    try:
+        with _lock:
+            memory = _current()
+            if _recursive_update(memory, memory_update):
+                save_memory(memory)
+                print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+        return memory
+    except OSError as error:
+        print(f"[Memory] ⚠️ Could not save: {error}")
+        if _trim_notifier:
+            _trim_notifier(f"SYS: Memory could not be saved. {error}")
+        return load_memory()
 
 def _entry_value(entry) -> str:
     """Accept both the {'value': ..., 'updated': ...} shape and a bare string,
@@ -454,13 +450,17 @@ def restore(key: str, value: str, category: str = "notes") -> None:
 
 
 def forget(key: str, category: str = "notes") -> str:
-    memory = load_memory()
-    cat    = memory.get(category, {})
-    if key in cat:
-        del cat[key]
-        memory[category] = cat
-        save_memory(memory)
-        return f"Forgotten: {category}/{key}"
+    try:
+        with _lock:
+            memory = _current()
+            cat    = memory.get(category, {})
+            if key in cat:
+                del cat[key]
+                memory[category] = cat
+                save_memory(memory)
+                return f"Forgotten: {category}/{key}"
+    except OSError as error:
+        return f"Could not forget {category}/{key}: {error}"
     return f"Not found: {category}/{key}"
 
 
@@ -480,24 +480,23 @@ def save_session_summary(summary: str, language: str = "") -> None:
     if privacy.sensitive("", summary):
         print("[Memory] Session note not saved: it mentions something private.")
         return
-    memory   = load_memory()
-    sessions = memory.get("sessions", [])
-    if not isinstance(sessions, list):
-        sessions = []
     entry: dict = {
         "date":    datetime.now().strftime("%Y-%m-%d"),
         "summary": summary[:280],
     }
     if language:
         entry["language"] = language
-    sessions.append(entry)
-    memory["sessions"] = sessions[-_SESSION_MAX:]
-    with _lock:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+    try:
+        with _lock:
+            memory   = _current()
+            sessions = memory.get("sessions", [])
+            if not isinstance(sessions, list):
+                sessions = []
+            memory["sessions"] = (sessions + [entry])[-_SESSION_MAX:]
+            safe_store.write_json(MEMORY_PATH, memory)
+    except OSError as error:
+        print(f"[Memory] ⚠️ Session note not saved: {error}")
+        return
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
 
 
@@ -507,19 +506,14 @@ def pop_last_session() -> dict | None:
     Calling this consumes the entry so it is never repeated in future briefings.
     """
     with _lock:
-        if not MEMORY_PATH.exists():
-            return None
         try:
-            memory   = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
+            memory   = safe_store.read_json(MEMORY_PATH, {})
             sessions = memory.get("sessions", [])
             if not isinstance(sessions, list) or not sessions:
                 return None
             entry = sessions.pop()          # remove the last entry
             memory["sessions"] = sessions
-            MEMORY_PATH.write_text(
-                json.dumps(memory, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            safe_store.write_json(MEMORY_PATH, memory)
             return entry
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error: {e}")

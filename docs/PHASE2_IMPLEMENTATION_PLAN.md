@@ -180,10 +180,10 @@ create `tests/test_dev_agent_limits.py`.
 `safe_store.write_json(path, data)` (temporary file, then replace; a damaged
 file is renamed and kept).
 
-- [ ] Failing tests: `test_a_damaged_file_is_kept_aside` (Review Focus 3),
+- [x] Failing tests: `test_a_damaged_file_is_kept_aside` (Review Focus 3),
   `test_a_failed_write_leaves_the_old_file`,
   `test_concurrent_updates_keep_both`.
-- [ ] Implement; commit.
+- [x] Implement; commit.
 
 ### Task 10: Memory
 
