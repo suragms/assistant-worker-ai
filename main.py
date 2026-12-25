@@ -623,6 +623,8 @@ def _keep_context_of(exc: BaseException) -> bool:
 class AssistantWorkerLive:
     _reply_open = False  # the service has not finished answering what was last said
     _tool_batch = None   # the tool calls being run for that answer
+    MIC_SILENT_SECONDS = 3.0  # a live microphone calls back many times a second, also in silence
+    _mic_lost_at = float("-inf")
 
     def __init__(self, ui: AssistantWorkerUI):
         self.ui             = ui
@@ -1621,8 +1623,11 @@ class AssistantWorkerLive:
     async def _listen_audio(self):
         print("[ASSISTANT] 🎤 Mic started")
         loop = asyncio.get_event_loop()
+        heard_at = time.monotonic()
 
         def callback(indata, frames, time_info, status):
+            nonlocal heard_at
+            heard_at = time.monotonic()
             # ── Wake-word gate ───────────────────────────────────────────────
             # While asleep, the mic audio NEVER goes to Gemini (nothing is
             # streamed, so Assistant Worker can't respond to speech not addressed to it and
@@ -1723,28 +1728,49 @@ class AssistantWorkerLive:
                 self.ui.write_log(f"The microphone “{_mic_name}” is not available, so I use the standard one.")
             try:
                 _mic_stream = _open_mic(_mic_dev)
-                self._mic_stream = _mic_stream
             except Exception as _e:
                 # A device the picker listed but the driver will not open right
                 # now — exclusive mode, a webcam already in use, a virtual mic
                 # whose source went away. Chosen hardware failing must never
                 # mean the assistant cannot hear at all.
-                if _mic_dev is None:
-                    raise
-                print(f"[ASSISTANT] ⚠️  Mic '{_mic_name}' failed: {_e} — using default")
-                self.ui.write_log(f"The microphone “{_mic_name}” is not available, so I use the standard one.")
-                _mic_stream = _open_mic(None)
-                self._mic_stream = _mic_stream
+                print(f"[ASSISTANT] ⚠️  Mic '{_mic_name or 'default'}' failed: {_e}")
+                _mic_stream = None
+                if _mic_dev is not None:
+                    self.ui.write_log(f"The microphone “{_mic_name}” is not available, so I use the standard one.")
+                    try:
+                        _mic_stream = _open_mic(None)
+                    except Exception as _e2:
+                        print(f"[ASSISTANT] ❌ Default microphone failed too: {_e2}")
+                if _mic_stream is None:
+                    # No microphone is no reason to end the session: typing still works.
+                    self.ui.write_log("ERR: No microphone can be used. You can still type.")
+                    return
+            self._mic_stream = _mic_stream
 
             with _mic_stream:
                 print("[ASSISTANT] 🎤 Mic stream open")
-                while True:
+                heard_at = time.monotonic()
+                while time.monotonic() - heard_at <= self.MIC_SILENT_SECONDS:
                     await asyncio.sleep(0.1)
+                self._microphone_lost()
         except Exception as e:
             print(f"[ASSISTANT] ❌ Mic: {e}")
             raise
         finally:
             self._mic_stream = None
+
+    def _microphone_lost(self):
+        """The stream is open but the driver stopped calling: unplugged, or taken away."""
+        if self._stopped.is_set():
+            return
+        now = time.monotonic()
+        first, self._mic_lost_at = now - self._mic_lost_at > 60, now
+        if first:
+            self.ui.write_log("SYS: The microphone stopped responding, so I am opening it again.")
+            self.request_reconnect(keep_context=True, reason="microphone")
+        else:
+            self.ui.write_log("ERR: The microphone is not working. You can still type. "
+                              "Reconnect it, then choose it in Settings.")
 
     async def _flush_pending_vision(self) -> bool:
         """Send a captured frame immediately after its tool response.
@@ -2030,6 +2056,7 @@ class AssistantWorkerLive:
         except Exception:
             pass
 
+        failed_writes, replaced = 0, False
         try:
             while True:
                 try:
@@ -2109,10 +2136,30 @@ class AssistantWorkerLive:
 
                         if not self._interrupted:
                             await asyncio.to_thread(stream.write, write_bytes)
+                            failed_writes = 0
                 except (RuntimeError, asyncio.CancelledError):
                     break   # executor shutting down — exit cleanly
                 except Exception as _we:
                     print(f"[ASSISTANT] ⚠️ Play write error: {_we}")
+                    failed_writes += 1
+                    if failed_writes < 3:
+                        continue
+                    # Unplugged or taken away: try the standard one once, then say so and stop trying.
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+                    stream, failed_writes = None, 0
+                    if not replaced:
+                        replaced = True
+                        try:
+                            stream = _open_spk(None)
+                            self.ui.write_log("SYS: The speaker stopped working, so I switched to the standard one.")
+                        except Exception as _e2:
+                            print(f"[ASSISTANT] ❌ Default output device also failed: {_e2}")
+                    if stream is None:
+                        self.ui.write_log("ERR: No speaker can be used, so you will only read my answers.")
+                    self._out_stream = stream
         except Exception as e:
             print(f"[ASSISTANT] ❌ Play: {e}")
             raise

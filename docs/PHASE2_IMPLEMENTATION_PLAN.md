@@ -238,9 +238,20 @@ step that may already have happened is asked about on screen first.
 
 **Files:** modify `core/browser_agent.py`, others only where a test shows a gap.
 
-- [ ] `test_a_browser_click_without_evidence_is_not_verified`; implement.
-- [ ] Voice: check device loss and interruption paths; change only what can be
+- [x] `test_a_browser_click_without_evidence_is_not_verified`; implement.
+- [x] Voice: check device loss and interruption paths; change only what can be
   tested here, and record what needs real hardware.
+
+Found and fixed: a click passed its check when the expected result was already
+there; Stop on an answer that had fully arrived discarded the next answer; a
+microphone that vanished left the assistant silently deaf; a failing speaker
+was only printed to the console; with no microphone the session could not
+start.
+
+Needs real hardware, so not tried: whether reopening after an unplug finds the
+new default device without restarting the app (the sound library reads the
+device list once, at start); interrupting by voice (echo from the speakers);
+the global push-to-talk key.
 
 ### Task 14: Verify and report
 
