@@ -2491,6 +2491,7 @@ class AssistantWorkerLive:
             server.on_connect = self._on_phone_connected
             server.on_control = self._agent_control_command
             server.on_file = self.ui.file_from_phone
+            server.on_notice = lambda text: self.ui.write_log(f"SYS: {text}")
             serving = asyncio.create_task(server.serve())
             self._dashboard_tasks = [serving]
             while not server.running():  # until then neither its address nor its certificate is certain

@@ -171,7 +171,8 @@ open the address and enter the key. Both have to be in the same network. The pho
 same conversation as the computer. You can talk, type, send files, and pause or stop a task.
 
 - **The warning on the first visit** is expected: the computer made its own certificate, which
-  the phone does not know yet. Open the details there and continue. The connection is encrypted.
+  the phone does not know yet. Open the details there and continue. The connection is encrypted;
+  if it cannot be, phone control does not start.
 - **A key** lasts ten minutes, works once, and is worth nothing after 20 wrong ones. The phone
   stays signed in until you quit the assistant.
 - **Risky actions** still ask on the computer. The phone only shows that a question is waiting.
@@ -179,6 +180,11 @@ same conversation as the computer. You can talk, type, send files, and pause or 
 
 The assistant serves the page itself on ports 8000 and 8001, and only once you open this panel.
 Nothing goes through a server in between. If another program uses port 8000, the panel says so.
+
+Windows may ask once to let phones reach those two ports. The rule admits only your local
+network, and only where Windows treats the network as private or work. The assistant does not
+change that setting; if your own Wi-Fi is set to Public, change it in Windows Settings >
+Network & internet.
 
 ## Planner, reminders and memory
 

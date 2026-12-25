@@ -1,8 +1,10 @@
 """Control from the phone: what it shows, and what reaches the assistant from there."""
 import asyncio
 import json
+import os
 import socket
 import ssl
+import subprocess
 import threading
 import time
 from types import SimpleNamespace
@@ -430,3 +432,119 @@ def test_a_real_phone_connection_from_the_key_to_the_answer(phone, monkeypatch):
     assert all(status == 200 and size > 500 for status, size in told["pages"]), told["pages"]
     one._on_phone_connected.assert_called_once()
     one._enqueue_microphone.assert_called_once()
+
+
+# ── Signing out, encryption and the firewall ─────────────────────────────────
+
+def test_signing_out_ends_what_every_phone_was_allowed(page):
+    first = page.come_in()
+    assert page.client.get("/api/files").status_code == 200
+    assert page.client.post("/api/command", json={"text": "open notepad"}).status_code == 200
+    spare = page.server.new_key()  # shown on the computer, not used yet
+    assert page.client.post("/api/revoke-devices").json()["ok"]
+    assert page.server._command_queue.empty(), "what was still waiting is dropped"
+    assert page.client.get("/api/files").status_code == 401
+    assert page.client.post("/api/command", json={"text": "open notepad"}).status_code == 401
+    assert page.client.post("/api/device-login", json={"device_token": first["device_token"]}).status_code == 401
+    assert page.client.post("/login", json={"pin": spare}).status_code == 401
+    assert page.come_in()["ok"], "a new key from the computer opens the door again"
+
+
+def test_signing_out_ends_the_open_pages_at_once(phone):
+    server = phone.DashboardServer()
+
+    async def follow():
+        stream = server._follow()
+        await anext(stream)
+        server.show({"type": "log", "speaker": "you", "text": "private"})  # not yet fetched
+        server.sign_out()
+        return [json.loads(line) async for line in stream if line.strip()]
+    assert asyncio.run(follow()) == [{"type": "end"}]
+
+
+def test_phone_control_does_not_start_without_encryption(phone, monkeypatch):
+    monkeypatch.setattr(phone, "_ensure_certs", lambda: False)
+    firewall, serving = Mock(), Mock()
+    monkeypatch.setattr(phone, "_ensure_network_access", firewall)
+    monkeypatch.setattr(phone.uvicorn, "Server", serving)
+    with pytest.raises(OSError, match="encrypt"):
+        asyncio.run(phone.DashboardServer().serve())
+    firewall.assert_not_called()
+    serving.assert_not_called()
+
+
+def netsh_that_needs_permission(ran, existing=()):
+    """Stands in for netsh and PowerShell on a Public network, without administrator rights."""
+    def run(args, **kwargs):
+        ran.append(args)
+        if "show" in args:
+            found = args[-1].removeprefix("name=") in existing
+            return SimpleNamespace(returncode=0 if found else 1, stdout="" if found else "No rules match")
+        return SimpleNamespace(returncode=0 if "-Command" in args else 1, stdout="1")
+    return run
+
+
+def test_the_firewall_opens_two_ports_to_the_local_network_and_nothing_wider(phone, monkeypatch):
+    ran, raised = [], []
+    monkeypatch.setattr(phone.subprocess, "run", netsh_that_needs_permission(ran, existing=phone._OLD_RULES))
+    monkeypatch.setattr(phone, "_elevate", lambda program, parameters: raised.append((program, parameters)) or True)
+    notice = phone._open_windows_firewall((8000, 8001))
+    (program, parameters), = raised  # one question from Windows
+    assert program.endswith("cmd.exe") and parameters.startswith("/d /s /c ")
+    for name in phone._OLD_RULES:
+        assert f'delete rule "name={name}"' in parameters, "what was wider goes away"
+    added = parameters.partition(" add rule ")[2]
+    for part in ("localport=8000,8001", "remoteip=localsubnet", "profile=private,domain", "protocol=TCP", "dir=in"):
+        assert part in added
+    assert "program=" not in parameters and ".bat" not in parameters
+    assert not any("Set-NetConnectionProfile" in str(args) for args in ran + raised), "the network stays as it is"
+    assert "Public" in notice and "Private" in notice
+
+
+def test_the_firewall_is_left_alone_when_it_is_already_right(phone, monkeypatch):
+    ran = []
+    monkeypatch.setattr(phone.subprocess, "run", netsh_that_needs_permission(ran, existing=[phone._RULE]))
+    monkeypatch.setattr(phone, "_elevate", Mock(side_effect=AssertionError("nothing to ask for")))
+    phone._open_windows_firewall((8000, 8001))
+    assert not any("add" in args or "delete" in args for args in ran)
+
+
+def test_the_user_hears_what_the_firewall_needs(phone, monkeypatch):
+    monkeypatch.setattr(phone, "_ensure_network_access", lambda ports: "Set your network to Private.")
+    monkeypatch.setattr(phone, "_ensure_certs", lambda: True)
+    monkeypatch.setattr(phone.DashboardServer, "_ssl_enabled", staticmethod(lambda: True))
+    monkeypatch.setattr(phone.uvicorn, "Config", Mock())
+    server = phone.DashboardServer()
+    server.on_notice = Mock()
+
+    async def run():
+        monkeypatch.setattr(phone.uvicorn, "Server", lambda config: SimpleNamespace(
+            started=False, serve=lambda: asyncio.sleep(.2)))
+        await server.serve()
+    asyncio.run(run())
+    server.on_notice.assert_called_once_with("Set your network to Private.")
+
+
+@pytest.mark.windows_integration
+@pytest.mark.skipif(os.name != "nt" or os.environ.get("AW_WINDOWS_TESTS") != "1",
+                    reason="Set AW_WINDOWS_TESTS=1 as administrator on Windows")
+def test_windows_takes_the_firewall_commands_as_written(phone, monkeypatch):
+    """Under names of its own, on an unused port pair, and removed again."""
+    monkeypatch.setattr(phone, "_RULE", "Assistant Worker test rule")
+    monkeypatch.setattr(phone, "_OLD_RULES", ("Assistant Worker test old rule",))
+    netsh, cmd = phone._system32("netsh.exe"), phone._system32("cmd.exe")
+    shown = lambda: subprocess.run([netsh, "advfirewall", "firewall", "show", "rule", f"name={phone._RULE}",
+                                    "verbose"], capture_output=True, text=True)
+    remove = [netsh, "advfirewall", "firewall", "delete", "rule", f"name={phone._RULE}"]
+    subprocess.run(remove, capture_output=True)
+    try:
+        parameters = phone._elevated_parameters(netsh, phone._firewall_commands((58000, 58001), lambda name: False))
+        raised = subprocess.run(f'"{cmd}" {parameters}', capture_output=True, text=True, timeout=30)
+        assert raised.returncode == 0, raised.stdout + raised.stderr
+        rule = shown()
+        assert rule.returncode == 0, rule.stdout
+        for part in ("58000-58001", "LocalSubnet", "Domain,Private"):
+            assert part in rule.stdout or part.replace("-", ",") in rule.stdout, rule.stdout
+        assert phone._netsh_rule_exists(phone._RULE)
+    finally:
+        subprocess.run(remove, capture_output=True)

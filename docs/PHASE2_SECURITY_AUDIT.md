@@ -35,15 +35,15 @@ until that branch is merged.
 | SEC-09 | High | A game update can shut the PC down without confirmation | Fixed |
 | SEC-10 | High | Extracting an archive can write outside the chosen folder | Fixed |
 | SEC-11 | High | The developer agent installs packages and writes outside its project | Fixed |
-| SEC-12 | High | Phone control switches Public networks to Private and opens the app to all inbound traffic | Open |
+| SEC-12 | High | Phone control switches Public networks to Private and opens the app to all inbound traffic | Fixed |
 | SEC-13 | High | Provider API keys are stored in plain text | Open |
 | SEC-14 | High | Anthropic and OpenAI project keys are not redacted from logs | Open |
 | SEC-15 | High | The model saves passwords and card numbers to long-term memory | Open |
 | SEC-25 | High | Screen debugging takes a screenshot past the privacy rules and can overwrite a file | Fixed |
 | SEC-26 | High | Move and copy replace existing files without asking, with no way back | Fixed |
 | SEC-27 | High | Scheduling game updates tries to create a task that runs as SYSTEM, without asking | Fixed |
-| SEC-16 | Medium | Signing phones out does not end their access | Open |
-| SEC-17 | Medium | Phone control falls back to unencrypted HTTP | Open |
+| SEC-16 | Medium | Signing phones out does not end their access | Fixed |
+| SEC-17 | Medium | Phone control falls back to unencrypted HTTP | Fixed |
 | SEC-18 | Medium | Web headlines and tool narration reach the model as the user's words | Fixed |
 | SEC-19 | Medium | Plugin actions skip the approval gate | Fixed |
 | SEC-20 | Medium | `desktop_control` still contains an `exec` of generated code | Fixed |
@@ -214,6 +214,10 @@ SEC-28 and SEC-29 were found while fixing the others.
   private and domain networks, from the local subnet; remove the old broad rule;
   run the command without a script file; tell the user when the network is
   Public.
+- **Done:** as described. The rule covers ports 8000 and 8001, from the local
+  subnet, on private and domain networks. The network category is never changed.
+  Windows asks once; nothing is written to a script file.
+- **Limit:** the macOS and Linux steps are unchanged.
 
 ### SEC-13 API keys in plain text
 
@@ -285,11 +289,16 @@ SEC-28 and SEC-29 were found while fixing the others.
   tokens.
 - **Evidence:** reproduced: after revoking, the phone could still list files.
 - **Fix:** drop session tokens and open event streams too.
+- **Done:** sessions, the way back, unused keys, waiting commands and open pages
+  all end.
+- **Limit:** the computer has no button for it; closing the assistant does the
+  same, because phones are only remembered while it runs.
 
 ### SEC-17 Unencrypted fallback
 
 - **Where:** `dashboard/server.py:348,404,716`.
 - **Fix:** do not start phone control without TLS.
+- **Done:** the server does not start and says why.
 
 ### SEC-18 Outside text as the user's words
 

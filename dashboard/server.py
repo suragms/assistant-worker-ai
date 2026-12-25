@@ -7,18 +7,20 @@ or sent there reaches the assistant as if it came from the computer.
 
 The page uses ordinary requests only. Safari on iPhones may refuse a WebSocket to a computer
 that made its own certificate, even after the page itself was accepted. The certificate is
-made on the first start; without the package for it nothing is encrypted, and both the page
-and the panel on the computer say so.
+made on the first start; without the package for it, or if it cannot be made, this server
+does not start, so nothing is ever sent unencrypted.
 
 Install deps:  pip install fastapi uvicorn cryptography
 """
 
 import asyncio
 import json
+import os
 import re
 import secrets
 import socket
 import string
+import subprocess
 import time
 from collections import deque
 from pathlib import Path
@@ -79,140 +81,95 @@ def _get_gemini_key() -> str | None:
 _KEY_CHARS = [c for c in (string.ascii_uppercase + string.digits)
               if c not in ('O', 'I', 'L', '0', '1')]
 
-def _ensure_network_access(port: int) -> None:
-    """Cross-platform, best-effort: open port in the OS firewall for LAN access.
+_RULE = "Assistant Worker phone"
+_OLD_RULES = ("JARVIS Dashboard Python", "JARVIS Dashboard Port 8000", "JARVIS Dashboard Port 8001")
 
-    Runs in a background thread — never blocks uvicorn startup.
 
-    Windows : writes a .bat file, runs it elevated via Windows ShellExecuteW
-              (native UAC dialog, guaranteed to appear). One-time setup.
+def _system32(name: str) -> str:
+    """The full path, so nothing of the same name elsewhere is run with administrator rights."""
+    return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", name)
+
+
+def _netsh_rule_exists(name: str) -> bool:
+    try:
+        r = subprocess.run([_system32("netsh.exe"), "advfirewall", "firewall", "show", "rule", f"name={name}"],
+                           capture_output=True, text=True, errors="replace", timeout=5)
+        return r.returncode == 0 and "No rules match" not in r.stdout
+    except Exception:
+        return False
+
+
+def _firewall_commands(ports, exists) -> list:
+    """netsh arguments that let the local network reach these ports, and take away what was wider."""
+    commands = [["advfirewall", "firewall", "delete", "rule", f"name={name}"]
+                for name in _OLD_RULES if exists(name)]
+    if not exists(_RULE):
+        commands.append(["advfirewall", "firewall", "add", "rule", f"name={_RULE}", "dir=in", "action=allow",
+                         "protocol=TCP", f"localport={','.join(map(str, ports))}",
+                         "remoteip=localsubnet", "profile=private,domain"])
+    return commands
+
+
+def _elevated_parameters(netsh: str, commands: list) -> str:
+    """Everything on one `cmd` line: one question from Windows, and no script file that could be swapped.
+    /d keeps cmd from running what the registry names for every start."""
+    together = " & ".join(subprocess.list2cmdline([netsh, *command]) for command in commands)
+    return f'/d /s /c "{together}"'
+
+
+def _elevate(program: str, parameters: str) -> bool:
+    """Run with administrator rights after Windows has asked. False if the answer was no."""
+    import ctypes
+    return int(ctypes.windll.shell32.ShellExecuteW(
+        None, "runas", program, parameters, _system32(""), 0)) > 32
+
+
+def _network_is_public() -> bool:
+    try:
+        r = subprocess.run(
+            [_system32(os.path.join("WindowsPowerShell", "v1.0", "powershell.exe")), "-NoProfile",
+             "-NonInteractive", "-Command", "(Get-NetConnectionProfile | "
+             "Where-Object {$_.NetworkCategory -eq 'Public'} | Measure-Object).Count"],
+            capture_output=True, text=True, errors="replace", timeout=6)
+        return r.stdout.strip() not in ("", "0")
+    except Exception:
+        return False
+
+
+def _open_windows_firewall(ports) -> str:
+    """Let phones in the local network in. What the user should know about it, or ""."""
+    notes = []
+    try:
+        netsh = _system32("netsh.exe")
+        commands = _firewall_commands(ports, _netsh_rule_exists)
+        done = all(subprocess.run([netsh, *command], capture_output=True, timeout=8).returncode == 0
+                   for command in commands)  # succeeds at once when already administrator
+        if not done and not _elevate(_system32("cmd.exe"), _elevated_parameters(netsh, commands)):
+            notes.append("Windows did not allow the change to its firewall, so your phone may not get through.")
+    except Exception as e:
+        notes.append(f"The firewall could not be prepared, so your phone may not get through. {e}")
+    if _network_is_public():  # never changed from here: it protects more than this app
+        notes.append("Windows treats a network you are on as Public and keeps phones out of it. If it is "
+                     "your own, set it to Private in Windows Settings > Network & internet.")
+    return " ".join(notes)
+
+
+def _ensure_network_access(ports) -> str:
+    """Best effort: let phones reach these ports. Runs beside the server, never in front of its start.
+
+    Windows : one rule for the local subnet on private and domain networks; Windows asks first.
     macOS   : osascript admin dialog if the Application Firewall is on.
     Linux   : pkexec GUI → sudo -n → prints manual command as fallback.
     """
-    import sys, subprocess, os, tempfile, threading
+    if _sys.platform == "win32":
+        return _open_windows_firewall(ports)
+    for port in ports:
+        _open_unix_firewall(port)
+    return ""
 
-    # ── Windows ──────────────────────────────────────────────────────────────
-    if sys.platform == "win32":
-        import ctypes, time
 
-        port_rule = f"JARVIS Dashboard Port {port}"
-        prog_rule  = "JARVIS Dashboard Python"
-        py_exe     = sys.executable
-
-        def _netsh_rule_exists(name: str) -> bool:
-            try:
-                r = subprocess.run(
-                    ["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
-                    capture_output=True, text=True, timeout=5,
-                )
-                return r.returncode == 0 and "No rules match" not in r.stdout
-            except Exception:
-                return False
-
-        def _network_is_public() -> bool:
-            try:
-                r = subprocess.run(
-                    ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                     "(Get-NetConnectionProfile | "
-                     "Where-Object {$_.NetworkCategory -eq 'Public'} | "
-                     "Measure-Object).Count"],
-                    capture_output=True, text=True, timeout=6,
-                )
-                return r.stdout.strip() not in ("", "0")
-            except Exception:
-                return False
-
-        need_port    = not _netsh_rule_exists(port_rule)
-        need_prog    = not _netsh_rule_exists(prog_rule)
-        need_private = _network_is_public()
-
-        if not need_port and not need_prog and not need_private:
-            return  # already fully configured
-
-        # Build a .bat file — netsh + powershell, runs fast when elevated
-        bat_lines = ["@echo off"]
-        if need_private:
-            bat_lines.append(
-                'powershell -NoProfile -NonInteractive -Command "'
-                'Get-NetConnectionProfile | '
-                "Where-Object {$_.NetworkCategory -eq 'Public'} | "
-                'Set-NetConnectionProfile -NetworkCategory Private"'
-            )
-        if need_port:
-            bat_lines.append(
-                f'netsh advfirewall firewall add rule '
-                f'name="{port_rule}" protocol=TCP dir=in '
-                f'localport={port} action=allow'
-            )
-        if need_prog:
-            bat_lines.append(
-                f'netsh advfirewall firewall add rule '
-                f'name="{prog_rule}" dir=in action=allow '
-                f'program="{py_exe}" enable=yes'
-            )
-
-        bat_body = "\r\n".join(bat_lines) + "\r\n"
-        fd, bat_path = tempfile.mkstemp(suffix=".bat", prefix="jarvis_fw_")
-        try:
-            os.write(fd, bat_body.encode("mbcs"))   # Windows cmd.exe expects ANSI
-            os.close(fd)
-        except Exception:
-            try:
-                os.close(fd)
-            except Exception:
-                pass
-            return
-
-        # ── Try running directly (succeeds when already admin) ────────────────
-        try:
-            r = subprocess.run(
-                [bat_path], capture_output=True, timeout=8, shell=True
-            )
-            if r.returncode == 0:
-                print(f"[Dashboard] Firewall configured for port {port}.")
-                try:
-                    os.unlink(bat_path)
-                except Exception:
-                    pass
-                return
-        except Exception:
-            pass
-
-        # ── ShellExecuteW: native UAC elevation (most reliable on Windows) ────
-        # ShellExecuteW with verb "runas" always shows the UAC dialog regardless
-        # of UAC level settings. Non-blocking — uvicorn is already running.
-        print("[Dashboard] One-time network setup required.")
-        print("[Dashboard] >>> A Windows security dialog will appear — click 'Yes' <<<")
-        try:
-            ret = ctypes.windll.shell32.ShellExecuteW(
-                None,       # hwnd  (no parent window)
-                "runas",    # verb  (request elevation)
-                bat_path,   # file  (our .bat)
-                None,       # params
-                None,       # working dir
-                0,          # SW_HIDE (run without a visible cmd window)
-            )
-            if int(ret) > 32:
-                # ShellExecuteW returns immediately; bat finishes in ~1 second.
-                # Sleep briefly so the rules are in place before the first retry.
-                time.sleep(2)
-                print(f"[Dashboard] Network setup complete — port {port} is open.")
-                print("[Dashboard] Refresh your phone browser to connect.")
-            else:
-                print("[Dashboard] Setup was not allowed.")
-                print("[Dashboard] Phone connections may fail until Assistant Worker is run as Administrator.")
-        except Exception as e:
-            print(f"[Dashboard] Firewall setup error: {e}")
-        finally:
-            # Cleanup after the bat has had time to run
-            def _cleanup(path: str) -> None:
-                time.sleep(5)
-                try:
-                    os.unlink(path)
-                except Exception:
-                    pass
-            threading.Thread(target=_cleanup, args=(bat_path,), daemon=True).start()
-        return
+def _open_unix_firewall(port: int) -> None:
+    import sys
 
     # ── macOS ─────────────────────────────────────────────────────────────────
     if sys.platform == "darwin":
@@ -345,8 +302,8 @@ def _ensure_certs() -> bool:
         from cryptography.hazmat.primitives.asymmetric import rsa
         from cryptography.x509.oid import NameOID
     except ImportError:
-        print("[Dashboard] cryptography not installed — serving over plain HTTP.")
-        print("[Dashboard] For HTTPS run:  pip install cryptography")
+        print("[Dashboard] cryptography is not installed, so no certificate can be made.")
+        print("[Dashboard] Run:  pip install cryptography")
         return False
 
     try:
@@ -401,7 +358,7 @@ def _ensure_certs() -> bool:
         print(f"[Dashboard] Generated a self-signed certificate for this machine: {certs}")
         return True
     except Exception as e:
-        print(f"[Dashboard] Certificate generation failed ({e}) — serving over plain HTTP.")
+        print(f"[Dashboard] Certificate generation failed ({e}).")
         return False
 
 
@@ -429,6 +386,7 @@ class DashboardServer:
         self.on_connect                   = None   # () when a phone comes in
         self.on_control                   = None   # ("stop", "pause" or "continue") at once
         self.on_file                      = None   # (path) of a file that has arrived
+        self.on_notice                    = None   # (text) the computer's user should read
         self._ip                          = _local_ip()
         self._pending_keys: dict[str, float] = {}  # one-time key → when it expires
         self._wrong_keys                  = 0      # tried since the last one was made
@@ -479,6 +437,21 @@ class DashboardServer:
         if self.on_connect:
             self.on_connect()
         return {"ok": True, "token": token, "device_token": device}
+
+    def sign_out(self) -> int:
+        """Every phone is out: its sessions, its way back, what it had waiting, and its open page."""
+        count = len(self._devices)
+        for known in (self._devices, self._tokens, self._pending_keys):
+            known.clear()
+        for waiting in (self._command_queue, self._phone_audio_queue):
+            while not waiting.empty():
+                waiting.get_nowait()
+        phones, self._phones = self._phones, set()
+        for phone in phones:
+            while not phone.empty():
+                phone.get_nowait()
+            phone.put_nowait({"type": "end"})
+        return count
 
     # ── what the phones show ──────────────────────────────────────────────
 
@@ -584,10 +557,8 @@ class DashboardServer:
 
         @app.post("/api/revoke-devices")
         async def revoke_devices(_=Depends(known)):
-            """Invalidate all persistent device tokens (admin action)."""
-            count = len(self._devices)
-            self._devices.clear()
-            return {"ok": True, "revoked": count}
+            """Sign every phone out, this one too."""
+            return {"ok": True, "revoked": self.sign_out()}
 
         # ── Both directions ───────────────────────────────────────────────
 
@@ -684,8 +655,6 @@ class DashboardServer:
         Chrome HTTPS-upgrades any bare IP:PORT the user types, so this port also needs TLS.
         User types IP:8001 → Chrome tries https → self-signed cert warning → accept once → done."""
         ssl_key, ssl_cert = _get_cert_paths()
-        loop = asyncio.get_running_loop() if hasattr(asyncio, "get_running_loop") else asyncio.get_event_loop()
-        loop.run_in_executor(None, _ensure_network_access, PORT + 1)
         cfg = uvicorn.Config(
             self.app, host="0.0.0.0", port=PORT + 1, log_level="warning", lifespan="off",
             ssl_keyfile=str(ssl_key), ssl_certfile=str(ssl_cert),
@@ -697,28 +666,29 @@ class DashboardServer:
         except SystemExit:  # see serve()
             print(f"[Dashboard] Port {PORT + 1} is taken; only port {PORT} is served.")
 
+    def _pass_on(self, opening) -> None:
+        if not opening.cancelled() and opening.exception() is None and opening.result() and self.on_notice:
+            self.on_notice(opening.result())
+
     async def serve(self) -> None:
-        # Firewall setup runs in a thread — uvicorn starts immediately,
-        # no waiting for UAC dialogs or subprocess timeouts.
-        loop = asyncio.get_running_loop() if hasattr(asyncio, "get_running_loop") else asyncio.get_event_loop()
-        loop.run_in_executor(None, _ensure_network_access, PORT)
-
-        # Generate the TLS pair on first run so no private key ships in the repo.
-        _ensure_certs()
-
-        use_ssl = self._ssl_enabled()
+        # Generate the TLS pair on first run so no private key ships in the repo. Without it
+        # anyone in the network could read along and take over, so then there is no server.
+        if not (_ensure_certs() and self._ssl_enabled()):
+            raise OSError("The connection could not be encrypted (the package “cryptography” is needed "
+                          "for that), so control from your phone was not started.")
         ssl_key, ssl_cert = _get_cert_paths()
 
-        if use_ssl:
-            self._alias_task = asyncio.create_task(self._serve_alias())
+        # The firewall is prepared beside this: the start does not wait for the answer to Windows.
+        opening = asyncio.get_running_loop().run_in_executor(None, _ensure_network_access, (PORT, PORT + 1))
+        opening.add_done_callback(self._pass_on)
+        self._alias_task = asyncio.create_task(self._serve_alias())
 
         cfg = uvicorn.Config(
             self.app, host="0.0.0.0", port=PORT, log_level="warning", lifespan="off",
-            **({"ssl_keyfile": str(ssl_key), "ssl_certfile": str(ssl_cert)} if use_ssl else {}),
+            ssl_keyfile=str(ssl_key), ssl_certfile=str(ssl_cert),
         )
 
-        proto = "https" if use_ssl else "http"
-        print(f"[Dashboard] {proto}://{self._ip}:{PORT}")
+        print(f"[Dashboard] https://{self._ip}:{PORT}")
         self._server = uvicorn.Server(cfg)
         try:
             await self._server.serve()

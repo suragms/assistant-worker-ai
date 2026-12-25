@@ -147,12 +147,11 @@ create `tests/test_dev_agent_limits.py`.
 
 ### Task 7: Phone control (SEC-12, 16, 17)
 
-**Files:** modify `dashboard/server.py`, `tests/test_dashboard.py` (add only).
+**Files:** modify `dashboard/server.py`, `tests/test_phone.py` (add only).
 
-- [ ] Failing tests: `test_signing_out_ends_sessions`,
-  `test_no_server_without_encryption`,
-  `test_firewall_rules_are_narrow_and_never_change_the_network_type`.
-- [ ] Implement; commit.
+- [x] Failing tests for signing out, for no server without encryption, and for
+  narrow firewall rules that never change the network type.
+- [x] Implement; commit.
 
 ### Task 8: Secrets and privacy (SEC-13, 14, 15)
 
