@@ -211,6 +211,28 @@ def test_talk_button_really_opens_and_closes_the_microphone(window, monkeypatch)
     assert stopped and not window._muted
 
 
+def test_the_title_bar_wears_the_colours_of_the_window(window, monkeypatch, app):
+    import ctypes
+    import theme
+    told = {}
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(
+        dwmapi=SimpleNamespace(DwmSetWindowAttribute=lambda handle, what, value, size: told.update({what: value._obj.value})),
+        uxtheme=SimpleNamespace(SetWindowThemeAttribute=lambda handle, kind, options, size: told.update(quiet=list(options)))),
+        raising=False)
+
+    def colour():
+        return QColor(told[35] & 255, told[35] >> 8 & 255, told[35] >> 16).name()
+    window.hide()
+    window.show()
+    assert colour() == theme.C.BG and told[20] == 1 and told["quiet"] == [3, 3]
+    try:
+        theme.set_theme("Light")
+        assert colour() == theme.C.BG and told[20] == 0, "a new theme reaches it while the window is open"
+    finally:
+        theme.set_theme("Dark")
+    assert told[20] == 1
+
+
 def test_connecting_says_so_and_offers_nothing_to_stop(window):
     window._stage.dock()
     window._apply_mode("CONNECTING")

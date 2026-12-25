@@ -1,6 +1,8 @@
 """Shared Assistant Worker palette and compatibility theme API."""
 import colorsys
+import ctypes
 import re
+import weakref
 
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication
@@ -111,6 +113,8 @@ def retheme_all_widgets(old: dict[str, str], new: dict[str, str]) -> None:
     colour change applies INSTANTLY across the whole interface — panels, buttons,
     borders included — not just the painted elements. No restart needed.
     """
+    for window in list(_framed):
+        own_title_bar(window)
     mapping = {old[k].lower(): new[k].lower()
                for k in old if old[k].lower() != new.get(k, old[k]).lower()}
     if not mapping:
@@ -129,6 +133,27 @@ def retheme_all_widgets(old: dict[str, str], new: dict[str, str]) -> None:
             w.update()
         except Exception:
             pass
+
+
+_framed = weakref.WeakSet()  # the windows with a title bar
+
+
+def own_title_bar(window) -> None:
+    """The title bar in the window's own colours, and empty: its name is the heading right below.
+
+    Windows takes its own light or dark colours there, whatever the window looks like.
+    """
+    _framed.add(window)
+    red, green, blue, _ = QColor(C.BG).getRgb()
+    ground = ctypes.c_int(red | green << 8 | blue << 16)
+    dark = ctypes.c_int(QColor(C.BG).lightnessF() < .5)
+    try:
+        handle, dwm = ctypes.c_void_p(int(window.winId())), ctypes.windll.dwmapi
+        dwm.DwmSetWindowAttribute(handle, 20, ctypes.byref(dark), 4)     # DWMWA_USE_IMMERSIVE_DARK_MODE, for its buttons
+        dwm.DwmSetWindowAttribute(handle, 35, ctypes.byref(ground), 4)   # DWMWA_CAPTION_COLOR, from Windows 11
+        ctypes.windll.uxtheme.SetWindowThemeAttribute(handle, 1, (ctypes.c_uint * 2)(3, 3), 8)  # no name, no icon
+    except (AttributeError, OSError, RuntimeError):
+        pass  # not Windows, or the window is gone
 
 
 def set_theme(mode="Dark"):

@@ -101,7 +101,8 @@ _LEFT_W  = 148
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
-from theme import C, DEFAULT_UI_COLOR, TEXT_FONT, apply_ui_accent, current_palette, retheme_all_widgets, qcol
+from theme import (
+    C, DEFAULT_UI_COLOR, TEXT_FONT, apply_ui_accent, current_palette, own_title_bar, qcol, retheme_all_widgets)
 
 
 # ── Windows GPU via NVML DLL (no subprocess, no console window) ──────────────
@@ -1288,6 +1289,7 @@ class AssistantWorkerWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        own_title_bar(self)
         self._tell_presence(self.isMinimized())
 
     def hideEvent(self, event):

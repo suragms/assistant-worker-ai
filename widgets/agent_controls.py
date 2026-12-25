@@ -6,9 +6,9 @@ window, the overlays and the resource governor.
 from __future__ import annotations
 import weakref
 
-from PyQt6.QtCore import QObject, QTimer, QSettings, pyqtSignal, QRunnable, QThreadPool
-from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import QVBoxLayout, QPushButton, QDialog, QApplication, QMessageBox, QTextEdit
+from PyQt6.QtCore import QObject, QTimer, QSettings, Qt, pyqtSignal, QRunnable, QThreadPool
+from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PyQt6.QtWidgets import QVBoxLayout, QPushButton, QApplication, QTextEdit
 from core import pointer
 from core.agent_actions import in_words
 from core.agent_runtime import get_runtime
@@ -21,8 +21,10 @@ from widgets.icons import PillButton
 from widgets.lifetime import when_gone
 from widgets.live_bar import LiveBar
 from widgets.privacy_dialog import PrivacyDialog
+from widgets.question_sheet import LiveSheet
 from widgets.share_frame import SCREENS, ShareFrame
-from theme import set_theme
+from widgets.ui_kit import Dialog, label, sheet
+from theme import C, set_theme
 from widgets.action_overlay import ActionOverlay
 from widgets.agent_pointer import AgentPointer
 from widgets.annotation_overlay import MarkBoard
@@ -109,6 +111,7 @@ class AgentControls(QObject):
         if self.stop_key.start() != "global":
             QShortcut(QKeySequence(qt_sequence(STOP_CHORD)), window).activated.connect(self.stop)
         self._unmuted_for_live = False
+        self._live_question = None  # what live control means, while that is on screen
         self.update_received.connect(self.receive)
         self.observed.connect(self.receive_context)
         self._busy = self._acting = False
@@ -174,9 +177,15 @@ class AgentControls(QObject):
                 setattr(self.runtime.screen.policy, attribute, tuple(str(value).splitlines()))
         reduced = preferences.value("reduce_motion", False, type=bool)
         self.runtime.screen.policy.exclude_private = preferences.value("exclude_private", True, type=bool)
-        set_theme(preferences.value("theme", "Dark"))
+        self.wear_theme()
+        QGuiApplication.styleHints().colorSchemeChanged.connect(  # later, when Qt has changed the title bars itself
+            self.wear_theme, Qt.ConnectionType.QueuedConnection)
         self.set_reduce_motion(reduced)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
+
+    def wear_theme(self):
+        """The theme the user chose. "System" goes along when Windows turns light or dark."""
+        set_theme(QSettings("AssistantWorker", "DesktopAgent").value("theme", "Dark"))
 
     def set_reduce_motion(self, enabled):
         """One preference for the orbs, the command bar, the marks and the dialogs."""
@@ -275,25 +284,28 @@ class AgentControls(QObject):
             self.start_live()
 
     def _live_agreed(self):
-        """Explained once: this is the one button that shares the screen by itself."""
-        stored = QSettings("AssistantWorker", "DesktopAgent")
-        if stored.value("live_control_agreed", False, type=bool):
+        """Whether live control was explained before. If not, it is now, and "Start" goes on from there."""
+        if QSettings("AssistantWorker", "DesktopAgent").value("live_control_agreed", False, type=bool):
             return True
-        box = QMessageBox(self.window)
-        box.setWindowTitle("Start live control?")
-        box.setText("The assistant will listen, and see the window you are using, until you end live control.")
-        box.setInformativeText(
-            "What it sees goes to the AI provider you chose. With Gemini that includes about one picture a second. "
-            "Password fields and the apps you excluded stay hidden, and risky actions still ask first.\n\n"
-            "Stop it at any time: the Stop button, Esc twice while it is acting, or Ctrl+Alt+F10.")
-        start = box.addButton("Start", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-        agreed = box.clickedButton() is start
-        box.deleteLater()
-        if agreed:
-            stored.setValue("live_control_agreed", True)
-        return agreed
+        window, question = self.window, self._live_question
+        put_away = (window.showMinimized if window.isMinimized() else None) if window.isVisible() else window.hide
+        self.open_window()
+        if question is None:
+            question = self._live_question = LiveSheet(window.centralWidget())
+
+            def over():
+                self._live_question = None
+                if put_away is not None:  # back to the app the user was in
+                    put_away()
+            question.closed.connect(over)
+            question.agreed.connect(self._agree_to_live)
+            question.open()
+        return False
+
+    def _agree_to_live(self):
+        QSettings("AssistantWorker", "DesktopAgent").setValue("live_control_agreed", True)
+        self._live_question.dismiss()
+        self.start_live()
 
     def start_live(self):
         self.runtime.stream.live = True
@@ -458,12 +470,18 @@ class AgentControls(QObject):
         dialog.deleteLater()
 
     def logs(self):
-        dialog = QDialog(self.window)
+        dialog = Dialog(self.window)
         dialog.setWindowTitle("Developer logs")
         dialog.resize(700, 420)
+        dialog.setStyleSheet(sheet() + f"""QTextEdit {{ color: {C.TEXT}; background: {C.PANEL};
+            border: 1px solid {C.BORDER}; border-radius: 12px; padding: 8px; font: 9pt "Consolas"; }}""")
         layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(24, 20, 24, 24)
+        layout.setSpacing(12)
+        layout.addWidget(label("Developer logs", "title"))
         text = QTextEdit()
         text.setReadOnly(True)
+        text.setAccessibleName("Developer logs")
         text.setPlainText("\n".join(self.window._log.diagnostics))
         layout.addWidget(text)
         dialog.exec()

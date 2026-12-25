@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout)
 
-from theme import C, qcol
+from theme import C, own_title_bar, qcol
 from widgets import motion
 
 
@@ -53,6 +54,14 @@ def sheet() -> str:
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
     """
+
+
+class Dialog(QDialog):
+    """A window of its own beside the main window."""
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        own_title_bar(self)
 
 
 def label(text, role="", parent=None) -> QLabel:

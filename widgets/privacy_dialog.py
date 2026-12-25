@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QDialog, QLineEdit, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
 from core import pointer
 from core.screen_context import ScreenScope
 from theme import set_theme
 from widgets.ai_provider_dialog import open_ai_provider_dialog
-from widgets.ui_kit import Dropdown, Switch, card, field, label, push, row, sheet
+from widgets.ui_kit import Dialog, Dropdown, Switch, card, field, label, push, row, sheet
 
 SCOPES = {
     ScreenScope.OFF: ("Off", "The assistant cannot see your screen."),
@@ -18,7 +18,7 @@ SCOPES = {
 }
 
 
-class PrivacyDialog(QDialog):
+class PrivacyDialog(Dialog):
     """`controls` is the AgentControls that owns the state; `preferences` opens its QSettings."""
 
     def __init__(self, controls, preferences):

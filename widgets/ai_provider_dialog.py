@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (QButtonGroup, QDialog, QLineEdit, QRadioButton, QSt
 from core.providers import NAMES, current_provider, ollama_allowed
 from memory.config_manager import load_api_keys, save_ai_settings
 from theme import C
-from widgets.ui_kit import field, ink_on, label, push, row, sealed, sheet
+from widgets.ui_kit import Dialog, field, ink_on, label, push, row, sealed, sheet
 
 # provider: (what to expect, key setting or "", [(label, setting, placeholder)])
 PROVIDERS = {
@@ -74,7 +74,7 @@ class ProviderRow(QRadioButton):
             painter.end()
 
 
-class ProviderDialog(QDialog):
+class ProviderDialog(Dialog):
     def __init__(self, parent=None, on_change=None):
         super().__init__(parent)
         self.on_change = on_change

@@ -5,12 +5,12 @@ import threading
 from datetime import datetime
 
 from PyQt6.QtCore import QDateTime, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QDateTimeEdit, QDialog, QLineEdit, QScrollArea,
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QDateTimeEdit, QLineEdit, QScrollArea,
                              QVBoxLayout, QWidget)
 
 from core import planner
 from theme import C
-from widgets.ui_kit import Dropdown, card, label, push, row, sheet
+from widgets.ui_kit import Dialog, Dropdown, card, label, push, row, sheet
 
 REPEATS = [("Once", "none"), ("Every day", "daily"), ("Every weekday", "weekdays"),
            ("Every week", "weekly"), ("Every month", "monthly")]
@@ -29,7 +29,7 @@ def _extra_sheet() -> str:
     """
 
 
-class PlannerDialog(QDialog):
+class PlannerDialog(Dialog):
     _changed = pyqtSignal()        # the store may change on any thread
     _finished = pyqtSignal(str, bool)
 

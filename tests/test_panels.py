@@ -386,6 +386,29 @@ def test_plugins_are_switched_filled_in_and_tested(window, settings, wait_for):
     assert connected == [{"home_lights": True}], "the assistant hears of it once, when the panel closes"
 
 
+# ── Live control ─────────────────────────────────────────────────────────────
+
+def test_live_control_is_explained_before_it_shares_for_the_first_time(window, monkeypatch, app):
+    controls, started = window._agent_controls, []
+    monkeypatch.setattr(controls, "start_live", lambda: started.append(True))
+    controls.live.click()
+    sheet, = open_sheets(window.centralWidget())
+    assert app.focusWidget() in (None, sheet.first) and sheet.first.text() == "Cancel"
+    sheet.first.click()
+    assert not started and not open_sheets(window.centralWidget()) and window.isVisible()
+
+    controls.show_floating()  # started from the live bar, above another app
+    window.hide()
+    controls.floating.live.click()
+    controls.floating.live.click()
+    sheet, = open_sheets(window.centralWidget())
+    assert window.isVisible() and not started
+    button(sheet, "Start live control").click()
+    assert started == [True] and not window.isVisible(), "and back to that app"
+    controls.live.click()
+    assert started == [True, True] and not open_sheets(window.centralWidget()), "it is explained once"
+
+
 # ── Control from the phone ───────────────────────────────────────────────────
 
 def test_phone_panel_opens_when_ready_and_sees_the_phone_arrive(window, ui, monkeypatch, wait_for):
