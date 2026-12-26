@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QButtonGroup, QDialog, QLineEdit, QRadioButton, QSt
 from core.providers import NAMES, current_provider, ollama_allowed
 from memory.config_manager import load_api_keys, save_ai_settings
 from theme import C
-from widgets.ui_kit import Dialog, field, ink_on, label, push, row, sealed, sheet
+from widgets.ui_kit import Dialog, Dropdown, field, ink_on, label, push, row, sealed, sheet
 
 # provider: (what to expect, key setting or "", [(label, setting, placeholder)])
 PROVIDERS = {
@@ -105,6 +105,13 @@ class ProviderDialog(Dialog):
         self.group.idToggled.connect(self._choose)
         layout.addSpacing(4)
         layout.addWidget(self.pages)
+        self.second = Dropdown()
+        self.second.addItem("No one", "")
+        for key, name in NAMES.items():
+            self.second.addItem(name, key)
+        self.second.setCurrentIndex(max(0, self.second.findData(config.get("ai_fallback_provider", ""))))
+        field(layout, "For documents and research, if it cannot be reached, ask", self.second)
+        layout.addWidget(label("That work, with what it reads, is then sent to the second service.", "hint"))
         layout.addStretch()
         self.error, self.note = label("", "error"), label("", "hint")
         self.error.hide()
@@ -180,6 +187,7 @@ class ProviderDialog(Dialog):
         """What is typed in, without the keys that were left empty (the stored ones stay)."""
         values = {name: edit.text().strip() for name, edit in self.fields.items()}
         values["ai_provider"] = self.provider()
+        values["ai_fallback_provider"] = self.second.currentData()
         for name in ("gemini_api_key", "openai_api_key", "anthropic_api_key"):
             if not values[name]:
                 del values[name]

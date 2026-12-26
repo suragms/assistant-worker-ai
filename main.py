@@ -115,7 +115,7 @@ def _fetch_news_sync(*args, **kwargs):
 from memory.config_manager     import (
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
-    get_wake_word_enabled, save_wake_word_enabled, get_input_device, get_output_device,
+    get_wake_word_enabled, get_wake_threshold, save_wake_word_enabled, get_input_device, get_output_device,
     get_tts_volume, get_voice_mode, save_voice_mode, load_api_keys,
 )
 from core.offline_fallback        import OfflineFallbackManager
@@ -853,6 +853,7 @@ class AssistantWorkerLive:
                 logger=lambda m: print(f"[Wake] {m}"),
                 notify=lambda m: self.ui.write_log(f"SYS: {m}"),
             )
+        self._wake_detector.set_threshold(get_wake_threshold())
         if not self._wake_detector.ready:
             return self._wake_detector.start()
         return True

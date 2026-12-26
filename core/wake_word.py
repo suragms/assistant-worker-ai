@@ -123,6 +123,9 @@ class WakeWordDetector:
     the callback must marshal to whatever loop/UI it needs).
     """
 
+    def set_threshold(self, threshold: float) -> None:
+        self._threshold = threshold
+
     def __init__(self, on_detect: Callable[[], None],
                  threshold: float = DEFAULT_THRESHOLD,
                  logger: Callable[[str], None] = print,

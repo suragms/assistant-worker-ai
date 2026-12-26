@@ -147,6 +147,19 @@ def save_wake_word_enabled(enabled: bool) -> None:
     _patch_config(wake_word_enabled=bool(enabled))
 
 
+def get_wake_threshold() -> float:
+    """How sure the wake-word detector must be: higher wakes less often by mistake."""
+    try:
+        value = float(load_api_keys().get("wake_threshold", 0.5))
+    except (TypeError, ValueError):
+        return 0.5
+    return min(0.9, max(0.2, value))
+
+
+def save_wake_threshold(value: float) -> None:
+    _patch_config(wake_threshold=float(value))
+
+
 def get_push_to_talk_enabled() -> bool:
     """Hold-a-key-to-speak. When on, the mic is closed unless the chord is held."""
     return load_api_keys().get("push_to_talk_enabled", False)
@@ -304,7 +317,7 @@ def _patch_config(**fields) -> None:
 
 
 AI_SETTING_NAMES = ("ai_provider", "gemini_api_key", "openai_api_key", "openai_model", "openai_url",
-                    "anthropic_api_key", "claude_model", "ollama_model", "ollama_url")
+                    "anthropic_api_key", "claude_model", "ollama_model", "ollama_url", "ai_fallback_provider")
 
 
 def save_ai_settings(values: dict) -> None:

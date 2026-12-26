@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 
+from core.providers import usage
 from core.providers.base import (REPLY_SECONDS, ProviderError, Reply, ToolCall, parameters_of, post_json,
                                  stream_json)
 
@@ -42,6 +43,7 @@ class Claude:
             kind, index = event.get("type"), event.get("index")
             if kind == "message_start":
                 data["model"] = (event.get("message") or {}).get("model")
+                data["usage"] = dict((event.get("message") or {}).get("usage") or {})
             elif kind == "content_block_start":
                 blocks[index] = dict(event.get("content_block") or {})
             elif kind == "content_block_delta" and index in blocks:
@@ -56,6 +58,7 @@ class Claude:
                 elif delta.get("type") == "signature_delta":
                     block["signature"] = block.get("signature", "") + delta.get("signature", "")
             elif kind == "message_delta":
+                data.setdefault("usage", {}).update(event.get("usage") or {})
                 data["stop_reason"] = (event.get("delta") or {}).get("stop_reason") or data.get("stop_reason")
             elif kind == "message_stop":
                 ended = True
@@ -83,6 +86,7 @@ class Claude:
             body["fallbacks"] = "default"
         data = self._streamed(body, headers, on_text) if on_text \
             else post_json(URL, body, headers, timeout=self.timeout)
+        usage.record("claude", data.get("usage"))
         stop, content = data.get("stop_reason"), data.get("content") or []
         if stop == "refusal":
             raise ProviderError("Claude declined this request.")
