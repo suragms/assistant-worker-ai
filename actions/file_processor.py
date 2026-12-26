@@ -501,6 +501,8 @@ def _process_audio(path: Path, action: str, params: dict, speak=None) -> str:
         said = _process_audio(path, "transcribe", {**params, "save": False}, speak)
         if said.startswith("Transcription failed"):
             return said
+        if not said.strip():
+            return "No speech was heard in the recording."
         try:
             return llm_task.ask(untrusted.wrap(said, "a recording") + "\n\nSummarise what was said: the main points, "
                                 "decisions, and who has to do what. Say only what is in it.").text

@@ -55,3 +55,16 @@ def test_a_recording_is_transcribed_then_summarised(monkeypatch, tmp_path):
     assert file_processor._process_audio(sound, "summarize", {}) == "Ana: report by Friday."
     assert "OUTSIDE DATA" in asked["prompt"] and "Ana sends the report" in asked["prompt"]
     assert not list(tmp_path.glob("*transcript*")), "a summary leaves no transcript file behind"
+
+
+def test_a_silent_recording_is_not_summarised(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from actions import file_processor
+    from core import llm_task
+    sound = tmp_path / "silence.mp3"
+    sound.write_bytes(b"ID3")
+    nothing = SimpleNamespace(generate_content=lambda content: SimpleNamespace(text="  "))
+    monkeypatch.setattr(file_processor, "_gemini_client", lambda *a: nothing)
+    monkeypatch.setattr(llm_task, "ask", lambda *a, **k: pytest.fail("there was nothing to summarise"))
+    assert file_processor._process_audio(sound, "summarize", {}) == "No speech was heard in the recording."
