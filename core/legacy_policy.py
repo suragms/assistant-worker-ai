@@ -36,6 +36,9 @@ _SAFE = {
     "desktop_control": {"list", "stats", "wallpaper", "wallpaper_url"},
     "game_updater": {"update", "install", "list", "download_status", "schedule_status", "cancel_schedule"},
     "projects": {"list", "add", "use", "search", "conversations"},
+    # Reading and reporting. An export always makes a new file and never replaces one.
+    "documents": {"add", "list", "remove", "latest", "read", "search", "ask", "summarize", "compare", "tables",
+                  "export_table"},
 }
 
 # computer_settings: what types, sends a key or closes a program asks. Restart,

@@ -25,7 +25,8 @@ from pathlib import Path
 from datetime import datetime
 
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
-from core import file_safety, gemini
+from core import file_safety, gemini, llm_task, untrusted
+from core.providers.base import ProviderError
 from core.runtime_environment import python_command
 
 def _get_api_key() -> str:
@@ -324,100 +325,56 @@ def _process_text_doc(path: Path, file_type: str, action: str,
 
 def _process_data(path: Path, file_type: str, action: str,
                   params: dict, speak=None) -> str:
-    try:
-        import pandas as pd
-    except ImportError:
-        return "pandas not installed. Run: pip install pandas openpyxl"
+    """CSV and Excel files, read and reshaped with the standard library and openpyxl."""
+    from core.documents import extract, tables
 
     action = action or "analyze"
-
     try:
-        if file_type == "csv":
-            df = pd.read_csv(path, encoding="utf-8", errors="replace")
-        else:
-            df = pd.read_excel(path)
-    except Exception as e:
-        return f"Could not read file: {e}"
+        document = extract.read(path)
+        if not document.tables:
+            return f"{path.name} holds no rows."
+        rows = document.tables[0].rows
+        notes = " ".join(document.notes)
+        names = tables.header(rows)
 
-    if action == "info":
-        return (f"Rows: {len(df)}, Columns: {len(df.columns)}\n"
-                f"Columns: {', '.join(df.columns.tolist())}\n"
-                f"Size: {_file_size_str(path)}")
+        if action == "info":
+            return (f"Rows: {len(tables.body(rows))}, Columns: {len(names)}\n"
+                    f"Columns: {', '.join(names)}\n"
+                    f"Size: {_file_size_str(path)} {notes}").strip()
 
-    if action == "stats":
-        try:
-            desc = df.describe(include="all").to_string()
-            return f"Statistics:\n{desc[:2000]}"
-        except Exception as e:
-            return f"Stats failed: {e}"
+        if action == "stats":
+            return f"Statistics:\n{tables.stats(rows)[:2000]} {notes}".strip()
 
-    if action == "analyze":
-        preview = df.head(50).to_string()
-        prompt  = (f"Analyze this dataset. Columns: {list(df.columns)}\n"
-                   f"Rows: {len(df)}\nPreview:\n{preview}\n\n"
-                   f"Give insights, patterns, and notable findings.")
-        try:
-            model    = _gemini_client()
-            response = model.generate_content(prompt)
-            return response.text.strip()
-        except Exception as e:
-            return f"AI analysis failed: {e}"
+        if action in ("convert", "to_csv", "to_excel", "to_json"):
+            fmt = {"to_csv": "csv", "to_excel": "xlsx", "to_json": "json",
+                   "convert": params.get("format") or "csv"}[action]
+            fmt = {"excel": "xlsx"}.get(str(fmt).lower(), str(fmt).lower())
+            out = tables.write(rows, _output_path(path, "converted", f".{fmt}"))
+            return f"Converted to {fmt.upper()}. Saved: {out.name} {notes}".strip()
 
-    if action in ("convert", "to_csv", "to_excel", "to_json"):
-        fmt = {"to_csv": "csv", "to_excel": "xlsx", "to_json": "json",
-               "convert": params.get("format", "csv")}.get(action, "csv")
-        try:
-            if fmt == "csv":
-                out = _output_path(path, "converted", ".csv")
-                df.to_csv(out, index=False, encoding="utf-8")
-            elif fmt == "xlsx":
-                out = _output_path(path, "converted", ".xlsx")
-                df.to_excel(out, index=False)
-            elif fmt == "json":
-                out = _output_path(path, "converted", ".json")
-                df.to_json(out, orient="records", force_ascii=False, indent=2)
-            return f"Converted to {fmt.upper()}. Saved: {out.name}"
-        except Exception as e:
-            return f"Convert failed: {e}"
+        if action == "filter":
+            found = tables.filtered(rows, params.get("column", ""), params.get("value", ""),
+                                    params.get("condition") or "equals")
+            out = tables.write(found, _output_path(path, "filtered", ".csv"))
+            return f"Filtered: {len(found) - 1} rows match. Saved: {out.name} {notes}".strip()
 
-    if action == "filter":
-        col       = params.get("column", "")
-        value     = params.get("value", "")
-        condition = params.get("condition", "equals")
-        if not col or col not in df.columns:
-            return f"Column '{col}' not found. Available: {', '.join(df.columns)}"
-        try:
-            if condition == "equals":     filtered = df[df[col] == value]
-            elif condition == "contains": filtered = df[df[col].astype(str).str.contains(str(value), case=False)]
-            elif condition == "gt":       filtered = df[df[col] > float(value)]
-            elif condition == "lt":       filtered = df[df[col] < float(value)]
-            else:                         filtered = df[df[col] == value]
-            out = _output_path(path, "filtered", ".csv")
-            filtered.to_csv(out, index=False)
-            return f"Filtered: {len(filtered)} rows match. Saved: {out.name}"
-        except Exception as e:
-            return f"Filter failed: {e}"
+        if action == "sort":
+            column = params.get("column") or names[0]
+            ascending = str(params.get("ascending", True)).lower() not in ("false", "0", "no")
+            suffix = ".xlsx" if file_type == "excel" else ".csv"
+            out = tables.write(tables.sorted_by(rows, column, ascending), _output_path(path, "sorted", suffix))
+            return f"Sorted by '{column}'. Saved: {out.name} {notes}".strip()
+    except (extract.DocumentError, OSError) as e:
+        return f"Could not process the file: {e}"
 
-    if action == "sort":
-        col = params.get("column", df.columns[0])
-        asc = params.get("ascending", True)
-        try:
-            sorted_df = df.sort_values(col, ascending=asc)
-            out = _output_path(path, "sorted", path.suffix)
-            sorted_df.to_csv(out, index=False)
-            return f"Sorted by '{col}'. Saved: {out.name}"
-        except Exception as e:
-            return f"Sort failed: {e}"
-
-    preview = df.head(30).to_string()
+    task = ("Give insights, patterns and notable findings." if action == "analyze" else f"Task: {action}")
+    material = untrusted.wrap(f"Columns: {names}\n{tables.stats(rows)[:2000]}\n\n{tables.preview(rows, 50)}",
+                              path.name)
     try:
-        model    = _gemini_client()
-        response = model.generate_content(
-            f"Task: {action}\nDataset ({len(df)} rows, cols: {list(df.columns)}):\n{preview}"
-        )
-        return response.text.strip()
-    except Exception as e:
-        return f"Processing failed: {e}"
+        answer = llm_task.ask(f"{material}\n\n{task} The statistics cover every row; the preview only the first 50.")
+        return f"{answer.text}\n(Analysed by {answer.by}.)"
+    except ProviderError as e:
+        return f"{tables.stats(rows)[:2000]}\n\nThe AI analysis failed: {e}"
 
 
 def _process_json(path: Path, action: str, params: dict, speak=None) -> str:
@@ -449,16 +406,15 @@ def _process_json(path: Path, action: str, params: dict, speak=None) -> str:
             return f"AI processing failed: {e}"
 
     if action == "to_csv":
+        from core.documents import extract, tables
         try:
-            import pandas as pd
-            if isinstance(data, list):
-                df  = pd.DataFrame(data)
-                out = _output_path(path, "converted", ".csv")
-                df.to_csv(out, index=False)
-                return f"Converted to CSV. Saved: {out.name}"
-            return "JSON must be an array of objects to convert to CSV."
-        except ImportError:
-            return "pandas not installed."
+            document = extract.read(path)
+            if not document.tables:
+                return "JSON must be an array of objects to convert to CSV."
+            out = tables.write(document.tables[0].rows, _output_path(path, "converted", ".csv"))
+            return f"Converted to CSV. Saved: {out.name}"
+        except (extract.DocumentError, OSError) as e:
+            return f"Could not convert: {e}"
 
     return _process_json(path, "analyze", {"instruction": action})
 

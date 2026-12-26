@@ -39,6 +39,11 @@ OWN_STORES = {
     "core.knowledge.conversations": {"FILE": "conversations.json"},
     "core.knowledge.habits": {"FILE": "habits.json"},
     "core.knowledge.semantic": {"CACHE_FILE": "embeddings.json"},
+    "core.documents.library": {"FILE": "documents.json"},
+    "core.research.history": {"FILE": "research.json"},
+    "core.workflows.store": {"FILE": "workflows.json", "RUNS_FILE": "workflow_runs.json"},
+    "core.notifications": {"FILE": "notifications.json"},
+    "core.calendar": {"FILE": "calendar.json"},
 }
 
 
