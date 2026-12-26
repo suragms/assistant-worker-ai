@@ -9,8 +9,9 @@ import threading
 
 from PyQt6 import sip
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QApplication, QComboBox
+from PyQt6.QtWidgets import QApplication, QComboBox, QFileDialog
 
+from core import diagnostics
 from core.integrations import audit, manager
 from core.integrations.base import OFF, READ, WRITE, IntegrationError
 from widgets.ui_kit import card, label, push, row, sealed
@@ -248,4 +249,40 @@ def pages() -> tuple:
             if account_id and self.sure(self.remove, account_id):
                 self.background(lambda: manager.disconnect(account_id), self.say, "Disconnecting…")
 
-    return Today, Services
+    class System(Threaded):
+        name = "System"
+
+        def build(self):
+            frame, box = card("Health", "What the app and its connections are doing. No contents of yours.")
+            self.view = self.reader(box, "Health report")
+            self.view.setMinimumHeight(340)
+            self.buttons(box, push("Check again", self.check, "primary"),
+                         push("Check the AI provider", self.check_provider), push("Save diagnostics…", self.save))
+            box.addWidget(label("The saved file has keys, addresses and your name taken out. "
+                                "Read it before you share it.", "hint"))
+            self.box.addWidget(frame)
+            self._checked = False
+
+        def refresh(self):
+            if not self._checked:
+                self.check()
+
+        def check(self):
+            self._checked = True
+            self.background(diagnostics.report, self.view.setPlainText, "Checking…")
+
+        def check_provider(self):
+            def work():
+                from core.providers import health
+                from memory.config_manager import load_api_keys
+                works, said = health.check(load_api_keys())
+                return ("Working. " if works else "Not working. ") + said
+            self.background(work, self.say, "Asking the AI provider…")
+
+        def save(self):
+            path, _ = QFileDialog.getSaveFileName(self, "Save diagnostics", "assistant-worker-diagnostics.txt",
+                                                  "Text (*.txt)")
+            if path:
+                self.background(lambda: f"Saved to {diagnostics.export(path)}.", self.say, "Saving…")
+
+    return Today, Services, System
