@@ -129,3 +129,10 @@ def test_a_task_can_be_given_a_new_date():
     planner.add_task("send invoice")
     assert "Changed" in tool({"action": "set_due", "text": "invoice", "due": "2099-04-01"})
     assert planner.items("tasks")[0]["due"] == "2099-04-01"
+
+
+def test_nothing_deleted_comes_back_with_undo():
+    from core import undo
+    undo.push_undo("deleted task 'x'", lambda: "Put back 'x'.")
+    data_control.delete_all()
+    assert not undo.can_undo()

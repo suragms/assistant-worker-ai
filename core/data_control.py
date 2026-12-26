@@ -132,6 +132,7 @@ def _cancel_reminders() -> None:
 
 def delete_all() -> str:
     """For after the user has said so with a button."""
+    from core import undo
     from core.documents import library
     from core.providers import history
     from memory import memory_manager
@@ -147,6 +148,7 @@ def delete_all() -> str:
             for copy in path.parent.glob(f"{path.stem}.damaged-*{path.suffix}"):
                 copy.unlink(missing_ok=True)
         library._cache.clear()
+        undo.clear()  # an undo would write a removed item back
     return ("Removed what was kept about you: memory, tasks, notes, reminders, calendar, goals, projects, "
             "history and records. Kept: your own files, earlier copies and backups, settings, API keys, "
             "account sign-ins and the app's log files.")
