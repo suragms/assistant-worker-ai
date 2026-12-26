@@ -648,7 +648,8 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
     if action == "transcribe":
         if not _ffmpeg_available():
             return "ffmpeg not found. Needed for video transcription."
-        tmp_audio = Path(tempfile.mktemp(suffix=".mp3"))
+        folder = tempfile.TemporaryDirectory()  # no one else can put a file at this name first
+        tmp_audio = Path(folder.name) / "audio.mp3"
         try:
             subprocess.run(
                 ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a",
@@ -660,8 +661,7 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
         except Exception as e:
             return f"Video transcription failed: {e}"
         finally:
-            if tmp_audio.exists():
-                tmp_audio.unlink()
+            folder.cleanup()
 
     if action == "convert":
         fmt = params.get("format", "mp4").lstrip(".")
@@ -719,7 +719,7 @@ def _extract(archive: Path, dest: Path) -> str:
             problem = _problem_with(dest, opened.namelist())
             if not problem:
                 dest.mkdir(parents=True, exist_ok=True)
-                opened.extractall(dest)
+                opened.extractall(dest)  # nosec B202 - names are checked by _problem_with
     elif tarfile.is_tarfile(archive):
         with tarfile.open(archive) as opened:
             members = opened.getmembers()
@@ -730,7 +730,7 @@ def _extract(archive: Path, dest: Path) -> str:
             if not problem:
                 dest.mkdir(parents=True, exist_ok=True)
                 # Python's own checks as well, where this version has them.
-                opened.extractall(dest, members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+                opened.extractall(dest, members, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # nosec B202 - links refused, names checked
     else:
         return f"Unsupported archive format: {archive.suffix}"
     return f"Nothing was extracted: {problem}." if problem else f"Extracted to: {dest}"

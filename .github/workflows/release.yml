@@ -1,0 +1,47 @@
+name: Release
+
+# A tag such as v1.1.0 builds and tests on Windows, then makes a DRAFT release with the installer
+# and its checksum. Nothing is public until a person publishes the draft.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: The tag must be the version in the code
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          code=$(python3 -c "from core.version import VERSION; print(VERSION)")
+          [ "$TAG" = "v$code" ] || { echo "Tag $TAG, but the code says $code."; exit 1; }
+
+  build:
+    needs: version
+    uses: ./.github/workflows/windows.yml
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name AssistantWorker-Setup --dir setup
+          (cd setup && sha256sum -c SHA256SUMS.txt)
+          case "$TAG" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$TAG" setup/* --draft $pre --verify-tag --title "Assistant Worker ${TAG#v}" \
+            --notes-file "docs/releases/${TAG#v}.md"

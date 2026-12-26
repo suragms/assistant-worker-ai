@@ -1,0 +1,7 @@
+# Checks that find real mistakes. Style rules are not enforced on the older code.
+[lint]
+select = ["E9", "F63", "F7", "F82", "F811", "F822", "F823", "B006", "B012", "B015", "B018",
+          "S113", "S307", "S501", "S506", "S602"]
+
+[lint.per-file-ignores]
+"tests/*" = ["S"]

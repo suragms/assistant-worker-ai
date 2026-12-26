@@ -1,7 +1,7 @@
 """Professional Agent Overlay UI component for real-time desktop action status and user takeover."""
 from __future__ import annotations
 
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
 from PyQt6.QtCore import Qt, QPoint, QSettings
 from PyQt6.QtGui import QColor, QFont, QCursor
 from PyQt6.QtWidgets import (
