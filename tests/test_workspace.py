@@ -260,3 +260,27 @@ def test_the_screen_page_shows_and_controls_what_is_looked_at(window, applicatio
     shown.drop.click()
     shown.drop.click()
     assert screen_notes.notes() == []
+
+
+def test_the_overview_shows_goals_projects_and_owns_the_data_controls(window, tmp_path, monkeypatch):
+    from core import data_control, goals, planner
+    goals.add("ship the app", milestones=["design"])
+    planner.add_task("call the bank")
+    overview = page(window, ws.Overview)
+    assert "1 open" in overview.figures.toPlainText() and "call the bank" not in overview.profile.toPlainText()
+    assert any("ship the app (0 of 1" in row for row in rows(overview.goals))
+    overview.goals.setCurrentRow(0)
+    overview.done.click()
+    assert "(1 of 1" in rows(overview.goals)[0]
+    overview.goal.setText("learn Rust")
+    overview.steps.setText("book; project")
+    overview.add.click()
+    assert any("learn Rust (0 of 2" in row for row in rows(overview.goals))
+    overview.review.click()
+    assert "No projects are listed yet" in overview.projects.toPlainText()
+    deleted = []
+    monkeypatch.setattr(data_control, "delete_all", lambda: deleted.append(1) or "Removed.")
+    overview.delete.click()
+    assert not deleted and "again" in overview.status.text()
+    overview.delete.click()
+    assert deleted == [1]

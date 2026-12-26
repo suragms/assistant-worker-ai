@@ -110,7 +110,8 @@ def test_no_unencrypted_backup_is_made():
 
 def test_the_gate_and_the_agents_know_the_tool():
     for action in personal.TOOL["parameters"]["properties"]["action"]["enum"]:
-        assert legacy_policy._reasons_to_ask("personal", action, {"action": action}) is None, action
+        asks = legacy_policy._reasons_to_ask("personal", action, {"action": action}) is not None
+        assert asks == (action == "export_data"), action
     assert registry.may("planning", "personal", {"action": "week"})
     for action in ("delete_data", "restore", "export_data", "backup"):
         assert not any(registry.may(a, "personal", {"action": action}) for a in registry.AGENTS), action

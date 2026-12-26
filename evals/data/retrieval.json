@@ -1,0 +1,16 @@
+{
+  "facts": [["identity", "city", "Kochi"], ["skills", "python", "five years"], ["preferences", "editor", "VS Code"],
+            ["relationships", "manager", "Priya leads the billing team"], ["wishes", "trip", "Japan in spring"]],
+  "tasks": ["renew the domain name", "send the March invoice to the client", "fix the checkout button on the shop",
+            "book a dentist appointment", "review the pull request for login"],
+  "notes": ["the wifi password card is in the top drawer", "staging server restarts every Sunday night",
+            "client prefers calls after 4 pm"],
+  "goals": ["learn Kubernetes", "launch the portfolio website"],
+  "queries": [["domain", "renew the domain name"], ["invoice", "send the March invoice to the client"],
+              ["checkout bug", "fix the checkout button on the shop"], ["dentist", "book a dentist appointment"],
+              ["login review", "review the pull request for login"], ["when does staging restart", "staging server restarts"],
+              ["client call time", "client prefers calls"], ["kubernetes", "learn Kubernetes"],
+              ["portfolio site", "launch the portfolio website"], ["billing team lead", "Priya"],
+              ["where do I live", "Kochi"], ["holiday plans", "Japan"], ["code editor", "VS Code"],
+              ["payment button broken", "fix the checkout button on the shop"]]
+}

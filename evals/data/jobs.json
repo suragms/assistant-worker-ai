@@ -1,0 +1,12 @@
+[
+  {"text": "Backend developer: Python, Django and PostgreSQL required. Docker is a plus.",
+   "skills": {"python": "5 years", "docker": "daily"}, "have": ["Python", "Docker"], "missing": ["Django", "PostgreSQL"]},
+  {"text": "We go above and beyond and express ourselves. Excellent spring benefits. Java and SQL needed.",
+   "skills": {"sql": "good"}, "have": ["SQL"], "missing": ["Java"]},
+  {"text": "Frontend role using React, TypeScript and Node.js; CI/CD experience helpful.",
+   "skills": {"react": "2 years"}, "have": ["React"], "missing": ["TypeScript", "Node.js", "CI/CD"]},
+  {"text": "Systems engineer: Go, Kubernetes, Terraform, AWS.",
+   "skills": {"aws": "some"}, "have": ["AWS"], "missing": ["Go", "Kubernetes", "Terraform"]},
+  {"text": "C++ and C# developer with .NET knowledge.",
+   "skills": {"c#": "3 years"}, "have": ["C#"], "missing": ["C++", ".NET"]}
+]

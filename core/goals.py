@@ -125,7 +125,7 @@ def week(now: datetime | None = None) -> str:
         found = [t["text"] for t in tasks if t.get("due") == day.isoformat()]
         found += [calendar.line(e) for e in calendar.between(start, start + timedelta(days=1))]
         full = " (full)" if len(found) >= FULL_DAY else ""
-        lines.append(f"{day:%a %d %b}: " + (f"{len(found)} things{full}: " + "; ".join(found) if found else "free"))
+        lines.append(f"{day:%a %d %b}: " + (f"{len(found)} thing{'s' if len(found) > 1 else ''}{full}: " + "; ".join(found) if found else "free"))
     overdue = sum(bool(t.get("due")) and t["due"] < now.date().isoformat() for t in tasks)
     lines.append(f"{overdue} overdue, {sum(not t.get('due') for t in tasks)} without a date. "
                  "Calendar events are the ones kept on this PC.")

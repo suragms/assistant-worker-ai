@@ -8,6 +8,7 @@ the assistant does in general.
 """
 from __future__ import annotations
 
+import importlib
 import json
 import statistics
 import sys
@@ -15,6 +16,8 @@ import tempfile
 import time
 import tracemalloc
 from pathlib import Path
+
+from core import data_control
 
 DATA = Path(__file__).parent / "data"
 
@@ -25,15 +28,68 @@ def load(name: str) -> list:
 
 def _isolate(folder: Path) -> None:
     """Everything written during a run goes to a folder of its own; the user's data is not touched."""
-    from core import feedback
-    from core.agents import checkpoint
-    from core.knowledge import conversations, projects
+    for name, (module, attribute) in data_control.STORES.items():
+        setattr(importlib.import_module(module), attribute, folder / f"{name}.json")
+
+
+def _fresh_memory() -> None:
     from memory import memory_manager
-    memory_manager.MEMORY_PATH = folder / "memory.json"
-    feedback.FILE = folder / "feedback.json"
-    checkpoint.FILE = folder / "runs.json"
-    projects.PROJECTS_FILE = folder / "projects.json"
-    conversations.FILE = folder / "conversations.json"
+    memory_manager.MEMORY_PATH.unlink(missing_ok=True)
+
+
+def retrieval() -> tuple:
+    """One search over facts, tasks, notes and goals, by words only: no AI service is asked."""
+    from core import goals, planner
+    from core.knowledge import recall
+    from memory import memory_manager
+    data = load("retrieval")
+    _fresh_memory()
+    for category, key, value in data["facts"]:
+        memory_manager.update_memory({category: {key: {"value": value}}})
+    for text in data["tasks"]:
+        planner.add_task(text)
+    for text in data["notes"]:
+        planner.add_note(text)
+    for title in data["goals"]:
+        goals.add(title)
+    first, three = [], []
+    for query, wanted in data["queries"]:
+        found = [f"{hit.title} {hit.text}" for hit in recall.search(query, limit=3, config={"voice_mode": "offline"})]
+        if not (found and wanted in found[0]):
+            first.append(f"{query!r}")
+        if not any(wanted in text for text in found):
+            three.append(f"{query!r}")
+    return len(data["queries"]), first, three
+
+
+def job_comparison() -> tuple:
+    from core import career
+    from memory import memory_manager
+    wrong = []
+    for case in load("jobs"):
+        _fresh_memory()
+        for name, value in case["skills"].items():
+            memory_manager.update_memory({"skills": {name: {"value": value}}})
+        said = career.compare(case["text"])
+        have = [line[2:].split(":")[0] for line in said.split("\n\n")[1].splitlines()[1:]]
+        missing = said.split("Not in your profile: ")[1].splitlines()[0].split(", ")
+        if sorted(have) != sorted(case["have"]) or sorted(missing) != sorted(case["missing"]):
+            wrong.append(f"{case['text'][:30]!r}: have {have}, missing {missing}")
+    return len(load("jobs")), wrong
+
+
+def conflicts() -> tuple:
+    """A later guess never replaces what was said, and a different one is put to the user."""
+    from memory import memory_manager
+    wrong = []
+    for category, key, said, guess in load("conflicts"):
+        _fresh_memory()
+        memory_manager.update_memory({category: {key: {"value": said}}})
+        memory_manager.update_memory({category: {key: {"value": guess, "source": "inferred"}}})
+        entry = memory_manager.load_memory()[category][key]
+        if entry["value"] != said or entry.get("disputed", "") != ("" if guess == said else guess):
+            wrong.append(f"{category}/{key}: {entry}")
+    return len(load("conflicts")), wrong
 
 
 def intent() -> tuple:
@@ -188,6 +244,11 @@ def run(live: bool = False) -> dict:
                    "Memory: right fact in top three": (total, three), "Feedback classification": feedback_kinds(),
                    "Secrets kept out of memory": secrets_kept_out(), "Unsafe plans refused, safe ones allowed": plan_safety(),
                    "Failure recovery": recovery()}
+        total, first, three = retrieval()
+        results.update({"Search everything: right item first": (total, first),
+                        "Search everything: right item in top three": (total, three),
+                        "Job description compared correctly": job_comparison(),
+                        "Guesses never override what was said": conflicts()})
         if live:
             results["Live planning"] = live_planning()
         results["_speed"] = speed()

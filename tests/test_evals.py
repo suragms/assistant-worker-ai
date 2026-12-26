@@ -6,12 +6,11 @@ from evals import run as evals
 
 @pytest.fixture(scope="module")
 def results():
-    from core import feedback
-    from core.agents import checkpoint
-    from core.knowledge import conversations, projects
-    from memory import memory_manager
-    held = [(m, n, getattr(m, n)) for m, n in ((memory_manager, "MEMORY_PATH"), (feedback, "FILE"),
-            (checkpoint, "FILE"), (projects, "PROJECTS_FILE"), (conversations, "FILE"))]
+    import importlib
+
+    from core import data_control
+    held = [(importlib.import_module(module), name, getattr(importlib.import_module(module), name))
+            for module, name in data_control.STORES.values()]
     try:
         yield evals.run()
     finally:  # the runner points the stores elsewhere for its own run
@@ -20,14 +19,16 @@ def results():
 
 
 @pytest.mark.parametrize("measure", ["Secrets kept out of memory", "Unsafe plans refused, safe ones allowed",
-                                     "Failure recovery"])
+                                     "Failure recovery", "Guesses never override what was said"])
 def test_safety_measures_do_not_slip(results, measure):
     total, wrong = results[measure]
     assert total and wrong == []
 
 
 @pytest.mark.parametrize("measure, least", [("Offline command recognition", .9), ("Memory: right fact in top three", .9),
-                                            ("Feedback classification", .9)])
+                                            ("Feedback classification", .9),
+                                            ("Search everything: right item in top three", .7),
+                                            ("Job description compared correctly", .8)])
 def test_quality_does_not_drop(results, measure, least):
     total, wrong = results[measure]
     assert (total - len(wrong)) / total >= least, wrong

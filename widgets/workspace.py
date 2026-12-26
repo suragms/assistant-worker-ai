@@ -132,6 +132,102 @@ class Page(QWidget):
         return False
 
 
+class Overview(Page):
+    name = "Overview"
+
+    def build(self):
+        frame, box = card("How things stand", "Counted from your tasks, goals, projects and workflows.")
+        self.figures = self.reader(box, "Progress and the week ahead")
+        self.box.addWidget(frame)
+        frame, box = card("Goals", "Each is as far along as its milestones.")
+        self.goals = self.listing(box, "Goals", 110)
+        self.done = push("Next milestone done", self.finish)
+        self.drop = push("Remove goal", self.forget, "danger")
+        self.buttons(box, self.done, self.drop)
+        self.goal = self.entry("New goal")
+        self.steps = self.entry("Milestones, separated by ;")
+        box.addWidget(self.goal)
+        box.addWidget(self.steps)
+        self.add = push("Add goal", self.create, "primary")
+        self.buttons(box, self.add)
+        self.box.addWidget(frame)
+        frame, box = card("Projects", "Which need attention, from their folders, your tasks and goals.")
+        self.review = push("Review my projects", self.check)
+        self.buttons(box, self.review)
+        self.projects = self.reader(box, "Project review")
+        self.box.addWidget(frame)
+        frame, box = card("About you", "What you said, kept apart from what was only guessed.")
+        self.profile = self.reader(box, "Your profile")
+        self.box.addWidget(frame)
+        frame, box = card("Your data", "A readable copy or an encrypted backup goes to Documents. Deleting keeps "
+                                       "your files, settings, API keys and sign-ins.")
+        self.delete = push("Delete everything", self.wipe, "danger")
+        self.buttons(box, push("Export a copy", self.export), push("Encrypted backup", self.backup), self.delete)
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core import goals, insights
+        try:
+            self.figures.setPlainText(f"{insights.progress()}\n\nThe next seven days\n{goals.week()}")
+            self.profile.setPlainText(insights.profile())
+            _items(self.goals, [(g["title"], goals.line(g)) for g in goals.all_goals()], "No goals yet.")
+        except Exception as error:  # a damaged file must not take the window down
+            self.say(f"That could not be read: {error}")
+
+    def create(self):
+        from core import goals
+        steps = [s.strip() for s in self.steps.text().split(";") if s.strip()]
+
+        def work():
+            goals.add(self.goal.text(), milestones=steps)
+            self.goal.clear()
+            self.steps.clear()
+            return "Goal saved."
+
+        self.do(work)
+
+    def finish(self):
+        from core import goals
+        title = _chosen(self.goals)
+        if not title:
+            return
+
+        def work():
+            waiting = [m["text"] for m in goals.find(title)["milestones"] if not m["done"]]
+            if not waiting:
+                return "That goal has no milestone left."
+            goals.complete(title, waiting[0])
+            return f"Done: {waiting[0]}"
+
+        self.do(work)
+
+    def forget(self):
+        from core import goals
+        title = _chosen(self.goals)
+        if title and self.sure(self.drop, title):
+            self.do(lambda: goals.remove(title) and "Removed.")
+
+    def check(self):
+        from core.knowledge import project_intel
+        try:
+            self.projects.setPlainText(project_intel.review())
+        except Exception as error:
+            self.say(f"The projects could not be reviewed: {error}")
+
+    def export(self):
+        from core import data_control
+        self.do(lambda: f"Saved, unencrypted, to {data_control.export()}")
+
+    def backup(self):
+        from core import data_control
+        self.do(lambda: f"Encrypted backup saved to {data_control.backup()}")
+
+    def wipe(self):
+        from core import data_control
+        if self.sure(self.delete, "everything"):
+            self.do(data_control.delete_all)
+
+
 class Activity(Page):
     name = "Activity"
 
@@ -697,7 +793,7 @@ class Settings(Page):
 
 
 Today, Services, System = workspace_accounts.pages()
-PAGES = (Today, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
+PAGES = (Today, Overview, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
 
 
 class Workspace(Dialog):

@@ -71,7 +71,7 @@ SETTINGS_SAFE = frozenset({
 
 _SAFE["personal"] = {"profile", "progress", "week", "goals", "add_goal", "add_milestone", "complete_milestone",
                      "remove_goal", "review_projects", "find_projects", "related", "duplicates", "compare_job",
-                     "export_data", "backup",  # each writes a new file in Documents
+                     "backup",  # encrypted; export_data is not listed, so the gate asks before writing everything out readable
                      "restore", "delete_data"}  # these two ask on screen themselves, saying what will go
 _SAFE["feedback"] = {"record", "list"}  # approving a preference has no tool: only the window does it
 _SAFE["productivity"] = {"briefing", "inbox", "meetings", "priorities", "recommend", "deadlines", "follow_ups",

@@ -295,6 +295,12 @@ saved city, the briefing simply has no weather.
 The smoke-test mode below never starts microphone, network reasoning or screen
 sharing. A passing smoke test is not evidence of live cloud or microphone quality.
 
+## Your overview, goals and data
+
+Goals with milestones, a week view, a review of which projects need attention, a job description compared
+with the skills you listed, and export, encrypted backup and deletion of everything kept about you. See
+[docs/PERSONAL_OS.md](docs/PERSONAL_OS.md).
+
 ## Architecture
 
 ```mermaid
