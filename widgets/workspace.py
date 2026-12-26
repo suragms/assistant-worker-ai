@@ -1,0 +1,573 @@
+"""The workspace window: background work, research, code, documents, workflows, memory and settings.
+
+It shows what the app already does by voice and typing, and calls the same functions. Work that
+takes time runs as a background job, so the window never waits for it.
+"""
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+                             QPlainTextEdit, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+
+from core import jobs, notifications
+from theme import C
+from widgets.ui_kit import Dialog, Switch, card, label, push, row, sheet
+
+
+def _extra_sheet() -> str:
+    return f"""
+        QListWidget, QPlainTextEdit {{ color: {C.TEXT}; background: {C.PANEL2}; border: 1px solid {C.BORDER};
+            border-radius: 8px; padding: 4px; font: 10pt "Segoe UI"; }}
+        QListWidget:focus, QPlainTextEdit:focus {{ border: 2px solid {C.PRI}; padding: 3px; }}
+        QListWidget::item {{ padding: 6px 8px; border-radius: 6px; }}
+        QListWidget::item:selected {{ background: {C.PRI_GHO}; color: {C.TEXT}; }}
+        QListWidget#nav {{ background: {C.PANEL}; border: none; border-radius: 0; padding: 12px 8px; }}
+        QListWidget#nav::item {{ padding: 9px 12px; }}
+    """
+
+
+def _items(widget: QListWidget, entries: list, empty: str) -> None:
+    """Fill a list with (key, text), keeping the selection; an empty list says what to do instead."""
+    chosen = _chosen(widget)
+    widget.clear()
+    for key, text in entries or [("", empty)]:
+        item = QListWidgetItem(text)
+        item.setData(Qt.ItemDataRole.UserRole, key)
+        widget.addItem(item)
+        if key and key == chosen:
+            widget.setCurrentItem(item)
+
+
+def _chosen(widget: QListWidget) -> str:
+    item = widget.currentItem()
+    return (item.data(Qt.ItemDataRole.UserRole) or "") if item else ""
+
+
+class Page(QWidget):
+    """A scrolling page with a title, a line for what happened, and a `refresh` to override."""
+
+    name = ""
+
+    def __init__(self, workspace):
+        super().__init__()
+        self.setObjectName("page")
+        self.workspace = workspace
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("page")
+        self.box = QVBoxLayout(inner)
+        self.box.setContentsMargins(24, 20, 24, 16)
+        self.box.setSpacing(12)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
+        self.box.addWidget(label(self.name, "title"))
+        self.status = label("", "hint")
+        self.build()
+        self.box.addWidget(self.status)
+        self.box.addStretch()
+
+    def build(self):
+        pass
+
+    def refresh(self):
+        pass
+
+    def say(self, text) -> None:
+        self.status.setText(str(text))
+
+    def do(self, work) -> None:
+        """Run a quick call, show its answer, and bring the lists up to date."""
+        try:
+            self.say(work() or "")
+        except Exception as error:  # a page must not take the window down
+            self.say(f"That did not work: {error}")
+        self.refresh()
+
+    def listing(self, box, name: str, height: int = 130) -> QListWidget:
+        widget = QListWidget()
+        widget.setAccessibleName(name)
+        widget.setMinimumHeight(height)
+        widget.setWordWrap(True)
+        box.addWidget(widget)
+        return widget
+
+    def entry(self, placeholder: str) -> QLineEdit:
+        edit = QLineEdit()
+        edit.setPlaceholderText(placeholder)
+        edit.setAccessibleName(placeholder)
+        return edit
+
+    def reader(self, box, name: str) -> QPlainTextEdit:
+        """Plain text only: nothing fetched from outside is ever rendered."""
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setAccessibleName(name)
+        view.setMinimumHeight(180)
+        box.addWidget(view)
+        return view
+
+    def buttons(self, box, *controls) -> None:
+        line = row(*controls)
+        line.addStretch()
+        box.addLayout(line)
+
+    def sure(self, control, key: str) -> bool:
+        """The first press asks, the second does it."""
+        if control.property("armed") == key:
+            control.setProperty("armed", "")
+            return True
+        control.setProperty("armed", key)
+        self.say(f"Press “{control.text()}” again to confirm.")
+        return False
+
+
+class Activity(Page):
+    name = "Activity"
+
+    def build(self):
+        frame, box = card("Background work", "Research, code changes, agent plans and workflows.")
+        self.list = self.listing(box, "Background work", 180)
+        self.list.currentItemChanged.connect(lambda *_: self.show_job())
+        self.stop = push("Stop selected", self.cancel, "danger")
+        self.buttons(box, self.stop, push("Stop all", lambda: self.do(
+            lambda: f"Stopping {jobs.get_manager().cancel_all()}."), "danger"))
+        self.detail = self.reader(box, "Progress and result")
+        self.box.addWidget(frame)
+        self._drawn = None
+
+    def refresh(self):
+        found = jobs.get_manager().all()
+        state = [(j.id, j.state, len(j.steps)) for j in found]
+        if state != self._drawn:  # redrawing every second would move the reader around
+            self._drawn = state
+            _items(self.list, [(j.id, f"{j.title} — {j.state}" + (f": {j.steps[-1][1]}" if j.steps and j.state == "running"
+                                                                  else "")) for j in found],
+                   "Nothing has run since the app started.")
+            self.show_job()
+
+    def show_job(self):
+        job = jobs.get_manager().get(_chosen(self.list))
+        self.stop.setEnabled(bool(job) and job.state in ("running", "waiting"))
+        if job is None:
+            self.detail.setPlainText("")
+            return
+        steps = job.data.get("steps") or []
+        lines = [f"{s['id']} {s['agent']} · {s['tool']}: {s['status']}"
+                 + (f" — {s['error']['message']}" if s.get("error") else "") for s in steps]
+        body = str(job.data.get("report") or job.result or (job.error or {}).get("message", ""))
+        self.detail.setPlainText("\n".join([*(f"{at[11:19]}  {what}" for at, what in job.steps[-12:]), "", *lines, "", body]).strip())
+
+    def cancel(self):
+        job_id = _chosen(self.list)
+        self.do(lambda: "Stopping it." if jobs.get_manager().cancel(job_id) else "It is not running.")
+
+
+class Research(Page):
+    name = "Research"
+
+    def build(self):
+        frame, box = card("New research", "Web sources are read and compared. It runs in the background.")
+        self.question = self.entry("What should be researched?")
+        self.question.returnPressed.connect(self.start)
+        box.addLayout(row(self.question, push("Research", self.start, "primary")))
+        self.box.addWidget(frame)
+        frame, box = card("Reports")
+        self.list = self.listing(box, "Saved reports")
+        self.list.currentItemChanged.connect(lambda *_: self.show_report())
+        self.buttons(box, push("Save as PDF", lambda: self.export("pdf")),
+                     push("Save as Markdown", lambda: self.export("md")))
+        self.view = self.reader(box, "Report")
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core.research import history
+        _items(self.list, [(e["id"], f"{e['date'][:10]}  {e['question']}") for e in history.entries()[:50]],
+               "No research yet. Ask a question above.")
+
+    def show_report(self):
+        from core.research import history
+        key = _chosen(self.list)
+        self.view.setPlainText((history.find(key) or {}).get("report", "") if key else "")
+
+    def start(self):
+        from actions import research
+        self.do(lambda: research.handle({"action": "start", "question": self.question.text()}))
+
+    def export(self, form):
+        from actions import research
+        key = _chosen(self.list)
+        if key:
+            self.do(lambda: research.handle({"action": "export", "report": key, "format": form}))
+        else:
+            self.say("Choose a report first.")
+
+
+class Code(Page):
+    name = "Code"
+
+    def build(self):
+        frame, box = card("Projects", "The selected project is the one the assistant works on.")
+        self.list = self.listing(box, "Projects")
+        self.remove = push("Forget project", self.forget, "danger")
+        self.buttons(box, push("Add a folder…", self.add), push("Use", self.use), self.remove)
+        self.box.addWidget(frame)
+        frame, box = card("Work on the current project",
+                          "A change is shown to you before it is written, and again before tests run.")
+        self.task = self.entry("Describe a change to make")
+        box.addLayout(row(self.task, push("Plan the change", lambda: self.run("task", self.task.text()), "primary")))
+        self.buttons(box, push("Overview", lambda: self.run("inspect")), push("Changes", lambda: self.run("git_diff")),
+                     push("Dependencies", lambda: self.run("dependencies")))
+        self.view = self.reader(box, "What was found")
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core.knowledge import projects
+        current = (projects.current() or {}).get("name", "")
+        _items(self.list, [(p["name"], f"{p['name']}{'  (current)' if p['name'] == current else ''}  {p['folder']}")
+                           for p in projects.all_projects()], "No projects yet. Add a folder.")
+
+    def add(self):
+        folder = QFileDialog.getExistingDirectory(self, "Choose the project's folder")
+        if folder:
+            from core.knowledge import projects
+            self.do(lambda: f"Added {projects.add('', folder)['name']}.")
+
+    def use(self):
+        from core.knowledge import projects
+        name = _chosen(self.list)
+        if name:
+            self.do(lambda: f"Now working on {projects.use(name)['name']}.")
+
+    def forget(self):
+        from core.knowledge import projects
+        name = _chosen(self.list)
+        if name and self.sure(self.remove, name):
+            self.do(lambda: f"Forgot {name}; its files are untouched." if projects.remove(name) else "Not found.")
+
+    def run(self, action, text=""):
+        from actions import coding
+
+        def work():
+            answer = coding.handle({"action": action, "text": text})
+            self.view.setPlainText(str(answer))
+            return ""
+        self.do(work)
+
+
+class Documents(Page):
+    name = "Documents"
+
+    def build(self):
+        frame, box = card("Your documents", "Only documents you add or name are read.")
+        self.list = self.listing(box, "Documents")
+        self.remove = push("Take off the list", self.forget)
+        self.buttons(box, push("Add a file…", self.add), self.remove)
+        self.question = self.entry("Ask about the selected document")
+        self.question.returnPressed.connect(self.ask)
+        box.addLayout(row(self.question, push("Ask", self.ask, "primary")))
+        self.buttons(box, push("Summarize", lambda: self.background("summarize", "Summary")),
+                     push("Show tables", lambda: self.background("tables", "Tables")),
+                     push("Read", lambda: self.background("read", "Contents")))
+        self.view = self.reader(box, "Answer")
+        self.box.addWidget(frame)
+        self._job = ""
+
+    def refresh(self):
+        from core.documents import library
+        _items(self.list, [(e["path"], e["path"]) for e in library.entries()], "No documents yet. Add a file.")
+        job = jobs.get_manager().get(self._job) if self._job else None
+        if job and job.state not in ("running", "waiting"):
+            self.view.setPlainText(job.result or (job.error or {}).get("message", ""))
+            self._job = ""
+            self.say("")
+
+    def add(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a document")
+        if path:
+            from actions import documents
+            self.do(lambda: documents.handle({"action": "add", "file": path}))
+
+    def forget(self):
+        from core.documents import library
+        path = _chosen(self.list)
+        if path:
+            self.do(lambda: "Removed from the list; the file is still there." if library.remove(path) else "")
+
+    def ask(self):
+        if self.question.text().strip():
+            self.background("ask", "Answer", query=self.question.text().strip())
+
+    def background(self, action, title, **more):
+        from actions import documents
+        path = _chosen(self.list)
+        if not path:
+            self.say("Choose a document first.")
+            return
+
+        def work(job):
+            return str(documents.handle({"action": action, "file": path, **more}))
+
+        try:
+            self._job = jobs.get_manager().start("document", f"{title}: {path[-60:]}", work).id
+        except jobs.JobError as error:
+            self.say(error)
+            return
+        self.say("Working on it…")
+
+
+class Workflows(Page):
+    name = "Workflows"
+
+    def build(self):
+        frame, box = card("Saved workflows", "Schedules run only while the app is open.")
+        self.list = self.listing(box, "Saved workflows")
+        self.list.currentItemChanged.connect(lambda *_: self.show_one())
+        self.remove = push("Delete", self.delete, "danger")
+        self.buttons(box, push("Run", self.run, "primary"), push("Pause", lambda: self.act("pause")),
+                     push("Resume", lambda: self.act("resume")), self.remove)
+        self.topic = self.entry("Topic, for workflows that ask for one")
+        box.addWidget(self.topic)
+        self.time = self.entry("Time as HH:MM")
+        box.addLayout(row(self.time, push("Run every day", lambda: self.schedule("day")),
+                          push("Every weekday", lambda: self.schedule("weekday")),
+                          push("No schedule", lambda: self.schedule(""))))
+        self.view = self.reader(box, "Steps and history")
+        self.box.addWidget(frame)
+        frame, box = card("Ready-made", "Add one, then run or schedule it.")
+        self.templates = self.listing(box, "Ready-made workflows")
+        self.buttons(box, push("Add", self.add))
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from actions.workflows import _when
+        from core.workflows import store
+        from core.workflows.templates import TEMPLATES
+        _items(self.list, [(w["name"], f"{w['name']} — {_when(w)}") for w in store.all_workflows()],
+               "None saved. Add a ready-made one below.")
+        _items(self.templates, [(n, f"{n} — {t['description']}") for n, t in TEMPLATES.items()], "")
+
+    def show_one(self):
+        from actions.workflows import handle
+        name = _chosen(self.list)
+        self.view.setPlainText(f"{handle({'action': 'show', 'name': name})}\n\n"
+                               f"{handle({'action': 'history', 'name': name})}" if name else "")
+
+    def act(self, action, **more):
+        from actions.workflows import handle
+        name = _chosen(self.list)
+        if name:
+            self.do(lambda: handle({"action": action, "name": name, **more}))
+        else:
+            self.say("Choose a workflow first.")
+
+    def run(self):
+        self.act("run", topic=self.topic.text().strip())
+
+    def delete(self):
+        name = _chosen(self.list)
+        if name and self.sure(self.remove, name):
+            self.act("delete")
+
+    def schedule(self, every):
+        from actions.workflows import handle
+        from core.workflows import store
+        name = _chosen(self.list)
+        if not name:
+            self.say("Choose a workflow first.")
+        elif not every:
+            self.do(lambda: store.set_fields(name, schedule=None) or f"{name} runs only when asked.")
+        else:
+            self.do(lambda: handle({"action": "save", "name": name, "every": every, "at": self.time.text().strip(),
+                                    "topic": self.topic.text().strip()}))
+
+    def add(self):
+        from actions.workflows import handle
+        name = _chosen(self.templates)
+        if name:
+            self.do(lambda: handle({"action": "save", "template": name}))
+
+
+class Memory(Page):
+    name = "Memory"
+
+    def build(self):
+        frame, box = card("What the assistant knows about you", "Facts it saved, to check, correct or delete.")
+        self.buttons(box, push("Open saved facts", self.workspace.open_memory, "primary"))
+        self.box.addWidget(frame)
+        frame, box = card("Notes on past conversations", "A short summary of each, never the words themselves.")
+        self.list = self.listing(box, "Conversation notes", 200)
+        self.remove = push("Delete note", self.forget, "danger")
+        self.buttons(box, self.remove)
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core.knowledge import conversations
+        _items(self.list, [(n["id"], f"{n['date']}  {n['project'] + ': ' if n['project'] else ''}{n['summary']}")
+                           for n in conversations.all_notes()], "No notes yet.")
+
+    def forget(self):
+        from core.knowledge import conversations
+        key = _chosen(self.list)
+        if key and self.sure(self.remove, key):
+            self.do(lambda: "Deleted." if conversations.remove(key) else "Not found.")
+
+
+class System(Page):
+    name = "System"
+
+    def build(self):
+        frame, box = card("This computer")
+        self.view = self.reader(box, "System status")
+        self.buttons(box, push("Check again", self.check))
+        self.box.addWidget(frame)
+        self._checked = False
+
+    def refresh(self):
+        if not self._checked:
+            self.check()
+
+    def check(self):
+        from actions.system_monitor import get_system_status
+        self._checked = True
+
+        def work():
+            status = get_system_status()
+            self.view.setPlainText("\n".join(f"{k.replace('_', ' ')}: {v}" for k, v in status.items() if v is not None))
+            return ""
+        try:
+            self.say(work())
+        except Exception as error:
+            self.say(f"That did not work: {error}")
+
+
+class Permissions(Page):
+    name = "Permissions"
+
+    def build(self):
+        from core.agents import registry
+        frame, box = card("What needs your yes")
+        box.addWidget(label("Deleting, sending, running programs, writing code, Git commits and pushes, and anything "
+                            "not on the safe list put a question on screen. Only its button allows it; nothing you "
+                            "say and nothing a page or file says can.", "hint"))
+        self.box.addWidget(frame)
+        frame, box = card("What each agent may use")
+        view = self.reader(box, "Agents and their tools")
+        view.setPlainText(registry.describe().replace(". Tools: ", ".\n    "))
+        view.setMinimumHeight(320)
+        self.box.addWidget(frame)
+
+
+class Settings(Page):
+    name = "Settings"
+
+    CHOICES = (
+        ("voice_barge_in", "Stop talking when I speak",
+         "Interrupt the spoken answer by talking. Works best with headphones or a quiet room."),
+        ("learn_habits", "Notice steps I repeat", "Only tool names are recorded, to offer saving a workflow."),
+        ("semantic_search", "Search my notes by meaning",
+         "Sends the text of notes to your AI provider to compare them. Off keeps search on this PC."),
+    )
+
+    def build(self):
+        frame, box = card("Assistant")
+        self.switches = {}
+        for key, title, hint in self.CHOICES:
+            switch = Switch(title, hint)
+            switch.toggled.connect(lambda on, key=key: self.save(key, on))
+            box.addWidget(switch)
+            self.switches[key] = switch
+        self.box.addWidget(frame)
+        frame, box = card("Notifications", "Shown on screen. They never do anything by themselves.")
+        self.notify = Switch("Show notifications", "Events about to start, tasks due and work that failed.")
+        self.notify.toggled.connect(lambda on: self.do(lambda: (notifications.configure(enabled=on), "")[1]))
+        box.addWidget(self.notify)
+        self.quiet_start, self.quiet_end = self.entry("Quiet from, HH:MM"), self.entry("Until, HH:MM")
+        box.addLayout(row(self.quiet_start, self.quiet_end, push("Save quiet hours", self.save_quiet)))
+        self.box.addWidget(frame)
+        frame, box = card("AI provider", "Which service answers, its model and key.")
+        self.buttons(box, push("Choose AI provider", self.workspace.open_provider, "primary"))
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from memory.config_manager import load_api_keys
+        config, options = load_api_keys(), notifications.settings()
+        for key, switch in self.switches.items():
+            self._set(switch, bool(config.get(key)))
+        self._set(self.notify, options["enabled"])
+        for edit, key in ((self.quiet_start, "quiet_start"), (self.quiet_end, "quiet_end")):
+            if not edit.hasFocus():
+                edit.setText(options[key])
+
+    def _set(self, switch, on):
+        switch.blockSignals(True)
+        switch.setChecked(on)
+        switch._knob = float(on)
+        switch.blockSignals(False)
+        switch.update()
+
+    def save(self, key, on):
+        from memory.config_manager import _patch_config
+        self.do(lambda: _patch_config(**{key: on}) or "")
+
+    def save_quiet(self):
+        self.do(lambda: notifications.configure(quiet_start=self.quiet_start.text(),
+                                                quiet_end=self.quiet_end.text()) and "Saved.")
+
+
+PAGES = (Activity, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
+
+
+class Workspace(Dialog):
+    def __init__(self, parent=None, open_memory=lambda: None, open_provider=lambda: None):
+        super().__init__(parent)
+        self.setWindowTitle("Workspace")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setStyleSheet(sheet() + _extra_sheet())
+        self.open_memory, self.open_provider = open_memory, open_provider
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.nav = QListWidget()
+        self.nav.setObjectName("nav")
+        self.nav.setAccessibleName("Areas")
+        self.nav.setFixedWidth(160)
+        self.stack = QStackedWidget()
+        self.pages = [page(self) for page in PAGES]
+        for page in self.pages:
+            self.nav.addItem(page.name)
+            self.stack.addWidget(page)
+        self.nav.currentRowChanged.connect(self._show)
+        layout.addWidget(self.nav)
+        layout.addWidget(self.stack, 1)
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self._tick)
+        self.clock.start(1000)
+        self.nav.setCurrentRow(0)
+        available = self.screen().availableGeometry() if self.screen() else None
+        self.resize(min(900, available.width() - 48) if available else 900,
+                    min(680, available.height() - 48) if available else 680)
+
+    def _show(self, number):
+        self.stack.setCurrentIndex(number)
+        self.pages[number].refresh()
+
+    def _tick(self):
+        page = self.stack.currentWidget()
+        if isinstance(page, (Activity, Documents)):  # what can change on its own
+            page.refresh()
+
+
+def open_workspace(window) -> Workspace:
+    """One workspace for the app; a second request brings it forward."""
+    for widget in QApplication.topLevelWidgets():
+        if isinstance(widget, Workspace) and widget.isVisible():
+            widget.raise_()
+            widget.activateWindow()
+            return widget
+    workspace = Workspace(window, open_memory=window._open_memory_panel, open_provider=window._open_provider)
+    workspace.show()
+    return workspace

@@ -37,7 +37,8 @@ def build_header(window):
     window._connection_lbl.hide()
     layout.addWidget(window._connection_lbl)
     layout.addStretch()
-    for text, icon, callback in (("Planner", "tick_list", window._open_planner),
+    for text, icon, callback in (("Workspace", "window", window._open_workspace),
+                                 ("Planner", "tick_list", window._open_planner),
                                  ("Memory", "bookmark", window._open_memory_panel)):
         layout.addWidget(PillButton(text, callback, icon, "quiet"))
     window._voice_btn = PillButton("Voice", window._toggle_voice_panel, "voice", "quiet")
