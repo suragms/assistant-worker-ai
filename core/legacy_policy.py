@@ -43,7 +43,7 @@ _SAFE = {
     "research": {"start", "history", "show", "export"},
     "background_tasks": {"status", "result", "cancel"},
     # Writing, running, git changes and undo each ask inside the tool, showing exactly what they will do.
-    "coding": {"inspect", "search", "errors", "dependencies", "task", "git_status", "git_diff", "review", "branch",
+    "coding": {"inspect", "search", "errors", "test", "dependencies", "task", "git_status", "git_diff", "review", "branch",
                "commit", "push", "pull_request", "undo_change"},
     # Each step an agent takes comes back through this gate on its own.
     "agent_team": {"run", "plan", "list"},
@@ -208,6 +208,8 @@ def _reasons_to_ask(name, operation, parameters):
         if name == "computer_control" and operation == "copy":
             return ["The assistant will read what is on the clipboard, which may be a password."]
         return []
+    if name == "workflows" and operation == "save" and parameters.get("every"):
+        return ["This will run by itself on a schedule while the app is open."]
     if name == "file_controller" and operation in ("create_file", "move", "copy", "rename"):
         from actions.file_controller import destination_of
         # A rename onto an existing name is refused by the tool itself.

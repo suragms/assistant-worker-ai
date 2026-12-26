@@ -23,7 +23,7 @@ AGENTS = {agent.name: agent for agent in (
     _agent("research", "Looks things up on the web and reports what sources say",
            research="start", web_search="", weather_report="", documents="search ask summarize read latest compare",
            write=""),
-    _agent("coding", "Inspects and changes code projects", coding="inspect search errors dependencies task git_status "
+    _agent("coding", "Inspects and changes code projects", coding="inspect search errors test dependencies task git_status "
            "git_diff review", write=""),
     _agent("browser", "Opens and reads web pages in the browser",
            browser_control="go_to search new_tab get_text get_url scroll back"),

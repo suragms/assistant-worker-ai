@@ -285,3 +285,19 @@ def test_only_known_coding_actions_run_without_the_gate_asking():
     for action in coding.TOOL["parameters"]["properties"]["action"]["enum"]:
         assert legacy_policy._reasons_to_ask("coding", action, {}) is None
     assert legacy_policy._reasons_to_ask("coding", "reset", {}) == []
+
+
+def test_running_the_tests_asks_first_and_says_where_they_fail(project):
+    before = (confirm._show_cb, confirm._hide_cb, confirm._log_cb, confirm._done_cb, confirm._pending)
+    shown, outcome, ended = [], [], threading.Event()
+    confirm.bind(lambda title, detail: shown.append(detail), lambda: None)
+    confirm._pending = None
+    try:
+        said = coding.handle({"action": "test", "folder": str(project)})
+        assert said.startswith("[CONFIRMATION_PENDING]") and "pytest" in shown[0]
+        confirm.follow(lambda result: (outcome.append(result), ended.set()), ended.set)
+        confirm.resolve(True)
+        assert ended.wait(60)
+    finally:
+        confirm._show_cb, confirm._hide_cb, confirm._log_cb, confirm._done_cb, confirm._pending = before
+    assert "Tests FAILED" in outcome[0] and "Where the errors point" in outcome[0] and "test_price.py" in outcome[0]

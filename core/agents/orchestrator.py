@@ -24,6 +24,8 @@ MAX_STEPS = 8
 ANSWER_SECONDS = 180.0
 _TEXT_FIELDS = {"content", "text", "query", "question", "instruction", "message", "body", "description", "notes",
                 "subject", "title"}
+# These read their text as what to do, so nothing an earlier step found may be put into it.
+_NO_REFERENCES = {"computer_settings", "desktop_agent", "desktop_control", "open_app", "browser_control", "coding"}
 _REFERENCE = re.compile(r"\{\{\s*(s\d+)\s*\}\}")
 _FAILED = re.compile(r"^(Tool '.+' failed|Action '.+' is not available|Stopped\b|Not done:|Unknown action)")
 
@@ -105,7 +107,7 @@ def review(steps: list) -> list:
             problems.append(f"{step.id}: the {step.agent or 'unnamed'} agent may not use {what}")
         for key, value in step.parameters.items():
             references = _REFERENCE.findall(json.dumps(value, default=str))
-            if references and key not in _TEXT_FIELDS:
+            if references and (key not in _TEXT_FIELDS or step.tool in _NO_REFERENCES):
                 problems.append(f"{step.id}: an earlier result may not decide “{key}”")
             unknown = [r for r in references if r not in seen]
             if unknown:
@@ -130,15 +132,15 @@ def _filled(parameters: dict, results: dict) -> tuple:
 
 def _wait_for_user(job, said: str) -> tuple:
     """(allowed, result) for a tool that put a question on screen."""
-    done, outcome = threading.Event(), {}
-    key = confirm.follow(lambda result: (outcome.update(result=result), done.set()), done.set)
+    done, allowed, outcome = threading.Event(), threading.Event(), {}
+    key = confirm.follow(lambda result: (outcome.update(result=result), done.set()), done.set, allowed.set)
     if not key:
         return False, "The question was answered before it could be followed; check the activity log."
     job.waiting(True)
     try:
         waited = 0.0
         while not done.wait(0.1):
-            waited += 0.1
+            waited += 0 if allowed.is_set() else 0.1  # once allowed, it may take as long as it takes
             if job.cancelled() or waited > ANSWER_SECONDS:
                 confirm.withdraw(key)
                 job.check()

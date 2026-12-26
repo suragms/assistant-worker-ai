@@ -16,7 +16,7 @@ TEMPLATES = {
     "check the current project": {
         "description": "Open the current project and look at its latest errors",
         "steps": [_step("coding", "Look over the project", action="inspect"),
-                  _step("coding", "Run its tests and read the errors", action="errors"),
+                  _step("coding", "Run its tests, after you allow it, and read the errors", action="test"),
                   _step("write", "Say what is wrong", needs=["s2"], instruction=(
                       "Explain the latest errors and the likely cause:\n{{s1}}\n{{s2}}"))],
     },

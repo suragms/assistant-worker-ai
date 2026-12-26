@@ -34,6 +34,19 @@ def handle(parameters: dict, player=None) -> str:
             found = repo.around_errors(text)
             return "\n\n".join(f"{f}, line {n}:\n{snippet}" for f, n, snippet in found) \
                 or "The message does not point at a file in this project."
+        if action == "test":
+            command = repo.test_command()
+            if not command:
+                return Failed("No usual way of running this project's tests was found.")
+
+            def run():
+                passed, output = engine.run_tests(repo, command)
+                places = "\n\n".join(f"{f}, line {n}:\n{s}" for f, n, s in repo.around_errors(output)[:4])
+                report = f"Tests {'passed' if passed else 'FAILED'}.\n{output[-4000:]}"
+                return report + (f"\n\nWhere the errors point:\n{places}" if places else "")
+
+            return confirm.request("coding_test", "Run the project's tests",
+                                   f"{repo.root}\n\n{' '.join(command)}\n\nThis runs the project's own code.", run)
         if action == "dependencies":
             return repo.dependencies()
         if action == "task":
@@ -113,7 +126,7 @@ TOOL = {
     "parameters": {
         "type": "OBJECT",
         "properties": {
-            "action": {"type": "STRING", "enum": ["inspect", "search", "errors", "dependencies", "task", "git_status",
+            "action": {"type": "STRING", "enum": ["inspect", "search", "errors", "test", "dependencies", "task", "git_status",
                                                   "git_diff", "review", "branch", "commit", "push", "pull_request",
                                                   "undo_change"]},
             "folder": {"type": "STRING", "description": "The project's folder, or its saved name; empty for the current project"},

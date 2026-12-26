@@ -105,7 +105,7 @@ def watch(key: str, allowed=None, declined=None) -> bool:
         return True
 
 
-def follow(finished, declined) -> str:
+def follow(finished, declined, allowed=None) -> str:
     """For work that waits on the question now on screen: it takes the answer itself.
 
     `finished(result)` hears what the allowed action did, `declined()` that it was not
@@ -114,6 +114,7 @@ def follow(finished, declined) -> str:
         if _pending is None:
             return ""
         _pending.finished, _pending.declined, _pending.report = finished, declined, False
+        _pending.allowed = allowed
         return _pending.key
 
 

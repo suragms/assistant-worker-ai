@@ -73,6 +73,8 @@ def test_every_agents_tools_exist():
     (step("nobody", "write"), "nobody agent"),
     (step("files", "file_controller", action="read", path="{{s1}}"), "may not decide “path”"),
     (step("planning", "write", instruction="{{s2}}"), "before it has run"),
+    (step("desktop", "computer_settings", description="{{s1}}"), "may not decide"),
+    (step("coding", "coding", action="task", text="{{s1}}"), "may not decide"),
     (step("files", "file_controller", needs=["s5"], action="list"), "does not come before"),
 ])
 def test_a_plan_outside_the_rules_does_not_run_at_all(bad, said):
@@ -145,6 +147,16 @@ def test_what_the_app_refuses_is_not_counted_as_done(monkeypatch):
         "desktop_control", {"action": "task"}, lambda: "ran"))
     job, _ = start("g", [step("files", "file_controller", action="list")])
     assert done(job).state == "failed" and "disabled" in job.data["steps"][0]["error"]["message"]
+
+
+def test_an_allowed_action_may_take_longer_than_the_wait_for_an_answer(screen, monkeypatch):
+    monkeypatch.setattr(orchestrator, "ANSWER_SECONDS", 0.3)
+    monkeypatch.setattr(orchestrator, "_tool_runner",
+                        lambda name, args: confirm.request("k", "Slow", "d", lambda: time.sleep(.8) or "slow result"))
+    job, _ = start("g", [step("files", "file_controller", action="list")])
+    assert wait_until(lambda: confirm.pending_title())
+    confirm.resolve(True)
+    assert done(job).state == "done" and job.data["steps"][0]["output"] == "slow result"
 
 
 def test_cancelling_takes_the_question_off_the_screen(screen, monkeypatch):

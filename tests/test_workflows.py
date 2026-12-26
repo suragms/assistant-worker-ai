@@ -214,3 +214,5 @@ def test_actions_save_schedule_and_delete():
     assert "No single workflow" in workflows.handle({"action": "show", "name": "zzz"})
     assert legacy_policy._reasons_to_ask("workflows", "delete", {}) is not None
     assert legacy_policy._reasons_to_ask("workflows", "run", {}) is None
+    assert legacy_policy._reasons_to_ask("workflows", "save", {"template": "x"}) is None
+    assert "schedule" in legacy_policy._reasons_to_ask("workflows", "save", {"every": "day", "at": "09:00"})[0]
