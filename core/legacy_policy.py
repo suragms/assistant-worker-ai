@@ -42,6 +42,9 @@ _SAFE = {
     # Web reading only, into a report of its own.
     "research": {"start", "history", "show", "export"},
     "background_tasks": {"status", "result", "cancel"},
+    # Writing, running, git changes and undo each ask inside the tool, showing exactly what they will do.
+    "coding": {"inspect", "search", "errors", "dependencies", "task", "git_status", "git_diff", "review", "branch",
+               "commit", "push", "pull_request", "undo_change"},
 }
 
 # computer_settings: what types, sends a key or closes a program asks. Restart,
