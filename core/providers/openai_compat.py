@@ -51,7 +51,7 @@ class OpenAI:
 
     def complete(self, system: str, messages: list, tools: list) -> Reply:
         data = post_json(f"{self.url}/v1/chat/completions",
-                         {"model": self.model, "tools": _functions(tools),
+                         {"model": self.model, **({"tools": _functions(tools)} if tools else {}),
                           "messages": [{"role": "system", "content": system}, *messages]},
                          {"Authorization": f"Bearer {self.key}"} if self.key else {}, timeout=self.timeout)
         try:
@@ -90,7 +90,8 @@ class Ollama:
 
     def complete(self, system: str, messages: list, tools: list) -> Reply:
         data = post_json(f"{self.url}/api/chat",
-                         {"model": self.model, "stream": False, "tools": _functions(tools),
+                         {"model": self.model, "stream": False,
+                          **({"tools": _functions(tools)} if tools else {}),
                           "messages": [{"role": "system", "content": system}, *messages]},
                          timeout=self.timeout)
         message = data.get("message")

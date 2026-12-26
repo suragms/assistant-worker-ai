@@ -56,6 +56,7 @@ class _Pending:
     at:      float
     allowed:  Optional[Callable[[], None]] = None
     declined: Optional[Callable[[], None]] = None
+    report: bool = True  # False: whoever asked takes the answer itself, and the model is not told
 
 
 _pending: Optional[_Pending] = None
@@ -117,7 +118,8 @@ def withdraw(key: str) -> None:
         resolve(False)
 
 
-def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
+def request(key: str, title: str, detail: str, run: Callable[[], str], *, report: bool = True,
+            declined: Optional[Callable[[], None]] = None) -> str:
     """Park an irreversible action behind the on-screen gate.
 
     Returns the sentence the tool should hand back to the model — phrased as an
@@ -135,8 +137,8 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     with _lock:
         if _pending is not None and time.monotonic() - _pending.at <= TIMEOUT_SECONDS:
             return "A confirmation is already waiting. Allow or cancel it before requesting another action."
-        old, _pending = _pending, _Pending(key=key, title=title, detail=detail,
-                                           run=run, at=time.monotonic())
+        old, _pending = _pending, _Pending(key=key, title=title, detail=detail, run=run,
+                                           at=time.monotonic(), declined=declined, report=report)
     if old:
         _record("expired", old.title)
         _tell(old.declined)  # it ran out without an answer
@@ -200,7 +202,7 @@ def resolve(accepted: bool) -> None:
             result = f"It failed: {e}"
             _record("failed", p.title)
             _log(f"ERR: {p.title} failed — {e}")
-        if _done_cb:
+        if _done_cb and p.report:
             try:
                 _done_cb(p.title, result)
             except Exception as e:

@@ -33,9 +33,10 @@ class Claude:
     def complete(self, system: str, messages: list, tools: list) -> Reply:
         """Call the model once and append its turn to `messages`."""
         headers = self.headers()
-        body = {"model": self.model, "max_tokens": 16000, "system": system, "messages": messages,
-                "tools": [{"name": t["name"], "description": t.get("description", ""),
-                           "input_schema": parameters_of(t)} for t in tools]}
+        body = {"model": self.model, "max_tokens": 16000, "system": system, "messages": messages}
+        if tools:
+            body["tools"] = [{"name": t["name"], "description": t.get("description", ""),
+                              "input_schema": parameters_of(t)} for t in tools]
         if self.model.startswith(_FALLBACK_MODELS):
             headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
             body["fallbacks"] = "default"
