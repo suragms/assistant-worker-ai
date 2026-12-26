@@ -46,13 +46,13 @@ def find(title: str) -> dict:
     return _match(all_goals(), title, "title", "goal")
 
 
-def add(title: str, due: str = "", project: str = "", milestones=()) -> dict:
+def add(title: str, due: str = "", project: str = "", milestones: list | tuple = ()) -> dict:
     if due:
         try:
             due = date.fromisoformat(str(due)).isoformat()
         except ValueError:
             raise GoalError("Give the date as YYYY-MM-DD.") from None
-    goal = {"title": _clean(title), "due": due or "", "project": " ".join(str(project or "").split())[:80],
+    goal: dict = {"title": _clean(title), "due": due or "", "project": " ".join(str(project or "").split())[:80],
             "created": date.today().isoformat(),
             "milestones": [{"text": _clean(m), "done": ""} for m in list(milestones)[:MAX_MILESTONES]]}
     with safe_store.lock:

@@ -64,6 +64,9 @@ def planner(parameters: dict, player=None) -> str:
         if action in ("complete_task", "reopen_task"):
             done = action == "complete_task"
             return set_done(store.find("tasks", text, among=lambda t: bool(t.get("done")) != done)["id"], done)
+        if action == "set_due":
+            task = store.set_due(store.find("tasks", text)["id"], value("due"))
+            return "Changed: " + store.say_task(task) + "."
         if action == "delete_task":
             return delete_item("tasks", store.find("tasks", text)["id"])
         if action == "add_note":
@@ -85,11 +88,11 @@ TOOL = {
                    "\"what's my day?\" (today's reminders, open tasks and weather). For something that must "
                    "alert the user at a time, use reminder instead. If it asks which item was meant, ask the user.",
     "parameters": {"type": "OBJECT", "properties": {
-        "action": {"type": "STRING", "enum": ["add_task", "list_tasks", "complete_task", "reopen_task",
+        "action": {"type": "STRING", "enum": ["add_task", "list_tasks", "complete_task", "reopen_task", "set_due",
                                               "delete_task", "add_note", "list_notes", "delete_note", "briefing"]},
         "text": {"type": "STRING", "description": "The task or note to add; or words from an existing one, or its "
                                                   "number. For list_notes: optional words to search for."},
-        "due": {"type": "STRING", "description": "add_task only: optional due date, YYYY-MM-DD"},
+        "due": {"type": "STRING", "description": "For add_task and set_due: the due date, YYYY-MM-DD"},
         "city": {"type": "STRING", "description": "briefing only: a city other than the saved home city"}},
         "required": ["action"]},
     "handler": planner,
