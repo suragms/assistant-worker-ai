@@ -47,7 +47,7 @@ Test-first, each ending in a commit with the suite passing.
 
 1. Framework: `tests/test_integrations.py`.
 2. Connectors, checked against the published API descriptions: `tests/test_connectors.py`.
-3. Workflow engine and agents: `tests/test_execution.py`.
+3. Workflow engine and agents: `tests/test_workflow_recovery.py`.
 4. Productivity: `tests/test_productivity.py`.
 5. Workspace pages: `tests/test_workspace.py`, pictures checked by eye.
 6. Security tests, build, documentation, report.
