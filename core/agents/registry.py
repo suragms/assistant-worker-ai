@@ -28,7 +28,7 @@ AGENTS = {agent.name: agent for agent in (
     _agent("browser", "Opens and reads web pages in the browser",
            browser_control="go_to search new_tab get_text get_url scroll back"),
     _agent("desktop", "Opens apps and changes computer settings", open_app="",
-           computer_settings="", desktop_agent="observe plan"),
+           computer_settings="", desktop_agent="observe plan", desktop_control="windows list"),
     _agent("files", "Finds, reads and organises files", file_controller="list find info read largest disk_usage "
            "create_file create_folder move copy rename", documents="latest add list", organize_downloads=""),
     _agent("email", "Drafts email; it never sends it", email_draft="draft read", write=""),

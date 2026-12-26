@@ -116,7 +116,7 @@ from memory.config_manager     import (
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
     get_wake_word_enabled, save_wake_word_enabled, get_input_device, get_output_device,
-    get_tts_volume, get_voice_mode, save_voice_mode,
+    get_tts_volume, get_voice_mode, save_voice_mode, load_api_keys,
 )
 from core.offline_fallback        import OfflineFallbackManager
 from core.providers import history as chat_history
@@ -1173,6 +1173,34 @@ class AssistantWorkerLive:
             self._turn_done_event.clear()
         self.ui.write_log("SYS: Interrupted — listening...")
 
+    def _listen_for_barge_in(self, block) -> None:
+        """Called from the microphone thread while the assistant is talking."""
+        now = time.monotonic()
+        if now - getattr(self, "_barge_checked", -10.0) > 2.0:  # the setting can change while running
+            self._barge_checked, self._barge_on = now, bool(load_api_keys().get("voice_barge_in"))
+        if not self._barge_on:
+            return
+        try:
+            voice = self._echo.is_user_speech(block, SEND_SAMPLE_RATE, _pcm_level(block))
+        except Exception:
+            voice = False
+        # Before anything has been played there is no echo to tell a voice apart from.
+        self._barge_blocks = getattr(self, "_barge_blocks", 0) + 1 if voice and self._echo._hist else 0
+        if self._barge_blocks >= self._echo.required_blocks:
+            self._barge_blocks = 0
+            if self._loop:
+                self._loop.call_soon_threadsafe(self._stop_talking)
+
+    def _stop_talking(self) -> None:
+        """The user spoke over the answer: stop saying it. Work in progress carries on."""
+        batch = self._tool_batch
+        self._interrupted = self._reply_open or (batch is not None and not batch.done())
+        self._cut_speech()
+        self.set_speaking(False)
+        if self._turn_done_event:
+            self._turn_done_event.clear()
+        self.ui.write_log("SYS: You spoke, so I stopped talking.")
+
     def _cut_speech(self) -> None:
         """Drop the audio that is still waiting to be played."""
         q = self.audio_in_queue
@@ -1713,15 +1741,12 @@ class AssistantWorkerLive:
             # the echo of what we are playing right now", sustained long enough
             # that a cough or a keystroke cannot trigger it.
             if assistant_worker_speaking:
-                # Nothing is streamed while Assistant Worker talks.
-                #
-                # Interrupting by voice used to live here: `EchoGuard` can pick a
-                # user out from under our own echo, and `core/echo.py` still does
-                # that for the tail below. Re-enabling is small — classify each
-                # block here and call interrupt() after `required_blocks` of
-                # agreement — but it depends on the listener's room, so it stays
-                # out until it can be tried on real hardware.
+                # Nothing is streamed while Assistant Worker talks. Interrupting by
+                # voice is off unless the user switches it on: how well its own echo
+                # can be told from a voice depends on the room.
+                self._listen_for_barge_in(indata)
                 return
+            self._barge_blocks = 0
 
             # ── Echo tail ────────────────────────────────────────────────────
             # The speaking flag has dropped but the speakers have not finished.

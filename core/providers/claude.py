@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import base64
+import json
 
-from core.providers.base import REPLY_SECONDS, ProviderError, Reply, ToolCall, parameters_of, post_json
+from core.providers.base import (REPLY_SECONDS, ProviderError, Reply, ToolCall, parameters_of, post_json,
+                                 stream_json)
 
 URL = "https://api.anthropic.com/v1/messages"
 MODELS_URL = "https://api.anthropic.com/v1/models"
@@ -30,7 +32,46 @@ class Claude:
         content.append({"type": "text", "text": text})
         return {"role": "user", "content": content}
 
-    def complete(self, system: str, messages: list, tools: list) -> Reply:
+    def _streamed(self, body: dict, headers: dict, on_text) -> dict:
+        """The events of a streamed reply, put together in the form of an unstreamed one.
+
+        Every block is rebuilt as it arrived, thinking and its signature included, because the
+        next request replays them."""
+        data, blocks, arguments, ended = {"content": []}, {}, {}, False
+        for event in stream_json(URL, {**body, "stream": True}, headers, timeout=self.timeout):
+            kind, index = event.get("type"), event.get("index")
+            if kind == "message_start":
+                data["model"] = (event.get("message") or {}).get("model")
+            elif kind == "content_block_start":
+                blocks[index] = dict(event.get("content_block") or {})
+            elif kind == "content_block_delta" and index in blocks:
+                delta, block = event.get("delta") or {}, blocks[index]
+                if delta.get("type") == "text_delta":
+                    block["text"] = block.get("text", "") + delta.get("text", "")
+                    on_text(delta.get("text", ""))
+                elif delta.get("type") == "input_json_delta":
+                    arguments[index] = arguments.get(index, "") + delta.get("partial_json", "")
+                elif delta.get("type") == "thinking_delta":
+                    block["thinking"] = block.get("thinking", "") + delta.get("thinking", "")
+                elif delta.get("type") == "signature_delta":
+                    block["signature"] = block.get("signature", "") + delta.get("signature", "")
+            elif kind == "message_delta":
+                data["stop_reason"] = (event.get("delta") or {}).get("stop_reason") or data.get("stop_reason")
+            elif kind == "message_stop":
+                ended = True
+            elif kind == "error":
+                raise ProviderError("Claude reported an error part way through; nothing was run.")
+        if not ended:
+            raise ProviderError("The reply was cut off before it finished; nothing was run.")
+        for index, text in arguments.items():
+            try:
+                blocks[index]["input"] = json.loads(text) if text else {}
+            except ValueError:
+                raise ProviderError("Claude sent unreadable arguments; nothing was run.") from None
+        data["content"] = [blocks[i] for i in sorted(blocks)]
+        return data
+
+    def complete(self, system: str, messages: list, tools: list, on_text=None) -> Reply:
         """Call the model once and append its turn to `messages`."""
         headers = self.headers()
         body = {"model": self.model, "max_tokens": 16000, "system": system, "messages": messages}
@@ -40,7 +81,8 @@ class Claude:
         if self.model.startswith(_FALLBACK_MODELS):
             headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
             body["fallbacks"] = "default"
-        data = post_json(URL, body, headers, timeout=self.timeout)
+        data = self._streamed(body, headers, on_text) if on_text \
+            else post_json(URL, body, headers, timeout=self.timeout)
         stop, content = data.get("stop_reason"), data.get("content") or []
         if stop == "refusal":
             raise ProviderError("Claude declined this request.")

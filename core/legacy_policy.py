@@ -33,7 +33,7 @@ _SAFE = {
     "browser_control": {"go_to", "search", "new_tab", "list_browsers", "switch", "scroll", "get_text",
                         "get_url", "back", "forward", "reload", "close_tab", "close", "close_all"},
     "code_helper": {"explain", "write", "build"},  # build asks by itself before it runs what it wrote
-    "desktop_control": {"list", "stats", "wallpaper", "wallpaper_url"},
+    "desktop_control": {"list", "stats", "wallpaper", "wallpaper_url", "windows"},
     "game_updater": {"update", "install", "list", "download_status", "schedule_status", "cancel_schedule"},
     "projects": {"list", "add", "use", "search", "conversations"},
     # Reading and reporting. An export always makes a new file and never replaces one.

@@ -7,6 +7,7 @@ through the same tools and confirmations as Gemini's.
 from __future__ import annotations
 
 import ipaddress
+import json
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
@@ -129,6 +130,33 @@ def _call(method, url: str, headers: dict | None, timeout: float, **body) -> dic
         return response.json()
     except ValueError:
         raise ProviderError(f"{host} sent a reply that is not JSON.") from None
+
+
+def stream_json(url: str, body: dict, headers: dict | None = None, timeout: float = 120):
+    """The JSON objects of a streamed answer, as server-sent events or one object a line.
+
+    `timeout` is the longest wait between two pieces."""
+    host = urlparse(url).netloc
+    try:
+        response = requests.post(url, headers=headers or {}, json=body, stream=True, allow_redirects=False,
+                                 timeout=(CONNECT_SECONDS, timeout))
+        with response:
+            if response.status_code != 200:
+                raise _failure(host, response)
+            for raw in response.iter_lines():
+                line = raw.decode("utf-8", "replace").strip()
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                if not line.startswith("{"):
+                    continue  # event names, comments, blank lines and the closing [DONE]
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    raise ProviderError(f"{host} sent a piece of a reply that is not JSON.") from None
+    except requests.ReadTimeout:
+        raise ProviderError(f"{host} stopped answering for {timeout:.0f} seconds.", "timeout") from None
+    except requests.RequestException as exc:
+        raise ProviderError(f"Lost the connection to {host} ({type(exc).__name__}).", "network") from None
 
 
 def post_json(url: str, body: dict, headers: dict | None = None, timeout: float = 120) -> dict:

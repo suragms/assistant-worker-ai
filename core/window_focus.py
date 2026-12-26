@@ -31,6 +31,7 @@ def _api():
 
     return SimpleNamespace(
         foreground=win32gui.GetForegroundWindow,
+        top=lambda: win32gui.GetTopWindow(0),
         below=lambda hwnd: win32gui.GetWindow(hwnd, 2),  # GW_HWNDNEXT
         visible=win32gui.IsWindowVisible,
         minimized=win32gui.IsIconic,
@@ -65,6 +66,26 @@ def target() -> int | None:
     except Exception:  # a window can close while it is being looked at
         pass
     return None
+
+
+def open_windows(limit: int = 30) -> list | None:
+    """(title, minimized) for each app window, the frontmost first; None where this cannot be told."""
+    api = _api()
+    if api is None:
+        return None
+    found, hwnd = [], api.top()
+    for _ in range(2000):
+        if not hwnd or len(found) >= limit:
+            break
+        try:
+            title = api.title(hwnd)
+            if (title and api.visible(hwnd) and api.process(hwnd) != os.getpid()
+                    and api.class_name(hwnd) not in _SHELL and not api.tool_window(hwnd) and not api.cloaked(hwnd)):
+                found.append((title, bool(api.minimized(hwnd))))
+            hwnd = api.below(hwnd)
+        except Exception:  # a window can close while it is being looked at
+            break
+    return found
 
 
 def restore(hwnd: int | None) -> bool:

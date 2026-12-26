@@ -61,7 +61,8 @@ class ChatAgent:
 
     async def ask(self, provider, text: str, tools: list, *, name="Assistant",
                   image: bytes | None = None, max_turns: int = 40, context: str = "",
-                  keep: str | None = None) -> str:
+                  keep: str | None = None, on_text=None) -> str:
+        """`on_text(piece)` hears the reply as it is written, from a worker thread."""
         if self.busy:
             raise ProviderError("Still working on the last request. Say \"stop\" to cancel it.")
         self.busy = True
@@ -75,7 +76,7 @@ class ChatAgent:
                 self._signature = signature
             start = len(self.messages)
             try:
-                reply = await self._turn(provider, text, tools, name, image, context)
+                reply = await self._turn(provider, text, tools, name, image, context, on_text)
             except BaseException:
                 del self.messages[start:]  # never keep a tool call without its result
                 raise
@@ -90,13 +91,13 @@ class ChatAgent:
         finally:
             self.busy = False
 
-    async def _turn(self, provider, text, tools, name, image, context):
+    async def _turn(self, provider, text, tools, name, image, context, on_text=None):
         system = SYSTEM.format(name=name) + (f"\n\n{context}" if context else "")
         offered = {t["name"] for t in tools}
         self.messages.append(provider.user_message(text, image))
         told = ""
         for _ in range(MAX_ROUNDS):
-            reply = await self._complete(provider, system, tools)
+            reply = await self._complete(provider, system, tools, on_text)
             self._stop_check()
             note = getattr(reply, "note", "")
             if note and note != told:
@@ -122,16 +123,25 @@ class ChatAgent:
             provider.add_results(self.messages, results)
         raise ProviderError("Stopped after too many steps. Ask for a smaller task.")
 
-    async def _complete(self, provider, system, tools):
+    async def _complete(self, provider, system, tools, on_text=None):
         """One call to the model: tried again when that can help, given up at once on Stop."""
+        said = []
+
+        def heard(piece):
+            self._stop_check()  # a stopped request is closed, not read to the end
+            said.append(piece)
+            on_text(piece)
+
+        extra = (heard,) if on_text else ()
         for attempt in range(TRIES):
             self._stop_check()
             messages = list(self.messages)  # a request that is given up must not write into the history later
             try:
-                reply = await self._unless_stopped(asyncio.to_thread(provider.complete, system, messages, tools))
+                reply = await self._unless_stopped(
+                    asyncio.to_thread(provider.complete, system, messages, tools, *extra))
             except ProviderError as error:
                 wait = BACKOFF[min(attempt, len(BACKOFF) - 1)] if error.retry_after is None else error.retry_after
-                if not error.retryable or attempt == TRIES - 1:
+                if said or not error.retryable or attempt == TRIES - 1:  # never say the same thing twice
                     raise
                 if wait > MAX_WAIT:
                     minutes = max(1, round(wait / 60))

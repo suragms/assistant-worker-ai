@@ -317,7 +317,7 @@ def desktop_control(
     """
     parameters:
         action : wallpaper | wallpaper_url | current_wallpaper |
-                 organize  | clean | list | stats
+                 organize  | clean | list | stats | windows
         path   : image path for 'wallpaper'
         url    : https image URL for 'wallpaper_url'
         mode   : 'by_type' or 'by_date' for 'organize'
@@ -350,6 +350,14 @@ def desktop_control(
         elif action == "list":
             return list_desktop()
 
+        elif action == "windows":
+            from core import window_focus
+            found = window_focus.open_windows()
+            if found is None:
+                return "Open windows can only be listed on Windows."
+            return "\n".join(f"{title}{' (minimized)' if small else ''}" for title, small in found) \
+                or "No app windows are open."
+
         elif action == "stats":
             return get_desktop_stats()
 
@@ -367,13 +375,13 @@ def desktop_control(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "desktop_control",
-    "description": "Controls the desktop: wallpaper, organize, clean, list, stats.",
+    "description": "Controls the desktop: wallpaper, organize, clean, list, stats, and which app windows are open.",
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "wallpaper | wallpaper_url | organize | clean | list | stats"
+                "description": "wallpaper | wallpaper_url | organize | clean | list | stats | windows"
             },
             "path": {
                 "type": "STRING",
