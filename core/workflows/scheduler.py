@@ -5,10 +5,13 @@ app is back; older ones are skipped, never piled up.
 """
 from __future__ import annotations
 
+import shutil
 import threading
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from core import calendar, jobs, notifications, planner, productivity
+from core import calendar, diagnostics, jobs, notifications, planner, productivity
+from core.paths import USER_DATA_DIR
 from core.agents import checkpoint
 from core.knowledge import habits
 from core.workflows import run, store
@@ -101,12 +104,27 @@ def mention_unfinished(now: datetime) -> None:
             return
 
 
+LOW_DISK = 1024**3
+
+
+def health(now: datetime) -> None:
+    """Trouble the user would otherwise find out about the hard way. Each is said once in a while."""
+    free = shutil.disk_usage(USER_DATA_DIR if USER_DATA_DIR.exists() else Path.home()).free
+    if free < LOW_DISK:
+        notifications.notify("Low disk space", f"{free / 2**20:.0f} MB left. Saving may start to fail.",
+                             key="health:disk", now=now)
+    if diagnostics.last_session_unclean:
+        notifications.notify("The app did not close properly", "Workspace → System shows what was recorded.",
+                             key="health:unclean", now=now)
+
+
 def tick(now: datetime | None = None) -> None:
     now = now or datetime.now()
     run_due(now)
     mention(now)
     watch_accounts(now)
     mention_unfinished(now)
+    health(now)
     notifications.flush(now)
     habit = habits.idle_habit()
     if habit:

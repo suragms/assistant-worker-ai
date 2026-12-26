@@ -210,6 +210,87 @@ class Activity(Page):
         self.do(lambda: "Stopping it." if jobs.get_manager().cancel(job_id) else "It is not running.")
 
 
+class Intelligence(Page):
+    name = "Intelligence"
+
+    def build(self):
+        frame, box = card("Preferences", "Used only after you approve them here. They never override the questions "
+                                         "that need your permission.")
+        self.wishes = self.listing(box, "Preferences", 120)
+        self.approve = push("Approve", lambda: self.decide("approve"), "primary")
+        self.reject = push("Reject", lambda: self.decide("reject"))
+        self.drop = push("Remove", self.remove, "danger")
+        self.buttons(box, self.approve, self.reject, self.drop)
+        self.box.addWidget(frame)
+        frame, box = card("Feedback", "Kept on this PC. It does not train any model.")
+        self.note = self.entry("What went well or badly?")
+        box.addWidget(self.note)
+        self.good = push("This was good", lambda: self.tell_us(1))
+        self.bad = push("This was wrong", lambda: self.tell_us(-1))
+        self.buttons(box, self.good, self.bad)
+        self.said = self.listing(box, "Recent feedback", 100)
+        self.box.addWidget(frame)
+        frame, box = card("Agents", "What each may do, how its steps have ended, and which is working now.")
+        self.agents = self.listing(box, "Agents", 200)
+        self.box.addWidget(frame)
+        frame, box = card("Recent notifications", "Which kinds are shown is chosen under Settings.")
+        self.alerts = self.listing(box, "Recent notifications", 100)
+        self.box.addWidget(frame)
+        frame, box = card("Memory and provider")
+        self.summary = label("", "hint")
+        self.summary.setWordWrap(True)
+        box.addWidget(self.summary)
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core import feedback
+        from core.agents import registry
+        from core.providers import describe
+        from memory import memory_manager
+        from memory.config_manager import load_api_keys
+        state = {"pending": "waiting for you", "approved": "in use", "rejected": "rejected"}
+        _items(self.wishes, [(p["id"], f"{p['text']} — {state[p['status']]}" +
+                              (f", asked {p['times']} times" if p["times"] > 1 else ""))
+                             for p in reversed(feedback.preferences())], "No preference has been suggested.")
+        _items(self.said, [(f["id"], f"{f['at'][:10]}  {f['kind']}: {f['text']}") for f in feedback.history()[:20]],
+               "No feedback yet.")
+        ended = feedback.outcomes()
+        working = {step["agent"] for job in jobs.get_manager().running() for step in job.data.get("steps", [])
+                   if step["status"] == "running"}
+        _items(self.agents, [(a.name, f"{a.name}{' (working now)' if a.name in working else ''}: {a.does}" + (
+            f" — {ended[a.name]['done']} done, {ended[a.name]['failed']} failed" if a.name in ended else ""))
+            for a in registry.AGENTS.values()], "")
+        _items(self.alerts, [(n["at"], f"{n['at'][5:16].replace('T', ' ')}  {n['title']}: {n['text']}")
+                             for n in reversed(notifications.history()[-20:])], "Nothing has been said yet.")
+        facts = memory_manager.all_entries_for_ui()
+        guesses = sum(f["source"] == "inferred" for f in facts)
+        self.summary.setText(f"{len(facts)} facts remembered, {guesses} of them unconfirmed guesses. "
+                             f"AI provider: {' · '.join(describe(load_api_keys()))}.")
+
+    def decide(self, what: str):
+        from core import feedback
+        key = _chosen(self.wishes)
+        if key:
+            self.do(lambda: (getattr(feedback, what)(key), "Saved.")[1])
+
+    def remove(self):
+        from core import feedback
+        key = _chosen(self.wishes)
+        if key and self.sure(self.drop, key):
+            self.do(lambda: "Removed." if feedback.remove(key) else "Not found.")
+
+    def tell_us(self, rating: int):
+        from core import feedback
+        text = self.note.text().strip()
+        if not text:
+            self.say("Write a few words first.")
+        elif feedback.record(text, rating):
+            self.note.clear()
+            self.do(lambda: "Thank you. It is kept on this PC.")
+        else:
+            self.say("Not kept: it looks like a password, key or card number.")
+
+
 class Research(Page):
     name = "Research"
 
@@ -505,6 +586,13 @@ class Settings(Page):
                                                         "about to start. This reads from the connected services.")
         self.watch.toggled.connect(lambda on: self.do(lambda: (notifications.configure(watch_accounts=on), "")[1]))
         box.addWidget(self.watch)
+        self.kinds = {}
+        for kind, what in notifications.KINDS.items():
+            switch = Switch(what, "")
+            switch.toggled.connect(lambda on, kind=kind: self.do(
+                lambda: (notifications.configure(kind=kind, on=on), "")[1]))
+            box.addWidget(switch)
+            self.kinds[kind] = switch
         self.quiet_start, self.quiet_end = self.entry("Quiet from, HH:MM"), self.entry("Until, HH:MM")
         box.addLayout(row(self.quiet_start, self.quiet_end, push("Save quiet hours", self.save_quiet)))
         self.box.addWidget(frame)
@@ -519,6 +607,8 @@ class Settings(Page):
             self._set(switch, bool(config.get(key)))
         self._set(self.notify, options["enabled"])
         self._set(self.watch, options["watch_accounts"])
+        for kind, switch in self.kinds.items():
+            self._set(switch, kind not in options["muted"])
         for edit, key in ((self.quiet_start, "quiet_start"), (self.quiet_end, "quiet_end")):
             if not edit.hasFocus():
                 edit.setText(options[key])
@@ -540,7 +630,7 @@ class Settings(Page):
 
 
 Today, Services, System = workspace_accounts.pages()
-PAGES = (Today, Services, Activity, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
+PAGES = (Today, Services, Activity, Intelligence, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
 
 
 class Workspace(Dialog):

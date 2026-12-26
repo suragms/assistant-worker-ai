@@ -29,6 +29,7 @@ TIMINGS: dict = {}  # tool -> its last durations in milliseconds, this session o
 _KEPT = 200
 _MARKER = "running.marker"
 _crash_file = None  # faulthandler writes to it while the process dies
+last_session_unclean = False
 
 
 # ── crashes and sessions ─────────────────────────────────────────────────────
@@ -56,10 +57,11 @@ def watch_for_crashes(folder: Path = LOGS_DIR) -> None:
 
 def begin_session(folder: Path = LOGS_DIR) -> bool:
     """True when the last session never ended: a crash, a power cut or a killed process."""
+    global last_session_unclean
     marker = folder / _MARKER
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        unclean = marker.exists()
+        unclean = last_session_unclean = marker.exists()
         marker.write_text(datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
     except OSError:
         return False

@@ -206,3 +206,25 @@ def test_the_system_page_shows_health_and_saves_it(window, application, monkeypa
     settle(application, lambda: "Not working. No key." in system.status.text())
     next(b for b in system.findChildren(QPushButton) if b.text().startswith("Save diagnostics")).click()
     settle(application, lambda: (tmp_path / "d.txt").exists() and not system.busy)
+
+
+def test_preferences_are_approved_only_from_the_intelligence_page(window, application):
+    from core import feedback
+    feedback.propose("Keep answers short")
+    feedback.outcome("research", True)
+    shown = page(window, ws.Intelligence)
+    shown.refresh()
+    assert "Keep answers short" in shown.wishes.item(0).text() and "waiting" in shown.wishes.item(0).text()
+    assert any("research" in shown.agents.item(i).text() and "1 done" in shown.agents.item(i).text()
+               for i in range(shown.agents.count()))
+    shown.approve.click()
+    assert feedback.for_prompt() == "", "nothing chosen, nothing approved"
+    shown.wishes.setCurrentRow(0)
+    shown.approve.click()
+    assert "Keep answers short" in feedback.for_prompt()
+    shown.note.setText("That summary was wrong")
+    shown.bad.click()
+    assert feedback.history()[0]["rating"] == -1 and shown.note.text() == ""
+    shown.drop.click()
+    shown.drop.click()
+    assert feedback.preferences() == []
