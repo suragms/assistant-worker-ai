@@ -92,6 +92,7 @@ except Exception:
 # ── Hidden imports ────────────────────────────────────────────────────────
 hiddenimports = [
     # Reached only from tool files (bundled as data) or late imports, so analysis misses them.
+    *collect_submodules("core.integrations"),  # the connectors are found by name at run time
     "core.approvals",
     "core.calendar",
     "core.llm_task",

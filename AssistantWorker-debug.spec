@@ -58,6 +58,7 @@ except Exception:
     pass
 
 hiddenimports = [
+    *collect_submodules("core.integrations"),
     "core.approvals",
     "core.calendar",
     "core.llm_task",

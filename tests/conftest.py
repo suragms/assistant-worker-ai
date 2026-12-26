@@ -44,6 +44,8 @@ OWN_STORES = {
     "core.workflows.store": {"FILE": "workflows.json", "RUNS_FILE": "workflow_runs.json"},
     "core.notifications": {"FILE": "notifications.json"},
     "core.calendar": {"FILE": "calendar.json"},
+    "core.integrations.vault": {"FILE": "connections.json"},
+    "core.integrations.audit": {"FILE": "service_log.json"},
 }
 
 
