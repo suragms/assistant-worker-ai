@@ -11,6 +11,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
+from core import screen_insight
 from core.agent_actions import (
     AgentAction, ActionType, ActionTarget, ActionResult, RiskLevel, TaskControl, classify_risk, in_words)
 from core.screen_context import ScreenContext, ScreenContextEngine, Element, TargetNotFound, resolve_reference
@@ -112,11 +113,16 @@ class ActionExecutor:
             self._notify({"state": "Verifying", "action": kind, "reason": action.reason})
 
             # Look again as often as needed; never repeat the action itself.
+            after = None
             if self.adapter and hasattr(self.adapter, "verify"):
                 for _ in range(self.VERIFY_ATTEMPTS):
                     self.control.checkpoint(deadline)
                     after = self.screen.observe(force=True) if context else None
                     if self.adapter.verify(action, context, after, element, receipt):
+                        problem = self._unexpected(context, after)
+                        if problem:
+                            result = ActionResult(action.action_id, "unverified", problem)
+                            return result
                         result = ActionResult(action.action_id, "completed", str(receipt or "Verified."), True)
                         if hasattr(self.adapter, "held_before") and self.adapter.held_before(action, context):
                             result.verified = False
@@ -127,7 +133,8 @@ class ActionExecutor:
                         self.control.checkpoint(deadline)
             result = ActionResult(
                 action.action_id, "unverified",
-                "The action was attempted, but I could not verify the result. It was not repeated.")
+                self._unexpected(context, after)
+                or "The action was attempted, but I could not verify the result. It was not repeated.")
             return result
         except Exception as exc:
             status = "stopped" if isinstance(exc, InterruptedError) else "failed"
@@ -143,6 +150,15 @@ class ActionExecutor:
             logger.info(json.dumps({"action_id": action.action_id, "type": kind,
                                     "verified": result.verified, "status": result.status}))
             self._lock.release()
+
+    @staticmethod
+    def _unexpected(before, after) -> str:
+        """Words for an error message the action seems to have brought up, or ""."""
+        if before is None or after is None or after.privacy_flags:
+            return ""
+        found = screen_insight.new_errors(before, after)
+        return (f"The action was attempted, and then a new error appeared: {found[0]}. It was not repeated."
+                if found else "")
 
     def _ask_approval(self, action, element, identity, on_approved):
         from core import confirm
