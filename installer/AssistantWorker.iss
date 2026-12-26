@@ -1,11 +1,11 @@
 ; ============================================================
 ;  Assistant Worker — Inno Setup Installer Script
 ;  Build:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\AssistantWorker.iss
-;  Output: installer\Output\AssistantWorker-Setup-1.0.0.exe
+;  Output: installer\Output\AssistantWorker-Setup-<version>.exe
 ; ============================================================
 
 #define AppName        "Assistant Worker"
-#define AppVersion     "1.0.0"
+#define AppVersion     "1.1.0-beta.1"
 #define AppPublisher   "Surag"
 #define AppExeName     "AssistantWorker.exe"
 #define AppId          "{{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}"
@@ -16,6 +16,7 @@
 AppId={#AppId}
 AppName={#AppName}
 AppVersion={#AppVersion}
+VersionInfoVersion=1.1.0.1
 AppPublisher={#AppPublisher}
 AppPublisherURL=https://github.com/suragms/assistant-worker-ai
 AppSupportURL=https://github.com/suragms/assistant-worker-ai/issues
@@ -58,7 +59,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{group}\{#AppName}";           Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\config\assistant_worker.ico"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 ; Desktop (optional)
-Name: "{commondesktop}\{#AppName}";   Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\config\assistant_worker.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}";     Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\config\assistant_worker.ico"; Tasks: desktopicon
 
 [Run]
 ; Optional: launch after install
@@ -78,7 +79,38 @@ Type: filesandordirs; Name: "{app}\plugins\__pycache__"
 ; NOT deleted here.  The user keeps their settings, reminders and memory.
 
 [Code]
-// Optionally offer to remove user data on uninstall
+// An upgrade must not keep program files of the older version beside the new ones. Plugins a user
+// put into the plugins folder stay. Settings and data live elsewhere and are not touched.
+procedure RemoveOldProgramFiles;
+var
+  Internal, Item: String;
+  Found: TFindRec;
+begin
+  Internal := ExpandConstant('{app}\_internal');
+  if FindFirst(Internal + '\*', Found) then
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') and (CompareText(Found.Name, 'plugins') <> 0) then
+      begin
+        Item := Internal + '\' + Found.Name;
+        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+          DelTree(Item, True, True, True)
+        else
+          DeleteFile(Item);
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    RemoveOldProgramFiles;
+end;
+
+// Offer to remove user data on uninstall. A silent uninstall keeps it.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   UserDataDir: String;
@@ -89,11 +121,11 @@ begin
     UserDataDir := ExpandConstant('{localappdata}') + '\AssistantWorker';
     if DirExists(UserDataDir) then
     begin
-      Response := MsgBox(
+      Response := SuppressibleMsgBox(
         'Do you also want to remove your personal Assistant Worker data?' + #13#10 +
         '(settings, reminders, memory, and history)' + #13#10#13#10 +
         UserDataDir,
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO
       );
       if Response = IDYES then
         DelTree(UserDataDir, True, True, True);

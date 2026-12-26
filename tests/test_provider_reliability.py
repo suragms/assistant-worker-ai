@@ -379,3 +379,17 @@ def test_the_dialog_can_try_the_connection_before_saving(app, monkeypatch, wait_
         assert not dialog.note.text()
     finally:
         dialog.deleteLater()
+
+
+@pytest.mark.parametrize("url", ["https://evil.example/api.groq.com/v1", "https://api.groq.com.evil.example/v1",
+                                 "http://api.groq.com/v1", "https://openrouter.ai@evil.example/v1"])
+def test_an_environment_key_goes_only_to_its_own_host(monkeypatch, url):
+    from core import llm_client
+    sent = {}
+    monkeypatch.setenv("GROQ_API_KEY", "example-groq")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "example-router")
+    monkeypatch.setattr(llm_client.requests, "post", lambda url, **options: sent.update(options))
+    llm_client._req_post(url, json={})
+    assert "Authorization" not in sent.get("headers", {})
+    llm_client._req_post("https://api.groq.com/openai/v1/chat/completions", json={})
+    assert sent["headers"]["Authorization"] == "Bearer example-groq"

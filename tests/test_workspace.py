@@ -3,6 +3,7 @@ import time
 
 import pytest
 from PyQt6 import sip
+from PyQt6.QtWidgets import QPushButton
 
 from core import confirm, jobs, notifications
 from core.knowledge import conversations, projects
@@ -193,3 +194,15 @@ def test_an_answer_for_a_closed_window_is_dropped(window, application, monkeypat
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
     application.processEvents()
     assert sip.isdeleted(today) and not errors
+
+
+def test_the_system_page_shows_health_and_saves_it(window, application, monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QFileDialog
+    monkeypatch.setattr("core.providers.health.check", lambda config: (False, "No key."))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / "d.txt"), ""))
+    system = page(window, ws.System)
+    settle(application, lambda: "## Application" in system.view.toPlainText())
+    next(b for b in system.findChildren(QPushButton) if b.text() == "Check the AI provider").click()
+    settle(application, lambda: "Not working. No key." in system.status.text())
+    next(b for b in system.findChildren(QPushButton) if b.text().startswith("Save diagnostics")).click()
+    settle(application, lambda: (tmp_path / "d.txt").exists() and not system.busy)

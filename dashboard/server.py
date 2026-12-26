@@ -656,7 +656,7 @@ class DashboardServer:
         User types IP:8001 → Chrome tries https → self-signed cert warning → accept once → done."""
         ssl_key, ssl_cert = _get_cert_paths()
         cfg = uvicorn.Config(
-            self.app, host="0.0.0.0", port=PORT + 1, log_level="warning", lifespan="off",
+            self.app, host="0.0.0.0", port=PORT + 1, log_level="warning", lifespan="off",  # nosec B104 - phone control: TLS, off until started
             ssl_keyfile=str(ssl_key), ssl_certfile=str(ssl_cert),
         )
         print(f"[Dashboard] Manual entry:  {self._ip}:{PORT + 1}  (type in browser, accept cert once)")
@@ -684,7 +684,7 @@ class DashboardServer:
         self._alias_task = asyncio.create_task(self._serve_alias())
 
         cfg = uvicorn.Config(
-            self.app, host="0.0.0.0", port=PORT, log_level="warning", lifespan="off",
+            self.app, host="0.0.0.0", port=PORT, log_level="warning", lifespan="off",  # nosec B104 - phone control: TLS, off until started
             ssl_keyfile=str(ssl_key), ssl_certfile=str(ssl_cert),
         )
 

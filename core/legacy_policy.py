@@ -11,9 +11,10 @@ import io
 import json
 import os
 import tokenize
+import time
 from pathlib import Path
 
-from core import confirm, file_safety, window_focus
+from core import confirm, diagnostics, file_safety, window_focus
 from core.untrusted import Failed, Refused
 
 # What the user calls the tools they are asked about.
@@ -80,6 +81,14 @@ _BLIND = {"click", "left_click", "double_click", "right_click", "drag", "screen_
 
 
 def guarded_call(name, parameters, run):
+    started = time.perf_counter()
+    try:
+        return _guarded(name, parameters, run)
+    finally:
+        diagnostics.record(name, (time.perf_counter() - started) * 1000)
+
+
+def _guarded(name, parameters, run):
     from core.agent_runtime import get_runtime
     if name == "desktop_agent":
         return run()  # observes, classifies, asks and verifies by itself

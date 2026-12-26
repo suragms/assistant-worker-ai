@@ -24,6 +24,7 @@ import time
 import os
 from pathlib import Path
 from typing import Callable, Generator
+from urllib.parse import urlsplit
 
 try:
     from dotenv import load_dotenv
@@ -33,15 +34,19 @@ except ImportError:
 
 import requests
 
+# A key from the environment goes to the host it belongs to, over HTTPS, and nowhere else.
+_HOST_KEYS = {"api.groq.com": "GROQ_API_KEY", "openrouter.ai": "OPENROUTER_API_KEY"}
+
+
 def _req_post(url, **kwargs):
-    import os
     headers = kwargs.get("headers", {})
-    if "api.groq.com" in url and os.environ.get("GROQ_API_KEY"):
-        headers["Authorization"] = f"Bearer {os.environ['GROQ_API_KEY']}"
-    elif "openrouter.ai" in url and os.environ.get("OPENROUTER_API_KEY"):
-        headers["Authorization"] = f"Bearer {os.environ['OPENROUTER_API_KEY']}"
+    address = urlsplit(url)
+    variable = _HOST_KEYS.get(address.hostname or "") if address.scheme == "https" else None
+    if variable and os.environ.get(variable):
+        headers["Authorization"] = f"Bearer {os.environ[variable]}"
     kwargs["headers"] = headers
-    return requests.post(url, **kwargs)
+    kwargs.setdefault("timeout", 180)
+    return requests.post(url, **kwargs)  # noqa: S113 - the default is set on the line above
 
 
 # Matches a sentence boundary: [.!?] followed by whitespace, or a blank line.

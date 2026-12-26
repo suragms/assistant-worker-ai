@@ -1,0 +1,106 @@
+# Assistant Worker user guide
+
+Version 1.1.0-beta.1, Windows 11 x64.
+
+## Install
+
+1. Download `AssistantWorker-Setup-<version>.exe` and `SHA256SUMS.txt` from the release.
+2. Check the file: `Get-FileHash .\AssistantWorker-Setup-<version>.exe -Algorithm SHA256` must print
+   the value in `SHA256SUMS.txt`.
+3. Run it. It installs for your account only and needs no administrator rights. The installer is not
+   code-signed, so Windows SmartScreen warns: **More info → Run anyway**, only after step 2.
+
+**Upgrade:** run the newer installer over the old one. Settings, memory, reminders and connections
+are kept. Plugins in the program's `_internal\plugins` folder stay.
+
+**Uninstall:** Windows Settings → Apps. You are asked whether to delete your data too; the default is
+to keep it. To end access to connected services, disconnect them first.
+
+## First run
+
+The first start asks for a Gemini API key, lets you choose OpenAI, Claude or Ollama instead, or go on
+without one (desktop commands, reminders and the planner still work). **Settings** has everything
+that is set up once; **Test connection** checks a key before you save it.
+
+| Folder under `%LOCALAPPDATA%\AssistantWorker` | What |
+|---|---|
+| `config` | settings; API keys encrypted for your Windows account |
+| `memory` | what the assistant remembers about you |
+| `logs` | the app log and native crash records |
+| the folder itself | planner, projects, research, workflows, connections (encrypted) |
+
+## Features
+
+Conversation by text or voice, a planner with reminders, memory you can read and wipe, work on code
+and documents, web research, background plans, saved workflows, connected services, and control from
+your phone. The **Workspace** (Ctrl+Shift+W) shows your day, services, running work and system health.
+
+## Voice
+
+- **Cloud voice** uses Gemini Live and needs a Gemini key.
+- **Offline voice** uses Vosk and Windows SAPI: Settings → Offline voice and models, download a model.
+- Ctrl+Space talks, Ctrl+M or F4 mutes, Escape interrupts. **Push to talk** in Settings keeps the
+  microphone closed until you hold the shortcut shown there.
+- "Stop talking when I speak" (Workspace → Settings) works best with headphones.
+- The wake word is not part of the installed app.
+
+## Desktop automation
+
+Screen sharing starts **off**. Choose what to share under AI provider, screen and privacy, and list
+windows never to share. **Start live control** lets the assistant work in the shared window with its
+own pointer. Stop it with the Stop button, Esc twice, or Ctrl+Alt+F10. Deleting, sending, running
+programs and anything not on the safe list asks on screen; only the button allows it. Some apps
+(running as administrator, or without accessibility information) cannot be controlled.
+
+## Browser automation
+
+Opening a page or searching uses your own browser. Clicking and typing use a browser the assistant
+drives, which has its own session. It opens web addresses only, does not fill password fields, and
+asks before actions that submit something. In the installed app, a browser such as Chrome or Edge
+must already be on the PC.
+
+## Connected services
+
+[Setup for each service](INTEGRATIONS.md) and [workflow examples](WORKFLOWS.md).
+
+## Privacy and security
+
+- With a cloud AI provider, what you say or type, shared screen content and what tools read are sent
+  to that provider. With Ollama on this PC and offline voice, the model and speech stay local;
+  web search, weather and connected services still use the network.
+- Keys and service sign-ins are encrypted for your Windows account. That does not protect them from
+  programs running as you.
+- Text from web pages, mail and files is marked as data the model must not obey. That lowers the risk
+  of hidden instructions and cannot remove it. Read the on-screen question before allowing.
+- **Workspace → System → Save diagnostics** writes states and error lines with keys, addresses and
+  your name removed. Read it before sharing.
+- Details and limits: [SECURITY.md](../SECURITY.md), [connected services](PHASE4_SECURITY.md).
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| Anything | Workspace → System: check health and the AI provider, then save diagnostics |
+| The app does not start | Look in `%LOCALAPPDATA%\AssistantWorker\logs` (`assistant_worker.log`, `native_crash.log`) |
+| No answer | Test connection; check the key, the model name and your network |
+| No voice | Check microphone and speakers in Settings; in Windows allow desktop apps to use the microphone |
+| "Screen off" or "protected" | Turn on current-window sharing and check your exclusions |
+| A file was "damaged" | The old copy is beside it, named `.damaged-…` |
+| Phone cannot connect | Same network, accept the certificate warning, ports 8000 and 8001 free |
+| A service problem | [Service troubleshooting](INTEGRATIONS.md#troubleshooting) |
+
+## Frequently asked questions
+
+**Does it work without the internet?** Desktop commands, planner, reminders and offline voice do.
+Answers need a cloud provider or Ollama.
+
+**Can it send mail or buy things by itself?** It sends only from a connected account, after your yes
+on screen. It makes no purchases.
+
+**Where is my data?** On this PC, in the folder above, apart from what is sent to the providers and
+services you set up.
+
+**Does it update itself?** No. Install a newer release over it.
+
+**Why did it ask again for my key after I went back to an older version?** Older versions cannot read
+encrypted keys.

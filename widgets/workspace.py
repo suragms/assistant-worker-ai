@@ -460,34 +460,6 @@ class Memory(Page):
             self.do(lambda: "Deleted." if conversations.remove(key) else "Not found.")
 
 
-class System(Page):
-    name = "System"
-
-    def build(self):
-        frame, box = card("This computer")
-        self.view = self.reader(box, "System status")
-        self.buttons(box, push("Check again", self.check))
-        self.box.addWidget(frame)
-        self._checked = False
-
-    def refresh(self):
-        if not self._checked:
-            self.check()
-
-    def check(self):
-        from actions.system_monitor import get_system_status
-        self._checked = True
-
-        def work():
-            status = get_system_status()
-            self.view.setPlainText("\n".join(f"{k.replace('_', ' ')}: {v}" for k, v in status.items() if v is not None))
-            return ""
-        try:
-            self.say(work())
-        except Exception as error:
-            self.say(f"That did not work: {error}")
-
-
 class Permissions(Page):
     name = "Permissions"
 
@@ -567,7 +539,7 @@ class Settings(Page):
                                                 quiet_end=self.quiet_end.text()) and "Saved.")
 
 
-Today, Services = workspace_accounts.pages()
+Today, Services, System = workspace_accounts.pages()
 PAGES = (Today, Services, Activity, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
 
 

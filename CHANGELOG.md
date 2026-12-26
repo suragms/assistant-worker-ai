@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0-beta.1]
+
+### Added since the last entries
+- Connected services (Gmail, Google Calendar and Drive, Outlook, GitHub, Slack, Notion) with access
+  levels, approval of every change and a service log
+- Briefing with account data, important mail, meetings, priorities, follow-ups, deadlines
+- Workspace window: today, services, activity, research, code, documents, workflows, memory, system
+- Pause, resume, and finishing interrupted plans; crash records, a health report and diagnostics export
+- Upgrade, uninstall and checksum checks in CI; lint, type, security and dependency gates
+
+### Fixed since the last entries
+- Packages with published vulnerabilities upgraded; PyPDF2 replaced by pypdf
+- Desktop shortcut in a per-user install; old files left after an upgrade; silent uninstall hanging
+- A Groq or OpenRouter key from the environment could be sent to another host
+
 ### Security
 - One gate judges every tool the AI can call: an operation not listed as safe is asked about on screen
   first. A space after an action name, typing through computer settings, running code and blind clicks

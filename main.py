@@ -127,7 +127,8 @@ from core                      import safe_store, secret_store
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
-from core                      import jobs, llm_task, notifications
+from core                      import diagnostics, jobs, llm_task, notifications
+from core.version              import VERSION
 from core.workflows            import scheduler
 from core.agents               import orchestrator
 from core.providers.base       import ProviderError
@@ -3155,6 +3156,9 @@ def main():
     def on_shutdown():
         if assistant_worker_ref[0]:
             assistant_worker_ref[0].stop()
+        left = jobs.get_manager().shutdown()
+        if left:
+            logging.getLogger("assistant").warning("Closed with %d task(s) still running.", left)
         if _ipc_server.isListening():
             _ipc_server.close()
             QLocalServer.removeServer(_SOCKET_NAME)
@@ -3209,6 +3213,7 @@ if __name__ == "__main__":
         _log = logging.getLogger(__name__)
         _log.warning("Could not configure file logging: %s", _le)
 
+    diagnostics.watch_for_crashes()
     from memory.config_manager import protect_stored_keys
     protect_stored_keys()
 
@@ -3252,8 +3257,11 @@ if __name__ == "__main__":
     sys.excepthook = _handle_exception
 
     # ── Launch ───────────────────────────────────────────────────────────
+    _log.info("Version %s", VERSION)
+    diagnostics.begin_session()  # after the single-instance checks: a second start is not a crash
     try:
         main()
+        diagnostics.end_session()
     except Exception as _err:
         import traceback as _tb
         _log.critical("Fatal startup error: %s\n%s", _err, _tb.format_exc())

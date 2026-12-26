@@ -360,7 +360,7 @@ class ModelManager:
             if meta.get("archive_type") == "zip":
                 url = meta["url"]
                 req = urllib.request.Request(url, headers={"User-Agent": "AssistantWorker/1.0"})
-                with urllib.request.urlopen(req, timeout=30) as resp, open(temp_zip, "wb") as out_f:
+                with urllib.request.urlopen(req, timeout=30) as resp, open(temp_zip, "wb") as out_f:  # nosec B310 - https addresses from the built-in model list
                     total_bytes = int(resp.headers.get("content-length", 0)) or int(meta["size_mb"] * 1024 * 1024)
                     downloaded = 0
                     chunk_size = 64 * 1024
@@ -399,7 +399,7 @@ class ModelManager:
                     furl = url_tpl.format(filename=fname)
                     fpath = target_dir / fname
                     req = urllib.request.Request(furl, headers={"User-Agent": "AssistantWorker/1.0"})
-                    with urllib.request.urlopen(req, timeout=30) as resp, open(fpath, "wb") as out_f:
+                    with urllib.request.urlopen(req, timeout=30) as resp, open(fpath, "wb") as out_f:  # nosec B310 - https addresses from the built-in model list
                         chunk_size = 64 * 1024
                         while True:
                             if cancel_token and cancel_token.is_cancelled():

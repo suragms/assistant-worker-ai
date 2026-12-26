@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -98,6 +99,7 @@ class JobManager:
         self._jobs: dict = {}
         self._listeners: list = []
         self._lock = threading.RLock()
+        self._closing = False
 
     def subscribe(self, listener: Callable) -> None:
         """`listener(job, event)` hears "started", "progress" and "finished", on any thread."""
@@ -117,6 +119,8 @@ class JobManager:
     def start(self, kind: str, title: str, work: Callable[[Job], str]) -> Job:
         """Run `work(job)` in the background. What it returns is the job's result."""
         with self._lock:
+            if self._closing:
+                raise JobError("The app is closing.", "closing")
             if len(self.running()) >= self.max_running:
                 raise JobError("Too many tasks are running. Wait for one to finish, or cancel it.", "busy")
             job = Job(kind, " ".join(str(title).split())[:160])
@@ -181,6 +185,19 @@ class JobManager:
 
     def cancel_all(self) -> int:
         return sum(self.cancel(job.id) for job in self.running())
+
+    def shutdown(self, timeout: float = 5.0) -> int:
+        """Stop all work and give the step in hand time to record what it did. Returns how many
+        had still not ended; an unfinished plan stays on disk and can be finished later."""
+        with self._lock:
+            self._closing = True
+            left = self.running()
+        for job in left:
+            job.stop.set()
+        deadline = time.monotonic() + timeout
+        for job in left:
+            job.ended.wait(max(0.0, deadline - time.monotonic()))
+        return sum(not job.ended.is_set() for job in left)
 
     def history(self) -> list:
         """Finished jobs of this and earlier sessions: what, when and how it ended. No content."""
