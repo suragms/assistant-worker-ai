@@ -16,13 +16,14 @@ import tempfile
 import time
 import tracemalloc
 from pathlib import Path
+from typing import Any
 
 from core import data_control
 
 DATA = Path(__file__).parent / "data"
 
 
-def load(name: str) -> list:
+def load(name: str) -> Any:
     return json.loads((DATA / f"{name}.json").read_text(encoding="utf-8"))
 
 
