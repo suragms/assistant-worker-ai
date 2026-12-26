@@ -61,8 +61,8 @@ class DesktopAdapter:
     def window_point(x, y, window_handle):
         if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1000 for v in (x, y)):
             raise ValueError("Points need x and y between 0 and 1000 within the shared window.")
-        import win32gui
-        left, top, right, bottom = win32gui.GetWindowRect(window_handle)
+        from core.windows_context import picture_rect
+        left, top, right, bottom = picture_rect(window_handle)
         return (round(left + (right - left - 1) * x / 1000), round(top + (bottom - top - 1) * y / 1000))
 
     def needs_screen(self, action):

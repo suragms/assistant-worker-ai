@@ -5,6 +5,7 @@ import base64
 import json
 import uuid
 
+from core.providers import usage
 from core.providers.base import (REPLY_SECONDS, ProviderError, Reply, ToolCall, is_local_url,
                                  parameters_of, post_json, stream_json)
 
@@ -80,6 +81,7 @@ class OpenAI:
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
         data = self._streamed(url, body, headers, on_text) if on_text \
             else post_json(url, body, headers, timeout=self.timeout)
+        usage.record("openai", data.get("usage"))  # a streamed reply carries no count
         try:
             choice = data["choices"][0]
             message = choice["message"]
@@ -108,14 +110,25 @@ class Ollama:
             raise ProviderError("Enter the Ollama model name in Settings → AI provider.", "setup")
         self.model, self.timeout = model, timeout
 
+    def can_see(self) -> bool:
+        """False only when the server lists what the model can do and pictures are not in it."""
+        try:
+            listed = post_json(f"{self.url}/api/show", {"model": self.model}, timeout=15).get("capabilities")
+        except ProviderError:
+            return True  # the request itself will say what is wrong
+        return not listed or "vision" in listed
+
     def user_message(self, text: str, image: bytes | None) -> dict:
         message = {"role": "user", "content": text}
+        if image and not self.can_see():
+            raise ProviderError(f"{self.model} cannot look at pictures. Choose a vision model, or turn live "
+                                "screen pictures off.", "model")
         if image:
             message["images"] = [base64.standard_b64encode(image).decode("ascii")]
         return message
 
     def _streamed(self, url: str, body: dict, on_text) -> dict:
-        words, calls, done = [], [], False
+        words, calls, done, counts = [], [], False, {}
         for event in stream_json(url, {**body, "stream": True}, timeout=self.timeout):
             if event.get("error"):
                 raise ProviderError("Ollama reported an error part way through; nothing was run.")
@@ -125,16 +138,18 @@ class Ollama:
                 on_text(piece["content"])
             calls += piece.get("tool_calls") or []
             done = done or bool(event.get("done"))
+            counts.update({n: event[n] for n in ("prompt_eval_count", "eval_count") if n in event})
         if not done:
             raise ProviderError("The reply was cut off before it finished; nothing was run.")
         message = {"role": "assistant", "content": "".join(words)}
-        return {"message": {**message, **({"tool_calls": calls} if calls else {})}}
+        return {"message": {**message, **({"tool_calls": calls} if calls else {})}, **counts}
 
     def complete(self, system: str, messages: list, tools: list, on_text=None) -> Reply:
         url = f"{self.url}/api/chat"
         body = {"model": self.model, "stream": False, **({"tools": _functions(tools)} if tools else {}),
                 "messages": [{"role": "system", "content": system}, *messages]}
         data = self._streamed(url, body, on_text) if on_text else post_json(url, body, timeout=self.timeout)
+        usage.record("ollama", data)
         message = data.get("message")
         if not isinstance(message, dict):
             raise ProviderError("Ollama's reply had no message.")

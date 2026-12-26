@@ -32,7 +32,7 @@ _TEXT_FIELDS = {"content", "text", "query", "question", "instruction", "message"
 _NO_REFERENCES = {"computer_settings", "desktop_agent", "desktop_control", "open_app", "browser_control", "coding"}
 # What these find is the user's own. It may not go into anything that sends its text out to search.
 _PRIVATE = {"services", "productivity", "briefing", "documents", "recall", "projects", "email_draft",
-            "calendar_events", "planner", "file_controller", "file_processor", "coding"}
+            "calendar_events", "planner", "file_controller", "file_processor", "coding", "desktop_agent"}
 _SEARCHES = {"web_search", "research", "weather_report"}
 _REFERENCE = re.compile(r"\{\{\s*(s\d+)\s*\}\}")
 _FAILED = re.compile(r"^(Tool '.+' failed|Action '.+' is not available|Stopped\b|Not done:|Unknown action)")

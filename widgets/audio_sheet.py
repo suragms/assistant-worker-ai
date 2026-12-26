@@ -5,10 +5,13 @@ from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout
 
 from core.audio_devices import DEFAULT_LABEL, devices_ready, list_devices
-from memory.config_manager import (get_input_device, get_output_device, get_voice_mode, save_input_device,
-                                   save_output_device, save_voice_mode)
+from memory.config_manager import (get_input_device, get_output_device, get_voice_mode, get_wake_threshold,
+                                   save_input_device, save_output_device, save_voice_mode, save_wake_threshold)
 from widgets.sheet import Sheet
 from widgets.ui_kit import Dropdown, field, label, push
+
+_WAKE = ((0.3, "Easily: catches quiet speech, more false alarms"), (0.5, "Normal"),
+         (0.7, "Strictly: fewer false alarms, speak clearly"))
 
 _MODES = {
     "automatic": ("Automatic", "Gemini's voice while there is a connection, this PC's own voice without one."),
@@ -46,6 +49,14 @@ class AudioSheet(Sheet):
         self.mode.setCurrentIndex(self.mode.findData(get_voice_mode()))
         self._describe()
         self.body.addSpacing(4)
+        self.wake = Dropdown()
+        for value, words in _WAKE:
+            self.wake.addItem(words, value)
+        stored = get_wake_threshold()
+        self.wake.setCurrentIndex(min(range(len(_WAKE)), key=lambda i: abs(_WAKE[i][0] - stored)))
+        self._wake_shown = self.wake.currentData()  # a value set by hand is kept unless this is changed
+        field(self.body, "“Hey Jarvis” wakes it", self.wake)
+        self.body.addSpacing(4)
         models = QHBoxLayout()
 
         def go():
@@ -82,6 +93,9 @@ class AudioSheet(Sheet):
             if (box.currentData() or "") != stored():
                 save(box.currentData() or "")
                 changed = True
+        if self.wake.currentData() != self._wake_shown:
+            save_wake_threshold(self.wake.currentData())
+            changed = True
         self.dismiss()
         if changed:  # it reconnects the voice, so only when needed
             self.picked.emit()

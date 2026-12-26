@@ -150,6 +150,12 @@ pixels on either dimension and kept in memory. Screenshot saving requires a
 specific screenshot action; new PNG/JPEG files are created without overwriting
 existing files. App/Desktop scope currently supports structured context only.
 
+**Workspace → Screen** shows what is shared, pauses looking, and lists each look of
+this run (time, app, whether a picture was taken; no titles, contents or pictures,
+nothing on disk). A short note about an app is kept only after you allow it there on
+screen, and you can remove it. See the
+[screen and computer-use guide](docs/SCREEN_AND_COMPUTER_USE.md).
+
 Action logs contain IDs, type, duration, status and verification outcome; arguments,
 field values, raw screenshots and literal targets are omitted from those logs.
 Existing unrelated legacy logs are not a comprehensively audited privacy boundary.

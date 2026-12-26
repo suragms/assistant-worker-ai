@@ -29,7 +29,7 @@ AGENTS = {agent.name: agent for agent in (
     _agent("browser", "Opens and reads web pages in the browser",
            browser_control="go_to search new_tab get_text get_url scroll back"),
     _agent("desktop", "Opens apps and changes computer settings", open_app="",
-           computer_settings="", desktop_agent="observe plan", desktop_control="windows list"),
+           computer_settings="", desktop_agent="observe diagnose plan", desktop_control="windows list"),
     _agent("files", "Finds, reads and organises files", file_controller="list find info read largest disk_usage "
            "create_file create_folder move copy rename", documents="latest add list", organize_downloads="",
            services="list google_drive.search google_drive.read google_drive.create_folder google_drive.move "
@@ -66,6 +66,7 @@ _READING = {
     "coding": "inspect search errors dependencies git_status git_diff review",
     "calendar_events": "list upcoming", "email_draft": "read", "projects": "list search conversations",
     "browser_control": "get_text get_url", "research": "start", "background_tasks": "status",
+    "desktop_agent": "observe diagnose",
 }
 _ONLY_READS = {"web_search", "weather_report", "recall", "write", "briefing", "system_status"}
 

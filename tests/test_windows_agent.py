@@ -158,3 +158,74 @@ app.exec()
         frame.follow(None)
         process.terminate()
         process.wait(timeout=5)
+
+
+def test_real_error_label_is_diagnosed_and_a_picture_point_lands_on_its_button(tmp_path, monkeypatch):
+    import io
+    import warnings
+    import win32gui
+    import numpy as np
+    from PIL import Image, ImageGrab
+    from actions import computer_control
+    from core import screen_insight
+    from core.screen_context import PrivacyPolicy, ScreenContextEngine, ScreenScope, resolve_reference
+    from core.windows_context import WindowsContextProvider
+    title = "Assistant Worker diagnosis fixture"
+    fixture = tmp_path / "diagnosis_fixture.py"
+    fixture.write_text(f'''
+from PyQt6.QtWidgets import QApplication, QWidget, QVBoxLayout, QPushButton, QLabel
+from PyQt6.QtCore import QTimer
+app=QApplication([])
+window=QWidget()
+window.setWindowTitle("{title}")
+layout=QVBoxLayout(window)
+layout.addWidget(QLabel("Import failed: module shop was not found"))
+layout.addWidget(QPushButton("Retry"))
+window.resize(420,220)
+window.show()
+window.raise_()
+window.activateWindow()
+QTimer.singleShot(30000,app.quit)
+app.exec()
+''', encoding="utf-8")
+    process = subprocess.Popen([sys.executable, str(fixture)], creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        for _ in range(100):
+            hwnd = win32gui.FindWindow(None, title)
+            if hwnd and win32gui.GetForegroundWindow() == hwnd:
+                break
+            time.sleep(.1)
+        else:
+            pytest.skip("Windows foreground activation denied on this desktop")
+        time.sleep(.4)
+        screen = ScreenContextEngine(WindowsContextProvider(), PrivacyPolicy())
+        screen.set_scope(ScreenScope.WINDOW)
+        started = time.perf_counter()
+        context = screen.observe(force=True)
+        read_ms = (time.perf_counter() - started) * 1000
+        assert screen_insight.errors(context) == ["Import failed: module shop was not found"], context.public()
+        started = time.perf_counter()
+        pictured = screen.observe(force=True, screenshot=True)
+        picture_ms = (time.perf_counter() - started) * 1000
+        assert pictured.screenshot, pictured.privacy_flags
+        button = resolve_reference(pictured, "Retry")
+        # Where the button's own pixels are inside the picture, found without the code under test.
+        picture = Image.open(io.BytesIO(pictured.screenshot)).convert("L")
+        width, height = picture.size
+        crop = ImageGrab.grab(bbox=button.bounds, all_screens=True).convert("L")
+        whole, part = np.asarray(picture, dtype=np.int16), np.asarray(crop, dtype=np.int16)
+        rows, columns = part.shape
+        _, row, column = min((np.abs(whole[y:y + rows, x:x + columns] - part).mean(), y, x)
+                             for y in range(height - rows + 1) for x in range(width - columns + 1))
+        in_picture = (column + columns // 2, row + rows // 2)
+        assert win32gui.GetClientRect(hwnd)[2:] == (width, height), "the picture is the inside of the window"
+        monkeypatch.setattr(computer_control, "_screen", lambda: screen)
+        monkeypatch.setattr(computer_control, "_get_api_key", lambda: "not-used")
+        monkeypatch.setattr(computer_control, "_locate", lambda *a: in_picture)
+        x, y = computer_control._screen_find("Retry")
+        assert button.bounds[0] <= x < button.bounds[2] and button.bounds[1] <= y < button.bounds[3]
+        warnings.warn(f"MEASURE controls_read_ms={read_ms:.0f} with_picture_ms={picture_ms:.0f} "
+                      f"picture={width}x{height}")
+    finally:
+        process.terminate()
+        process.wait(timeout=5)

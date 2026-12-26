@@ -1,6 +1,7 @@
 """Privacy-first, ephemeral structured screen observations. No Qt dependencies."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field, asdict, replace
 from enum import Enum
 import fnmatch
@@ -99,6 +100,8 @@ class PrivacyPolicy:
 
 
 class ScreenContextEngine:
+    HISTORY = 100
+
     def __init__(self, provider=None, policy=None):
         self.provider = provider
         self.policy = policy or PrivacyPolicy()
@@ -108,10 +111,20 @@ class ScreenContextEngine:
         self._generation = 0
         self._dirty = True
         self._at = 0.0
+        self.paused = False
+        # What was looked at this run: when, which app, whether a picture was taken. No titles,
+        # no contents and no pictures, and nothing is written to disk.
+        self.history = deque(maxlen=self.HISTORY)
 
     def set_scope(self, scope):
         with self._lock:
             self.scope = ScreenScope(scope)
+            self.paused = False
+            self.clear()
+
+    def pause(self, paused):
+        with self._lock:
+            self.paused = bool(paused)
             self.clear()
 
     def clear(self):
@@ -136,6 +149,8 @@ class ScreenContextEngine:
             scope, generation = self.scope, self._generation
             if scope == ScreenScope.OFF:
                 return ScreenContext(privacy_flags=["screen_off"])
+            if self.paused:
+                return ScreenContext(privacy_flags=["paused"])
             if not force and not screenshot and not self._dirty and self._cache and time.monotonic()-self._at < 10:
                 return self._cache
         with self._lock:
@@ -154,6 +169,9 @@ class ScreenContextEngine:
                                           if e not in self._cache.visible_elements][:64]
             self._cache = replace(result, screenshot=None) if result.screenshot else result
             self._at, self._dirty = time.monotonic(), False
+            self.history.append({"at": time.time(), "app": result.active_process,
+                                 "picture": bool(result.screenshot),
+                                 "refused": ", ".join(result.privacy_flags)})
             return result
 
 
