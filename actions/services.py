@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from core.integrations import manager
-from core.integrations.base import WRITE, IntegrationError
+from core.integrations.base import WRITE, IntegrationError, failed
 from core.untrusted import Failed
 
 _PARAMS = {
@@ -26,7 +26,7 @@ def handle(parameters: dict) -> str:
             return Failed("A change is only made through the on-screen question.")  # the gate does it
         return manager.execute(service, action, parameters)
     except IntegrationError as error:
-        return Failed(str(error))
+        return failed(error)
 
 
 TOOL = {

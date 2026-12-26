@@ -67,6 +67,14 @@ class Service:
         return self.read_scopes + (self.write_scopes if level == WRITE else ())
 
 
+def failed(error: "IntegrationError"):
+    """The tool answer for a failure, keeping its code so that work running steps knows what kind it was."""
+    from core.untrusted import Failed
+    answer = Failed(str(error))
+    answer.code = error.code
+    return answer
+
+
 def read(name: str, does: str, run: Callable, params: str = "", required: str = "") -> Capability:
     return Capability(name, READ, does, run, tuple(params.split()), tuple(required.split()))
 

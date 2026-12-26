@@ -41,7 +41,7 @@ _SAFE = {
                   "export_table"},
     # Web reading only, into a report of its own.
     "research": {"start", "history", "show", "export"},
-    "background_tasks": {"status", "result", "cancel"},
+    "background_tasks": {"status", "result", "cancel", "pause", "resume", "retry", "unfinished"},
     # Writing, running, git changes and undo each ask inside the tool, showing exactly what they will do.
     "coding": {"inspect", "search", "errors", "test", "dependencies", "task", "git_status", "git_diff", "review", "branch",
                "commit", "push", "pull_request", "undo_change"},
@@ -143,7 +143,7 @@ def guarded_call(name, parameters, run):
 def _account(operation, parameters, run):
     """A connected account: reading runs at once, every change is asked about with what it will really do."""
     from core.integrations import manager
-    from core.integrations.base import WRITE, IntegrationError
+    from core.integrations.base import WRITE, IntegrationError, failed
     found = manager.capability(parameters.get("service"), operation)
     if found is None or found.access != WRITE:
         return run()  # reading, or a name the tool will answer with the ones that exist
@@ -152,7 +152,7 @@ def _account(operation, parameters, run):
     try:
         prepared = manager.prepare(parameters.get("service"), operation, parameters)
     except IntegrationError as error:
-        return Failed(str(error))
+        return failed(error)
 
     def accepted():
         from core.agent_runtime import get_runtime
@@ -161,7 +161,7 @@ def _account(operation, parameters, run):
         try:
             return prepared.perform()
         except IntegrationError as error:
-            return Failed(str(error))
+            return failed(error)
 
     return _ask(f"service_{operation}", prepared.title, "\n".join(prepared.lines), accepted)
 

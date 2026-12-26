@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 
 from core import jobs, notifications
-from core.agents import orchestrator
+from core.agents import checkpoint, orchestrator
 from core.llm_task import Cancelled
 from core.workflows import store
 
@@ -37,6 +37,18 @@ def filled(workflow: dict, inputs: dict) -> list:
         # Only free text takes what was typed: never a path or an operation.
         step["parameters"] = {k: put(v) if k in orchestrator._TEXT_FIELDS else v for k, v in step["parameters"].items()}
     return store.checked_steps(steps)
+
+
+def resume(run_id: str):
+    """Do what is left of a run that did not finish. Returns the job."""
+    saved = checkpoint.load(run_id)
+    if saved is None:
+        raise jobs.JobError("There is nothing unfinished under that id.", "not_found")
+    if any(job.data.get("run") == run_id for job in jobs.get_manager().running()):
+        raise jobs.JobError("It is running already.", "busy")
+    steps = orchestrator.restored(checkpoint.restore(run_id))
+    goal = saved["goal"]
+    return jobs.start("workflow", goal, lambda job: orchestrator.execute(job, goal, steps, run_id))
 
 
 def start(name: str, inputs: dict | None = None, trigger: str = "asked"):

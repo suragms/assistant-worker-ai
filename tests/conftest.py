@@ -46,6 +46,7 @@ OWN_STORES = {
     "core.calendar": {"FILE": "calendar.json"},
     "core.integrations.vault": {"FILE": "connections.json"},
     "core.integrations.audit": {"FILE": "service_log.json"},
+    "core.agents.checkpoint": {"FILE": "unfinished_runs.json"},
 }
 
 
