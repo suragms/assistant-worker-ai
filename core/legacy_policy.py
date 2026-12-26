@@ -39,7 +39,7 @@ _SAFE = {
     "projects": {"list", "add", "use", "search", "conversations"},
     # Reading and reporting. An export always makes a new file and never replaces one.
     "documents": {"add", "list", "remove", "latest", "read", "search", "ask", "summarize", "compare", "tables",
-                  "export_table"},
+                  "export_table", "present"},
     # Web reading only, into a report of its own.
     "research": {"start", "history", "show", "export"},
     "background_tasks": {"status", "result", "cancel", "pause", "resume", "retry", "unfinished"},
@@ -69,6 +69,7 @@ SETTINGS_SAFE = frozenset({
     "page_up", "page_down", "copy", "cut", "undo", "redo", "select_all", "save", "escape", "screenshot",
     "lock_screen", "open_settings", "file_explorer", "open_run", "dark_mode"})
 
+_SAFE["feedback"] = {"record", "list"}  # approving a preference has no tool: only the window does it
 _SAFE["productivity"] = {"briefing", "inbox", "meetings", "priorities", "recommend", "deadlines", "follow_ups",
                         "project"}
 KNOWN_TOOLS = _ALWAYS | set(_SAFE) | {"computer_settings", "file_processor", "send_message", "dev_agent",

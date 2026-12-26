@@ -14,7 +14,7 @@ import threading
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
-from core import approvals, confirm, llm_task, untrusted
+from core import approvals, confirm, feedback, llm_task, untrusted
 from core.agents import checkpoint, registry
 from core.coding.repo import CodeError
 from core.jobs import JobError
@@ -80,14 +80,28 @@ def make_plan(goal: str, cancelled=lambda: False) -> tuple:
         "\"list\", \"path\": \"downloads\"}, \"purpose\": \"why\", \"needs\": []}. The tool \"write\" composes text from "
         "earlier results: {\"instruction\": \"...\"}; \"recall\" takes {\"query\": \"...\"}. To use an earlier result in "
         f"a text parameter write {{{{s1}}}}. At most {MAX_STEPS} steps. If the goal cannot be done with these tools, "
-        "give an empty list and say why in \"reason\".\n\n"
-        f"{_accounts()}"
-        f"Goal: {goal}\n\nReturn {{\"steps\": [...], \"reason\": \"\"}}.", cancelled=cancelled)
+        "give an empty list and say why in \"reason\". If the goal does not say enough to plan it (which project, "
+        "which file, for whom) and it cannot be worked out, give an empty list and ask one short question in "
+        "\"question\". To make a presentation, write the outline (# title, ## per slide, - points) and save it with "
+        "the planning agent: documents {\"action\": \"present\", \"title\": \"...\", \"content\": \"{{s1}}\"}.\n\n"
+        f"{_about_user()}{_accounts()}"
+        f"Goal: {goal}\n\nReturn {{\"steps\": [...], \"reason\": \"\", \"question\": \"\"}}.", cancelled=cancelled)
     if not isinstance(reply, dict) or not isinstance(reply.get("steps"), list):
         raise JobError("The planner did not give a plan.", "no_plan")
+    if not reply["steps"] and str(reply.get("question") or "").strip():
+        raise JobError(" ".join(str(reply["question"]).split())[:300], "needs_answer")
     if not reply["steps"]:
         raise JobError(str(reply.get("reason") or "There is no way to do this with the tools here."), "not_possible")
     return parse(reply["steps"]), by
+
+
+def _about_user() -> str:
+    """The projects, newest first, so "my latest project" can be worked out; and approved preferences."""
+    from core.knowledge import projects
+    listed = "\n".join(f"{p['name']}: {p['folder'] or 'no folder'}" for p in projects.all_projects()[:8])
+    parts = [untrusted.wrap(listed, "the user's project list, most recently used first")] if listed else []
+    wanted = feedback.for_prompt()
+    return "".join(f"{part}\n\n" for part in [*parts, *([wanted] if wanted else [])])
 
 
 def _accounts() -> str:
@@ -233,7 +247,10 @@ def _run_step(job, step: Step, parameters: dict, results: dict, goal: str) -> No
     try:
         direct = _direct(job, step, results, goal)
         if direct is not None:
-            step.status, step.output = "done", direct
+            if direct.strip():
+                step.status, step.output = "done", direct
+            else:
+                step.fail("failed", "no_result", "It brought back nothing.")
             return
         said = run_tool(step.tool, parameters)
         if said.startswith("[CONFIRMATION_PENDING]"):
@@ -245,6 +262,8 @@ def _run_step(job, step: Step, parameters: dict, results: dict, goal: str) -> No
             step.fail("failed", "busy", said)
         elif isinstance(said, untrusted.Failed) or _FAILED.match(said):
             step.fail("failed", getattr(said, "code", "tool_error"), said)
+        elif not said.strip():
+            step.fail("failed", "no_result", "It brought back nothing.")
         else:
             step.status, step.output = "done", said
     except Cancelled:
@@ -304,6 +323,8 @@ def execute(job, goal: str, steps: list, run_id: str | None = None) -> str:
             job.progress(f"Step {number} of {len(steps)}, {step.agent} agent: {step.purpose or step.tool}")
             parameters, _ = _filled(step.parameters, results)
             _attempt(job, step, parameters, results, goal)
+            if step.status in ("done", "failed"):
+                feedback.outcome(step.agent, step.status == "done")
             if step.status == "done":
                 results[step.id] = step.output
             elif step.tool == "approval":

@@ -20,6 +20,8 @@ except ImportError:
     MEMORY_PATH = BASE_DIR / "memory" / "long_term.json"
 _lock            = safe_store.lock  # held for a read, a change and a write that belong together
 MAX_VALUE_LENGTH = 380
+KEPT_BEFORE = 3  # earlier values kept of a corrected fact
+GUESS = " (unconfirmed guess)"  # after anything worked out rather than said
 
 # ── Why there are two very different numbers here ────────────────────────────
 #
@@ -177,6 +179,11 @@ def _recursive_update(target: dict, updates: dict) -> bool:
             expires = _date(given.get("expires")) or (existing.get("expires", "") if same else "")
             if expires:  # a new value does not inherit the old one's last day
                 entry["expires"] = expires
+            was = list(existing.get("was") or [])
+            if existing.get("value") and not same:  # a correction keeps what it replaced
+                was.append({"value": existing["value"], "until": entry["updated"]})
+            if was:
+                entry["was"] = was[-KEPT_BEFORE:]
             if not same or any(existing.get(name) != entry.get(name) for name in ("important", "expires", "source")):
                 target[key] = entry
                 changed = True
@@ -282,6 +289,10 @@ def _entry_value(entry) -> str:
     return str(entry or "").strip()
 
 
+def _doubt(entry) -> str:
+    return GUESS if isinstance(entry, dict) and entry.get("source") == "inferred" else ""
+
+
 def _pretty(key: str) -> str:
     return key.replace("_", " ").strip()
 
@@ -350,13 +361,13 @@ def format_memory_for_prompt(memory: dict | None) -> str:
                 f"Has spoken to you in: {val} (an observation about the past — "
                 f"always answer in the language of their CURRENT message)")
         else:
-            core_lines.append(f"{field.title()}: {val}")
+            core_lines.append(f"{field.title()}: {val}{_doubt(identity.get(field))}")
     for key, entry in identity.items():
         if key in _IDENTITY_FIELDS:
             continue
         val = _entry_value(entry)
         if val:
-            core_lines.append(f"{_pretty(key).title()}: {val}")
+            core_lines.append(f"{_pretty(key).title()}: {val}{_doubt(entry)}")
 
     # 2. Everything else: what matters first, then the most recently updated
     rest: list[tuple] = []   # ((important, updated), cat, key, value)
@@ -381,7 +392,7 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     # pure recency systematically buries them.
     per_cat_used: dict[str, int] = {}
     for _rank, cat, key, val in rest:
-        line = f"  - {_pretty(key).title()}: {val}"
+        line = f"  - {_pretty(key).title()}: {val}{_doubt(memory[cat][key])}"
         if (per_cat_used.get(cat, 0) < PROMPT_MAX_PER_CATEGORY
                 and used + len(line) + 1 <= PROMPT_CORE_CHARS):
             shown.setdefault(cat, []).append(line)
@@ -509,7 +520,7 @@ def search_memory(query: str, limit: int = 8) -> str:
             s = _score(words, related, cat, key, val) if words else 1
             if s > 0:
                 s += bool(isinstance(entry, dict) and entry.get("important"))
-                rows.append((s, cat, key, val))
+                rows.append((s, cat, key, val + _doubt(entry)))
 
     if not rows:
         return (f"Nothing stored about '{query}'." if query
@@ -547,6 +558,7 @@ def all_entries_for_ui() -> list[dict]:
                 "expired":  _expired(details),
                 "source":   details.get("source", ""),
                 "confidence": details.get("confidence", 1.0),
+                "was":      details.get("was", []),
             })
     rows.sort(key=lambda r: (r["updated"] or "0000-00-00"), reverse=True)
     return rows
@@ -598,6 +610,29 @@ def forget(key: str, category: str = "notes") -> str:
 forget_memory = forget
 
 
+def confirm_fact(category: str, key: str) -> bool:
+    """The user says a guess is right."""
+    with _lock:
+        memory = _current()
+        entry = (memory.get(category) or {}).get(key)
+        if not isinstance(entry, dict):
+            return False
+        entry["source"] = "user"
+        entry.pop("confidence", None)
+        save_memory(memory)
+    return True
+
+
+def correct_fact(category: str, key: str, value: str) -> bool:
+    """The user's own wording replaces a stored fact. False when there is none, or the new value
+    is empty or something that is never kept."""
+    value = str(value or "").strip()
+    if not value or privacy.sensitive(key, value) or key not in (load_memory().get(category) or {}):
+        return False
+    update_memory({category: {key: {"value": value, "source": "user"}}})
+    return confirm_fact(category, key)  # also when only the wording's source changes
+
+
 def facts_matching(words: str, category: str = "") -> list:
     """The (category, key) a person means by `words`: by name first, else those that mention all of them."""
     memory = load_memory()
@@ -630,8 +665,9 @@ def forget_all() -> int:
             copy.unlink(missing_ok=True)
     for callback in tuple(_when_all_forgotten):
         callback()
+    from core import feedback
     from core.knowledge import conversations, habits, semantic, session
-    for held in (conversations.forget_all, habits.forget_all, semantic.clear, session.clear):
+    for held in (conversations.forget_all, habits.forget_all, semantic.clear, session.clear, feedback.forget_all):
         held()
     return removed
 

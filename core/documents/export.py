@@ -35,17 +35,59 @@ def inert(markdown: str) -> str:
 def save(markdown: str, title: str, fmt: str = "md", where: Path | None = None) -> Path:
     fmt = str(fmt or "md").lower().lstrip(".")
     fmt = "md" if fmt == "markdown" else fmt
-    if fmt not in ("md", "pdf"):
-        raise ValueError("A report can be saved as Markdown (md) or PDF.")
+    if fmt not in ("md", "pdf", "pptx"):
+        raise ValueError("A report can be saved as Markdown (md), PDF or PowerPoint (pptx).")
     target = new_path(title, f".{fmt}", where)
     if file_safety.is_secret(target):
         raise ValueError(file_safety.SECRET_REFUSAL)
     if fmt == "md":
         with target.open("x", encoding="utf-8") as file:
             file.write(markdown)
-    else:
+    elif fmt == "pdf":
         _pdf(markdown, title, target)
+    else:
+        _pptx(markdown, title, target)
     return target
+
+
+PER_SLIDE = 6
+
+
+def _outline(markdown: str, title: str) -> tuple:
+    """(title, lines under it, [(heading, points)]) from # and ## headings, lists and paragraphs."""
+    top, under, slides = title, [], []  # type: str, list, list
+    for line in markdown.splitlines():
+        text = line.strip()
+        if not text or set(text) <= set("-=*_|: "):
+            continue
+        heading = re.match(r"(#{1,6})\s+(.*)", text)
+        clean = re.sub(r"[*_`]{1,3}|^[-+*>]\s+|^\d+[.)]\s+", "", heading[2] if heading else text).strip()
+        if heading and len(heading[1]) == 1 and not slides:
+            top = clean
+        elif heading:
+            slides.append((clean, []))
+        elif slides:
+            slides[-1][1].append(clean)
+        else:
+            under.append(clean)
+    return top, under, slides
+
+
+def _pptx(markdown: str, title: str, target: Path) -> None:
+    from pptx import Presentation
+    deck = Presentation()
+    top, under, slides = _outline(inert(markdown), title)
+    first = deck.slides.add_slide(deck.slide_layouts[0])
+    first.shapes.title.text = top[:120]
+    first.placeholders[1].text = "\n".join(under[:4])[:400]
+    for heading, points in slides:
+        for start in range(0, max(1, len(points)), PER_SLIDE):  # a long list continues on the next slide
+            slide = deck.slides.add_slide(deck.slide_layouts[1])
+            slide.shapes.title.text = heading[:120]
+            body = slide.placeholders[1].text_frame
+            body.word_wrap = True
+            body.text = "\n".join(point[:300] for point in points[start:start + PER_SLIDE])
+    deck.save(str(target))
 
 
 def _pdf(markdown: str, title: str, target: Path) -> None:
