@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from core.knowledge import conversations, projects, recall
+from core.untrusted import Failed
 
 
 def manage(parameters: dict) -> str:
@@ -26,7 +27,7 @@ def manage(parameters: dict) -> str:
             return "\n".join(f"{n['date']} {n['project']}: {n['summary']}" for n in notes) \
                 or "There are no conversation notes yet."
     except (projects.ProjectError, OSError) as error:
-        return str(error)
+        return Failed(error)
     listed = projects.all_projects()
     if not listed:
         return "No projects are saved yet. Add one with a name and its folder."
@@ -54,5 +55,5 @@ TOOL = {
         },
         "required": ["action"],
     },
-    "handler": "manage",
+    "handler": manage,
 }

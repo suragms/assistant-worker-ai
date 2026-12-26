@@ -1,6 +1,5 @@
 """The coding engine, on real git repositories with real test runs. Only the AI's replies are stand-ins."""
 import json
-import os
 import subprocess
 import sys
 import threading

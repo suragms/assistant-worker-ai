@@ -57,6 +57,7 @@ class _Pending:
     allowed:  Optional[Callable[[], None]] = None
     declined: Optional[Callable[[], None]] = None
     report: bool = True  # False: whoever asked takes the answer itself, and the model is not told
+    finished: Optional[Callable[[str], None]] = None
 
 
 _pending: Optional[_Pending] = None
@@ -102,6 +103,18 @@ def watch(key: str, allowed=None, declined=None) -> bool:
             return False
         _pending.allowed, _pending.declined = allowed, declined
         return True
+
+
+def follow(finished, declined) -> str:
+    """For work that waits on the question now on screen: it takes the answer itself.
+
+    `finished(result)` hears what the allowed action did, `declined()` that it was not
+    allowed. The key is returned, to withdraw it with; "" when nothing is waiting."""
+    with _lock:
+        if _pending is None:
+            return ""
+        _pending.finished, _pending.declined, _pending.report = finished, declined, False
+        return _pending.key
 
 
 def _record(what: str, title: str) -> None:
@@ -202,6 +215,8 @@ def resolve(accepted: bool) -> None:
             result = f"It failed: {e}"
             _record("failed", p.title)
             _log(f"ERR: {p.title} failed — {e}")
+        if p.finished:
+            _tell(lambda: p.finished(result))
         if _done_cb and p.report:
             try:
                 _done_cb(p.title, result)

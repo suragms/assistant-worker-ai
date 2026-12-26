@@ -128,6 +128,7 @@ from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
 from core                      import jobs, llm_task
+from core.agents               import orchestrator
 from core.providers.base       import ProviderError
 from core.knowledge            import context as context_engine
 from core.knowledge            import conversations, projects, recall, session
@@ -790,6 +791,10 @@ class AssistantWorkerLive:
             logger=lambda msg: print(f"[Actions] {msg}"),
             lazy=True,
         )
+
+        # The specialist agents run tools the same way the conversation does: through the gate.
+        orchestrator.bind(lambda name, args: self._action_registry.run(
+            name, args, {"player": self.ui, "speak": self.speak, "response": None, "session_memory": None}))
 
         # Plugins must not collide with either an inline tool or a discovered action.
         _core_names = _inline_names | self._action_registry.names()

@@ -61,5 +61,5 @@ TOOL = {
         },
         "required": ["action"],
     },
-    "handler": "handle",
+    "handler": handle,
 }

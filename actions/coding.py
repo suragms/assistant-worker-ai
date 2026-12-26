@@ -6,6 +6,7 @@ from core.coding import changes, engine, git
 from core.coding.repo import CodeError, Repo
 from core.knowledge import projects
 from core.providers.base import ProviderError
+from core.untrusted import Failed
 
 
 def _repo(parameters: dict) -> Repo:
@@ -68,9 +69,9 @@ def handle(parameters: dict, player=None) -> str:
             return confirm.request("coding_push", "git: push", detail, lambda: _quietly(git.push, repo.root))
         return f"Unknown action: {action}"
     except (CodeError, git.GitError, ProviderError, jobs.JobError) as error:
-        return str(error)
+        return Failed(error)
     except OSError as error:
-        return f"That did not work: {error}"
+        return Failed(f"That did not work: {error}")
 
 
 def _commit(repo: Repo, parameters: dict) -> str:
@@ -123,5 +124,5 @@ TOOL = {
         },
         "required": ["action"],
     },
-    "handler": "handle",
+    "handler": handle,
 }

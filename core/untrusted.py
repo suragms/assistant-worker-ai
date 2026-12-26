@@ -17,8 +17,17 @@ def wrap(text: str, source: str) -> str:
             f"{text}\n[END OUTSIDE DATA {boundary}]")
 
 
+class Failed(str):
+    """A tool's answer saying it did not do what was asked. It reads like any other answer;
+    work that runs steps can tell it apart."""
+
+
 class AppNote(str):
     """A tool result written by the app itself, which the model may act on."""
+
+
+class Refused(AppNote, Failed):
+    """The app itself would not do it."""
 
 
 def for_model(result, source: str) -> str:

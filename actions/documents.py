@@ -4,6 +4,7 @@ from __future__ import annotations
 from core.documents import answers, export, library, tables
 from core.documents.extract import DocumentError
 from core.providers.base import ProviderError
+from core.untrusted import Failed
 
 
 def handle(parameters: dict, player=None) -> str:
@@ -31,7 +32,7 @@ def handle(parameters: dict, player=None) -> str:
                 return "No documents to search. Name a file or add one first."
             documents, unread = _open_all(names)
             if not documents:
-                return "\n".join(unread)
+                return Failed("\n".join(unread))
             if action == "search":
                 found = answers.search(documents, query)
                 text = "\n\n".join(f"{doc}, {where}: {piece[:400]}" for doc, where, piece in found) \
@@ -53,7 +54,7 @@ def handle(parameters: dict, player=None) -> str:
             return _shown(player, "Comparison", answers.compare(document, answers.open_listed(other)))
         if action in ("tables", "export_table"):
             if not document.tables:
-                return f"No table was found in {document.name}."
+                return Failed(f"No table was found in {document.name}.")
             number = max(1, int(parameters.get("table") or 1))
             if number > len(document.tables):
                 return f"There are {len(document.tables)} tables in {document.name}."
@@ -66,9 +67,9 @@ def handle(parameters: dict, player=None) -> str:
             return f"Saved: {tables.write(table.rows, out)}"
         return f"Unknown action: {action}"
     except (DocumentError, ProviderError) as error:
-        return str(error)
+        return Failed(error)
     except (OSError, ValueError) as error:
-        return f"That did not work: {error}"
+        return Failed(f"That did not work: {error}")
 
 
 def _open_all(names: list) -> tuple:
@@ -107,5 +108,5 @@ TOOL = {
         },
         "required": ["action"],
     },
-    "handler": "handle",
+    "handler": handle,
 }
