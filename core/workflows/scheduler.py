@@ -109,7 +109,10 @@ LOW_DISK = 1024**3
 
 def health(now: datetime) -> None:
     """Trouble the user would otherwise find out about the hard way. Each is said once in a while."""
-    free = shutil.disk_usage(USER_DATA_DIR if USER_DATA_DIR.exists() else Path.home()).free
+    try:
+        free = shutil.disk_usage(USER_DATA_DIR if USER_DATA_DIR.exists() else Path.home()).free
+    except OSError:
+        free = LOW_DISK  # unknown is not low; the rest of the tick still runs
     if free < LOW_DISK:
         notifications.notify("Low disk space", f"{free / 2**20:.0f} MB left. Saving may start to fail.",
                              key="health:disk", now=now)

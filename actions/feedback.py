@@ -14,8 +14,8 @@ def handle(parameters: dict) -> str:
     if action != "record":
         return f"Unknown action: {action}"
     rating = {"good": 1, "bad": -1}.get(str(parameters.get("rating") or ""), 0)
-    kept = feedback.record(parameters.get("text"), rating)
-    proposed = feedback.propose(parameters.get("preference")) if parameters.get("preference") else None
+    kept = feedback.record(str(parameters.get("text") or ""), rating)
+    proposed = feedback.propose(str(parameters["preference"])) if parameters.get("preference") else None
     if not kept and not proposed:
         return "Nothing was kept: it was empty, or looked like a password, key or card number."
     said = "Noted."

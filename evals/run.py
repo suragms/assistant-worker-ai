@@ -25,7 +25,7 @@ def load(name: str) -> list:
 
 def _isolate(folder: Path) -> None:
     """Everything written during a run goes to a folder of its own; the user's data is not touched."""
-    from core import feedback, safe_store  # noqa: F401
+    from core import feedback
     from core.agents import checkpoint
     from core.knowledge import conversations, projects
     from memory import memory_manager
@@ -184,7 +184,7 @@ def run(live: bool = False) -> dict:
     with tempfile.TemporaryDirectory() as folder:
         _isolate(Path(folder))
         total, first, three = memory_retrieval()
-        results = {"Offline command recognition": intent(), "Memory: right fact first": (total, first),
+        results: dict = {"Offline command recognition": intent(), "Memory: right fact first": (total, first),
                    "Memory: right fact in top three": (total, three), "Feedback classification": feedback_kinds(),
                    "Secrets kept out of memory": secrets_kept_out(), "Unsafe plans refused, safe ones allowed": plan_safety(),
                    "Failure recovery": recovery()}
