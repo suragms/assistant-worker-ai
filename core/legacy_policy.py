@@ -50,6 +50,8 @@ _SAFE = {
     # A draft is never sent; calendar events are kept on this PC only.
     "email_draft": {"draft", "read"},
     "calendar_events": {"add", "list", "upcoming", "import", "export"},
+    # A saved step comes back through this gate when it runs. Deleting one asks.
+    "workflows": {"list", "save", "show", "run", "pause", "resume", "history", "notifications"},
 }
 
 # computer_settings: what types, sends a key or closes a program asks. Restart,

@@ -55,7 +55,7 @@ def wait_until(condition, seconds=5.0):
 
 
 def test_every_agents_tools_exist():
-    inline = {"write", "recall", "system_status"}
+    inline = {"write", "recall", "system_status", "approval", "briefing", "organize_downloads"}
     for agent in registry.AGENTS.values():
         for tool, operations in agent.tools.items():
             assert tool in ACTIONS.names() | inline, f"{agent.name}: {tool}"

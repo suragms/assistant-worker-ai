@@ -13,7 +13,7 @@ import threading
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
-from core import confirm, llm_task, untrusted
+from core import approvals, confirm, llm_task, untrusted
 from core.agents import registry
 from core.coding.repo import CodeError
 from core.jobs import JobError
@@ -158,6 +158,23 @@ def _direct(job, step: Step, results: dict, goal: str) -> str | None:
     if step.tool == "recall":
         from core.knowledge import recall
         return recall.answer(str(step.parameters.get("query") or goal))
+    if step.tool == "briefing":
+        from core.workflows import builtin
+        return builtin.daily_briefing()
+    if step.tool == "organize_downloads":
+        from core.workflows import builtin
+        return builtin.organize_downloads(job)
+    if step.tool == "approval":
+        message = str(step.parameters.get("message") or step.purpose or "Continue?")[:1000]
+        job.waiting(True)
+        try:
+            allowed = approvals.ask_and_wait("Continue the task", f"{goal}\n{message}", cancelled=job.cancelled)
+        finally:
+            job.waiting(False)
+        job.check()
+        if not allowed:
+            raise JobError("It was not allowed on screen.", "declined")
+        return "Allowed on screen."
     if step.tool == "system_status":
         from actions.system_monitor import get_system_status
         return json.dumps(get_system_status())
@@ -215,11 +232,14 @@ def execute(job, goal: str, steps: list) -> str:
         job.data["steps"] = [asdict(s) for s in steps]
 
     publish()
+    stopped = ""  # an approval not given stops everything after it
     for number, step in enumerate(steps, 1):
         job.check()
         needed = set(step.needs) | set(_REFERENCE.findall(json.dumps(step.parameters, default=str)))
         broken = [n for n in needed if by_id[n].status != "done"]
-        if broken:
+        if stopped:
+            step.fail("skipped", "not_approved", f"{stopped} was not approved.")
+        elif broken:
             step.fail("skipped", "earlier_step", f"It needs {', '.join(broken)}, which did not finish.")
         else:
             step.status = "running"
@@ -229,6 +249,8 @@ def execute(job, goal: str, steps: list) -> str:
             _run_step(job, step, parameters, results, goal)
             if step.status == "done":
                 results[step.id] = step.output
+            elif step.tool == "approval":
+                stopped = step.id
         publish()
 
     done = sum(s.status == "done" for s in steps)

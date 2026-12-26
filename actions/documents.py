@@ -24,6 +24,10 @@ def handle(parameters: dict, player=None) -> str:
         if action == "latest":
             found = library.latest(parameters.get("folder") or None, query)
             return f"The newest matching document is {found}" if found else "No matching document was found."
+        if name.casefold().startswith("latest "):
+            name = str(library.latest(parameters.get("folder") or None, name[7:]) or "")
+            if not name:
+                return Failed("No matching document was found.")
         if action in ("search", "ask"):
             if not query:
                 return "Say what to look for."

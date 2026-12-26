@@ -4,6 +4,7 @@ Only tool and operation names are written down, never what was asked or what was
 """
 from __future__ import annotations
 
+import time
 from datetime import date
 
 from core import safe_store
@@ -16,6 +17,8 @@ TIMES, DAYS = 3, 2
 _IGNORED = frozenset({"recall_memory", "save_memory", "manage_memory", "system_status", "screen_process",
                       "close_camera", "shutdown_assistant", "undo", "background_tasks"})
 _current: list = []
+_last_used = 0.0
+IDLE_SECONDS = 60.0  # this long with no further step and the request is taken to be over
 
 
 def enabled() -> bool:
@@ -23,12 +26,21 @@ def enabled() -> bool:
 
 
 def used(tool: str, operation: str = "") -> None:
+    global _last_used
     if tool in _IGNORED or not enabled():
         return
     step = f"{tool}:{operation}" if operation else tool
     if not _current or _current[-1] != step:
         _current.append(step)
     del _current[:-8]
+    _last_used = time.monotonic()
+
+
+def idle_habit() -> str:
+    """request_ended, once nothing has been done for a while; otherwise ''."""
+    if _current and time.monotonic() - _last_used >= IDLE_SECONDS:
+        return request_ended()
+    return ""
 
 
 def request_ended(today: date | None = None) -> str:

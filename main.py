@@ -127,11 +127,12 @@ from core                      import safe_store, secret_store
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
-from core                      import jobs, llm_task
+from core                      import jobs, llm_task, notifications
+from core.workflows            import scheduler
 from core.agents               import orchestrator
 from core.providers.base       import ProviderError
 from core.knowledge            import context as context_engine
-from core.knowledge            import conversations, projects, recall, session
+from core.knowledge            import conversations, habits, projects, recall, session
 from core                      import audio_devices
 from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
@@ -1228,6 +1229,11 @@ class AssistantWorkerLive:
         else:
             self._send_turn(note)
 
+    def _notify(self, title: str, text: str) -> None:
+        """A notification: on screen only. It is not spoken and starts nothing."""
+        self.ui.write_log(f"SYS: {title}: {text}")
+        self.ui.show_content(title[:48], text)
+
     def _job_event(self, job, event: str) -> None:
         """A background task started or ended: show it, and tell the model so it can say so."""
         if event == "started":
@@ -1443,6 +1449,7 @@ class AssistantWorkerLive:
         print(f"[ASSISTANT] Tool: {name}")
         _record_call(name, args)
         self.ui.set_state("THINKING")
+        habits.used(name, str(args.get("action") or ""))  # does nothing unless the user switched it on
 
 
         if name == "save_memory":
@@ -2717,6 +2724,8 @@ class AssistantWorkerLive:
         )
         set_trim_notifier(self.ui.write_log)
         jobs.get_manager().subscribe(self._job_event)
+        notifications.bind(self._notify)
+        scheduler.start(self._background_allowed)
         when_all_forgotten(lambda: self._session_log.clear())  # so no note about it is written afterwards
         from core.agent_runtime import get_runtime
         when_all_forgotten(get_runtime().tasks.clear)  # the task record names files and controls
@@ -3034,6 +3043,7 @@ class AssistantWorkerLive:
         if self._stopped.is_set():
             return
         self._stopped.set()
+        scheduler.stop()
         self._offline_voice.stop()
         if self._loop and self._loop.is_running() and self._run_task:
             self._loop.call_soon_threadsafe(self._run_task.cancel)
