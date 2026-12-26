@@ -238,7 +238,7 @@ hiddenimports = [
     "pptx",
     "docx",
     "pdfplumber",
-    "PyPDF2",
+    "pypdf",
     "pygetwindow",
     "win10toast",
     "pywinauto",
@@ -276,7 +276,7 @@ except Exception:
 
 _lightweight_excludes = ["cv2", "playwright", "torch", "tensorflow", "onnxruntime", "openwakeword",
     "faster_whisper", "kokoro", "edge_tts", "dashboard", "fastapi", "uvicorn", "qrcode",
-    "pptx", "docx", "openpyxl", "pdfplumber", "PyPDF2", "yt_dlp", "ddgs", "tinytuya",
+    "pptx", "docx", "openpyxl", "pdfplumber", "pypdf", "yt_dlp", "ddgs", "tinytuya",
     "paho", "googleapiclient", "google_auth_oauthlib", "pynvml", "wmi",
     "PyQt6.QtMultimedia", "PyQt6.QtMultimediaWidgets", "PyQt6.QtWebEngineWidgets",
     "PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.QtSql"] if LIGHTWEIGHT else []

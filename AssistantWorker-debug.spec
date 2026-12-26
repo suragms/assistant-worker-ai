@@ -116,7 +116,7 @@ hiddenimports = [
     "google.genai", "google.genai.types",
     "pyautogui", "pyperclip", "mss", "cv2", "PIL", "ddgs", "bs4",
     "playwright", "yt_dlp", "openpyxl", "pptx", "docx", "pdfplumber",
-    "PyPDF2", "pygetwindow", "win10toast", "pywinauto", "tinytuya",
+    "pypdf", "pygetwindow", "win10toast", "pywinauto", "tinytuya",
     "paho.mqtt.client", "google.auth", "google_auth_oauthlib",
     "googleapiclient", "send2trash", "youtube_transcript_api", "multipart",
 ]
