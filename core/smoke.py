@@ -30,7 +30,8 @@ def smoke_test(runtime_factory=None):
                              ("research", {"action": "history"}), ("background_tasks", {"action": "status"}),
                              ("coding", {"action": "inspect"}), ("agent_team", {"action": "list"}),
                              ("email_draft", {"action": "read"}), ("calendar_events", {"action": "list"}),
-                             ("workflows", {"action": "list"}), ("services", {"action": "list"})):
+                             ("workflows", {"action": "list"}), ("services", {"action": "list"}),
+                             ("productivity", {"action": "priorities"})):
         ran[tool] = str(registry.run(tool, parameters))
         # Running a tool imports all it is built from: a module left out of the build shows here.
         assert not ran[tool].startswith(("Tool '", "Action '")), f"{tool} does not run: {ran[tool]}"

@@ -184,6 +184,11 @@ def _direct(job, step: Step, results: dict, goal: str) -> str | None:
     if step.tool == "briefing":
         from core.workflows import builtin
         return builtin.daily_briefing()
+    if step.tool == "productivity" and registry.operation("productivity", step.parameters) in ("inbox", "meetings"):
+        from core import productivity  # inside this job: it must not wait for a job of its own
+        if registry.operation("productivity", step.parameters) == "inbox":
+            return productivity.inbox_review(job, str(step.parameters.get("query") or goal))
+        return productivity.meeting_prep(job)
     if step.tool == "organize_downloads":
         from core.workflows import builtin
         return builtin.organize_downloads(job)

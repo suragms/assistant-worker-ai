@@ -204,6 +204,14 @@ def execute(service_id: str, operation: str, args: dict) -> str:
     return _guard(service, found.name, READ, lambda: found.run(Api(service), values))
 
 
+def use(service_id: str, label: str, work: Callable):
+    """`work(api)` for the app's own reading, checked and logged like any other read."""
+    service = _service(service_id)
+    if level(service.id) == OFF:
+        raise IntegrationError(f"{service.name} is not connected.", "not_connected")
+    return _guard(service, label, READ, lambda: work(Api(service)))
+
+
 @dataclass
 class Prepared:
     title: str

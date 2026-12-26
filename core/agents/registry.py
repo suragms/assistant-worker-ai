@@ -48,7 +48,8 @@ AGENTS = {agent.name: agent for agent in (
            file_processor="info stats filter sort analyze convert", write=""),
     _agent("memory", "Finds what was said, saved or decided before", recall="", projects="list use search conversations"),
     _agent("planning", "Turns a goal into steps, asks the user to approve, and writes up results", planner="",
-           write="", approval="", briefing=""),
+           write="", approval="", briefing="", productivity="briefing inbox meetings priorities recommend "
+           "deadlines follow_ups project"),
     _agent("security", "Checks a plan against what each agent is allowed to do; it acts on nothing"),
     _agent("system", "Reports on the computer and the app's background work", system_status="",
            background_tasks="status"),
@@ -70,7 +71,7 @@ _ONLY_READS = {"web_search", "weather_report", "recall", "write", "briefing", "s
 
 
 def read_only(tool: str, parameters: dict) -> bool:
-    if tool in _ONLY_READS:
+    if tool in _ONLY_READS or tool == "productivity":
         return True
     if tool == "services":
         from core.integrations import manager

@@ -68,6 +68,8 @@ SETTINGS_SAFE = frozenset({
     "page_up", "page_down", "copy", "cut", "undo", "redo", "select_all", "save", "escape", "screenshot",
     "lock_screen", "open_settings", "file_explorer", "open_run", "dark_mode"})
 
+_SAFE["productivity"] = {"briefing", "inbox", "meetings", "priorities", "recommend", "deadlines", "follow_ups",
+                        "project"}
 KNOWN_TOOLS = _ALWAYS | set(_SAFE) | {"computer_settings", "file_processor", "send_message", "dev_agent",
                                       "desktop_agent", "open_app", "services"}
 

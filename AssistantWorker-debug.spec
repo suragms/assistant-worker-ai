@@ -59,6 +59,7 @@ except Exception:
 
 hiddenimports = [
     *collect_submodules("core.integrations"),
+    "core.productivity",
     "core.approvals",
     "core.calendar",
     "core.llm_task",

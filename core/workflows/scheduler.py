@@ -8,12 +8,15 @@ from __future__ import annotations
 import threading
 from datetime import datetime, timedelta
 
-from core import calendar, jobs, notifications, planner
+from core import calendar, jobs, notifications, planner, productivity
 from core.knowledge import habits
 from core.workflows import run, store
 
 LATE = timedelta(hours=6)
 TICK_SECONDS = 30
+WATCH_EVERY = timedelta(minutes=10)
+_watched: datetime | None = None
+_watching = threading.Lock()
 _stop = threading.Event()
 _thread: threading.Thread | None = None
 
@@ -64,10 +67,34 @@ def mention(now: datetime) -> None:
         notifications.notify("Tasks due", "; ".join(t["text"] for t in due[:5]), key=f"tasks:{now.date()}", now=now)
 
 
+def watch_accounts(now: datetime) -> threading.Thread | None:
+    """Look at connected accounts, if switched on. On its own thread: the network must not stop the clock."""
+    global _watched
+    options = notifications.settings()
+    if not (options["enabled"] and options["watch_accounts"]) or _watched and now - _watched < WATCH_EVERY:
+        return None
+    if not _watching.acquire(blocking=False):
+        return None
+    _watched = now
+
+    def look():
+        try:
+            productivity.watch(now)
+        except Exception as error:
+            print(f"[Workflows] watching accounts: {type(error).__name__}")
+        finally:
+            _watching.release()
+
+    thread = threading.Thread(target=look, daemon=True, name="watch-accounts")
+    thread.start()
+    return thread
+
+
 def tick(now: datetime | None = None) -> None:
     now = now or datetime.now()
     run_due(now)
     mention(now)
+    watch_accounts(now)
     notifications.flush(now)
     habit = habits.idle_habit()
     if habit:
