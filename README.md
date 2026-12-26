@@ -63,6 +63,11 @@ for what is done, what is not and what has not been tried, and the
 - Existing cloud voice, local intent routing, memory, tray, reminders and plugins
   remain available subject to their installed providers and the migration guard.
 
+## Documentation
+
+[User guide](docs/USER_GUIDE.md) · [Developer guide](docs/DEVELOPER_GUIDE.md) ·
+[Releases](docs/RELEASE.md)
+
 ## Installation and development
 
 Use Python 3.11 x64 on Windows 11 in a clean virtual environment. Source was

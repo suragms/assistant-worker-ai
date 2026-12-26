@@ -447,6 +447,13 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
         return f"Could not open a browser for: {url}"
 
 
+_NO_PASSWORDS = "That is a password field, which the assistant does not fill. Type it yourself."
+
+
+async def _is_password(field) -> bool:
+    return (await field.get_attribute("type") or "").lower() == "password"
+
+
 class _BrowserSession:
     """
     A full session for one browser instance.
@@ -741,6 +748,8 @@ class _BrowserSession:
         page = await self._get_page()
         try:
             el = page.locator(selector).first if selector else page.locator(":focus")
+            if await _is_password(el):
+                return _NO_PASSWORDS
             if clear_first:
                 await el.clear()
             await el.type(text, delay=50)
@@ -783,6 +792,9 @@ class _BrowserSession:
         for selector, value in fields.items():
             try:
                 el = page.locator(selector).first
+                if await _is_password(el):
+                    results.append(f"✗ {selector}: {_NO_PASSWORDS}")
+                    continue
                 await el.clear()
                 await el.type(str(value), delay=40)
                 results.append(f"✓ {selector}")
@@ -829,6 +841,8 @@ class _BrowserSession:
                 el = loc.first
                 if await el.count() == 0:
                     continue
+                if await _is_password(el):
+                    return _NO_PASSWORDS
                 await el.clear()
                 await el.type(text, delay=50)
                 return f"Typed into ({method}): '{description}'"
