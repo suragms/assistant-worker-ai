@@ -9,6 +9,7 @@ import threading
 from datetime import datetime, timedelta
 
 from core import calendar, jobs, notifications, planner, productivity
+from core.agents import checkpoint
 from core.knowledge import habits
 from core.workflows import run, store
 
@@ -90,11 +91,22 @@ def watch_accounts(now: datetime) -> threading.Thread | None:
     return thread
 
 
+def mention_unfinished(now: datetime) -> None:
+    """Runs that stopped part-way, so they can be finished."""
+    running = {job.data.get("run") for job in jobs.get_manager().running()}
+    for left in checkpoint.unfinished():
+        if left["id"] not in running:
+            notifications.notify("Unfinished work", f"{left['goal']}: {left['done']} of {left['steps']} steps done. "
+                                 "Finish it in Workspace → Activity.", key=f"unfinished:{left['id']}", now=now)
+            return
+
+
 def tick(now: datetime | None = None) -> None:
     now = now or datetime.now()
     run_due(now)
     mention(now)
     watch_accounts(now)
+    mention_unfinished(now)
     notifications.flush(now)
     habit = habits.idle_habit()
     if habit:

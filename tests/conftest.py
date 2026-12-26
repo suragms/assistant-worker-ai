@@ -32,6 +32,26 @@ def own_stores(tmp_path, monkeypatch):
             monkeypatch.setattr(loaded, name, tmp_path / "stores" / file, raising=False)
     from core.knowledge import session
     session.clear()
+    _no_real_accounts(monkeypatch)
+
+
+def _no_real_accounts(monkeypatch):
+    """A test must never reach a real service: a proxy could add real credentials on the way."""
+    from urllib.parse import urlsplit
+
+    import requests
+
+    from core.integrations import manager
+    hosts = {host for account in manager.accounts().values() for host in account.hosts}
+    hosts |= {"oauth2.googleapis.com", "login.microsoftonline.com", "github.com"}
+    real = requests.request
+
+    def guarded(method, url, *args, **kwargs):
+        if urlsplit(str(url)).hostname in hosts:
+            raise AssertionError(f"A test tried to reach {urlsplit(str(url)).hostname} without a stand-in.")
+        return real(method, url, *args, **kwargs)
+
+    monkeypatch.setattr(requests, "request", guarded)
 
 
 OWN_STORES = {
