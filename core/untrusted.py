@@ -45,6 +45,12 @@ def shorten(text: str, limit: int) -> str:
     return text[:limit - len(tail)] + tail
 
 
+def finished_task(title: str, outcome: str) -> str:
+    """What the model is told when a background task has ended."""
+    return (f"[APP] A background task has ended: {one_line(title)}. Tell the user in one or two short sentences, "
+            "claiming no more than the data shows.\n" + wrap(outcome, "that task"))
+
+
 def approved_action(title: str, result: str) -> str:
     """What the model is told once the user has allowed an action and it has run."""
     return (f"[APP] The user allowed this action and it has now run: {one_line(title)}. "

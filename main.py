@@ -127,7 +127,7 @@ from core                      import safe_store, secret_store
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
-from core                      import llm_task
+from core                      import jobs, llm_task
 from core.providers.base       import ProviderError
 from core.knowledge            import context as context_engine
 from core.knowledge            import conversations, projects, recall, session
@@ -1215,11 +1215,24 @@ class AssistantWorkerLive:
 
     def _action_done(self, title: str, result: str) -> None:
         """An allowed action runs after the model has moved on, so tell it what came of it."""
-        note = untrusted.approved_action(title, result)
+        self._tell_model(untrusted.approved_action(title, result))
+
+    def _tell_model(self, note: str) -> None:
         if uses_other_provider():
             self._providers.report(note)
         else:
             self._send_turn(note)
+
+    def _job_event(self, job, event: str) -> None:
+        """A background task started or ended: show it, and tell the model so it can say so."""
+        if event == "started":
+            self.ui.write_log(f"SYS: Working in the background: {job.title} (task {job.id})")
+        elif event == "finished":
+            outcome = job.result or (job.error or {}).get("message", "") or "It was stopped."
+            self.ui.write_log(f"SYS: {job.title}: {job.state}.")
+            if job.state != "cancelled":
+                self.ui.show_content(job.title[:48], str(job.data.get("report") or outcome)[:4000])
+                self._tell_model(untrusted.finished_task(job.title, f"{job.state}. {outcome}"[:3000]))
 
     def speak_error(self, tool_name: str, error: str):
         short = str(error)[:120]
@@ -2698,6 +2711,7 @@ class AssistantWorkerLive:
             done = self._action_done,
         )
         set_trim_notifier(self.ui.write_log)
+        jobs.get_manager().subscribe(self._job_event)
         when_all_forgotten(lambda: self._session_log.clear())  # so no note about it is written afterwards
         from core.agent_runtime import get_runtime
         when_all_forgotten(get_runtime().tasks.clear)  # the task record names files and controls

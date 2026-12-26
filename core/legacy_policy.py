@@ -39,6 +39,9 @@ _SAFE = {
     # Reading and reporting. An export always makes a new file and never replaces one.
     "documents": {"add", "list", "remove", "latest", "read", "search", "ask", "summarize", "compare", "tables",
                   "export_table"},
+    # Web reading only, into a report of its own.
+    "research": {"start", "history", "show", "export"},
+    "background_tasks": {"status", "result", "cancel"},
 }
 
 # computer_settings: what types, sends a key or closes a program asks. Restart,
