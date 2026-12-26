@@ -20,9 +20,9 @@ IN_PROMPT = 12
 _KINDS = (  # first match wins
     ("workflow", r"\b(workflow|routine|schedule[ds]?)\b"),
     ("agent", r"\bagents?\b"),
-    ("style", r"\b(short(er)?|long(er)?|brief|tone|formal|casual|polite|language|bullet|style|verbose|explain)\b"),
+    ("style", r"\b(short(er)?|long(er)?|brief|tone|formal|casual|polite|language|bullet|style|verbose|explain|too (much|many|long)|saying)\b"),
     ("tool", r"\b(tool|browser|chrome|edge|file search|app|open(ed)?)\b"),
-    ("correction", r"\b(wrong|incorrect|mistake|not true|actually|should be|is on|isn't)\b"),
+    ("correction", r"\b(wrong|incorrect|mistake|not true|actually|should be|is on|isn't|useless)\b"),
 )
 
 

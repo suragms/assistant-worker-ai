@@ -17,7 +17,7 @@ _DROP = r"(?:delete|remove|cancel)(?: the| my)?"
 
 _RULES = [(name, re.compile(pattern, re.I)) for name, pattern in (
     ("list_reminders", rf"(?:what|which) reminders (?:do i have|are set|have i set)|{_SHOW} reminders|what are my reminders"),
-    ("set_reminder", r"(?:please )?(?:remind me|(?:set|add|create) (?:a |an )?reminder)\b(.*)"),
+    ("set_reminder", r"(?:(?:can|could) you )?(?:please )?(?:remind me|(?:set|add|create) (?:a |an )?reminder)\b(.*)"),
     ("cancel_reminder", rf"{_DROP} reminder(?: to| about| for)? (.+)|{_DROP} (.+?) reminder"),
     ("briefing", r"(?:what's|what is|how's|how is|how does) my day(?: like| look| looking| look like)?(?: today)?"
                  r"|(?:give me )?(?:my |the )?daily briefing|brief me"),

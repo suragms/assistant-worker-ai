@@ -464,15 +464,18 @@ _RELATED = tuple(frozenset(group.split()) for group in (
     "drink coffee tea",
     "birthday born age",
     "family sister brother mother mum mom father dad wife husband partner son daughter child children kid parent",
-    "friend colleague boss people",
+    "friend colleague boss manager people",
     "project build building app",
     "plan wish goal want trip travel holiday vacation",
+    "buy purchase shopping",
+    "exercise gym workout fitness",
+    "vehicle car bike maintenance service",
     "music song band artist",
     "film movie series show",
     "game play sport hobby",
 ))
 _NOT_ASKED_FOR = frozenset("a an and are about at do does for from he her him his how in is me my of on or she "
-                           "that the their them they this to was what when where who with you your".split())
+                           "that the their them they this to was what when where who with you your like must".split())
 
 
 def _score(query_words: list[str], related: set, cat: str, key: str, value: str) -> int:
@@ -493,8 +496,8 @@ def _score(query_words: list[str], related: set, cat: str, key: str, value: str)
             score += 3
         if w in cat:
             score += 1
-    # A related word counts for less than the word that was asked.
-    score += 2 * len(related & _key_words(key)) + len(related & {_singular(w) for w in _plain(value).split()})
+    # A related word naming the fact counts for more than a passing mention inside a value.
+    score += 4 * len(related & _key_words(key)) + len(related & {_singular(w) for w in _plain(value).split()})
     return score
 
 
