@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0-beta.1]
+
 ### Security
 - One gate judges every tool the AI can call: an operation not listed as safe is asked about on screen
   first. A space after an action name, typing through computer settings, running code and blind clicks

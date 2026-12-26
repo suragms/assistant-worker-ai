@@ -23,6 +23,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $Root   = Split-Path -Parent $PSScriptRoot
+$Version = [regex]::Match((Get-Content (Join-Path $Root "core\version.py") -Raw), 'VERSION = "([^"]+)"').Groups[1].Value
 $Dist   = Join-Path $Root "dist"
 $Build  = Join-Path $Root "build"
 $Spec   = if ($Debug) { "AssistantWorker-debug.spec" } else { "AssistantWorker.spec" }
@@ -113,15 +114,15 @@ if ($Installer -and -not $Debug) {
         Write-Host "Building installer with Inno Setup ($iscc)..." -ForegroundColor Cyan
         & $iscc (Join-Path $Root "installer\AssistantWorker.iss")
         if ($LASTEXITCODE -eq 0) {
-            $setupSrc = Join-Path $Root "installer\Output\AssistantWorker-Setup-1.0.0.exe"
+            $setupSrc = Join-Path $Root "installer\Output\AssistantWorker-Setup-$Version.exe"
             $relDir = Join-Path $Root "release"
             if (-not (Test-Path $relDir)) { New-Item -ItemType Directory -Path $relDir | Out-Null }
-            $setupDst = Join-Path $relDir "AssistantWorker-Setup-1.0.0.exe"
+            $setupDst = Join-Path $relDir "AssistantWorker-Setup-$Version.exe"
             Copy-Item -Path $setupSrc -Destination $setupDst -Force
             Write-Host "Installer built & copied to release: $setupDst" -ForegroundColor Green
 
-            # Also package the release folder AssistantWorker-1.0.0-Windows-x64
-            $relBinDir = Join-Path $relDir "AssistantWorker-1.0.0-Windows-x64"
+            # Also package the release folder AssistantWorker-$Version-Windows-x64
+            $relBinDir = Join-Path $relDir "AssistantWorker-$Version-Windows-x64"
             if (Test-Path $relBinDir) { Remove-Item $relBinDir -Recurse -Force }
             Copy-Item -Path (Join-Path $Dist $ExeDir) -Destination $relBinDir -Recurse -Force
             Write-Host "Packaged release binaries copied to: $relBinDir" -ForegroundColor Green
