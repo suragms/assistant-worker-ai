@@ -2,9 +2,9 @@
 import time
 
 import pytest
+from PyQt6 import sip
 
-
-from core import jobs, notifications
+from core import confirm, jobs, notifications
 from core.knowledge import conversations, projects
 from core.research import history
 from core.workflows import store
@@ -20,7 +20,8 @@ def window(monkeypatch, tmp_path, application):
     made = ws.Workspace()
     made.show()
     yield made
-    made.close()
+    if not sip.isdeleted(made):  # a test may have closed it
+        made.close()
 
 
 def page(window, kind):
@@ -108,3 +109,87 @@ def test_notes_and_settings(window):
     settings.quiet_start.setText("late")
     settings.save_quiet()
     assert "did not work" in settings.status.text()
+
+
+def settle(application, until, seconds=5):
+    end = time.monotonic() + seconds
+    while not until() and time.monotonic() < end:
+        application.processEvents()
+        time.sleep(.01)
+    assert until()
+
+
+def test_the_day_is_shown_without_blocking(window, application):
+    today = page(window, ws.Today)
+    settle(application, lambda: "No open tasks" in today.view.toPlainText())
+    today.views["Priorities"].click()
+    settle(application, lambda: "Nothing is waiting" in today.view.toPlainText())
+
+
+def test_an_account_is_connected_checked_and_disconnected_from_the_page(window, application, monkeypatch):
+    from core.integrations import manager
+    from tests import fake_services
+    fake = fake_services.install(monkeypatch)
+    fake.on("GET", "api.github.com/user", {"login": "octo"})
+    services = page(window, ws.Services)
+    services.list.setCurrentRow(list(manager.accounts()).index("github"))
+    assert services.token.isVisibleTo(services) and not services.client_secret.isVisibleTo(services)
+    assert not services.sign_in.isVisibleTo(services) and not services.check.isEnabled()
+    services.token.setText("example-token")
+    services.with_token.click()
+    settle(application, lambda: "Connected as octo" in services.status.text())
+    assert manager.level("github") == "read" and services.token.text() == ""
+    assert "connected as octo" in services.list.item(services.list.currentRow()).text()
+    assert "example-token" not in services.log.toPlainText() and "github" in services.log.toPlainText()
+    services.check.click()
+    settle(application, lambda: "Working" in services.status.text() and not services.busy)
+    services.remove.click()
+    assert manager.connected("github"), "the first press only asks"
+    services.remove.click()
+    settle(application, lambda: not manager.connected("github") and not services.busy)
+
+
+def test_a_waiting_question_is_shown_in_the_workspace(window, application):
+    from tests import fake_services
+    screen = fake_services.Screen()
+    try:
+        confirm.request("x", "Gmail: send", "To: a@example.com", lambda: "sent")
+        window._tick()
+        assert window.question.isVisibleTo(window) and "Gmail: send" in window.asked.text()
+        confirm.resolve(False)
+        window._tick()
+        assert not window.question.isVisibleTo(window)
+    finally:
+        screen.restore()
+
+
+def test_an_unfinished_run_is_listed_and_finished(window, application, monkeypatch):
+    from core.agents import checkpoint, orchestrator
+    monkeypatch.setattr(orchestrator, "_tool_runner", lambda name, parameters: "found")
+    steps = orchestrator.parse([{"id": "s1", "agent": "research", "tool": "web_search", "parameters": {"query": "q"}}])
+    checkpoint.save("abc", "Look it up", steps)
+    activity = page(window, ws.Activity)
+    activity.refresh()
+    assert "Look it up — 0 of 1 steps done" in rows(activity.left)[0]
+    activity.left.setCurrentRow(0)
+    activity.finish()
+    settle(application, lambda: not checkpoint.unfinished())
+
+
+def test_an_answer_for_a_closed_window_is_dropped(window, application, monkeypatch):
+    import threading
+
+    from PyQt6.QtCore import QCoreApplication, QEvent
+    errors, release, sent = [], threading.Event(), threading.Event()
+    monkeypatch.setattr("sys.excepthook", lambda *args: errors.append(args))  # instead of ending the process
+    today = page(window, ws.Today)
+    settle(application, lambda: not today.busy)
+    tell = today.tell
+    monkeypatch.setattr(today, "tell", lambda *a: (tell(*a), sent.set()))
+    today.background(lambda: release.wait(5) and "late", today.view.setPlainText)
+    release.set()
+    assert sent.wait(5)  # the answer is queued for the window's thread
+    window.close()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+    application.processEvents()
+    assert sip.isdeleted(today) and not errors

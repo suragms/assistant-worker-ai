@@ -1,4 +1,5 @@
-"""The workspace window: background work, research, code, documents, workflows, memory and settings.
+"""The workspace window: the day, connected services, background work, research, code, documents,
+workflows, memory and settings.
 
 It shows what the app already does by voice and typing, and calls the same functions. Work that
 takes time runs as a background job, so the window never waits for it.
@@ -9,9 +10,10 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
                              QPlainTextEdit, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from core import jobs, notifications
+from core import confirm, jobs, notifications
 from theme import C
-from widgets.ui_kit import Dialog, Switch, card, label, push, row, sheet
+from widgets import workspace_accounts
+from widgets.ui_kit import Dialog, Switch, card, label, push, readable, row, sheet
 
 
 def _extra_sheet() -> str:
@@ -23,6 +25,11 @@ def _extra_sheet() -> str:
         QListWidget::item:selected {{ background: {C.PRI_GHO}; color: {C.TEXT}; }}
         QListWidget#nav {{ background: {C.PANEL}; border: none; border-radius: 0; padding: 12px 8px; }}
         QListWidget#nav::item {{ padding: 9px 12px; }}
+        QComboBox {{ color: {C.TEXT}; background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 8px;
+            padding: 5px 10px; min-width: 150px; font: 10pt "Segoe UI"; }}
+        QComboBox:focus {{ border: 2px solid {C.PRI}; padding: 4px 9px; }}
+        QComboBox QAbstractItemView {{ color: {C.TEXT}; background: {C.PANEL2}; selection-background-color: {C.PRI_GHO};
+            selection-color: {C.TEXT}; }}
     """
 
 
@@ -132,15 +139,30 @@ class Activity(Page):
         frame, box = card("Background work", "Research, code changes, agent plans and workflows.")
         self.list = self.listing(box, "Background work", 180)
         self.list.currentItemChanged.connect(lambda *_: self.show_job())
+        self.pause = push("Pause", lambda: self.hold(True))
+        self.resume = push("Resume", lambda: self.hold(False))
         self.stop = push("Stop selected", self.cancel, "danger")
-        self.buttons(box, self.stop, push("Stop all", lambda: self.do(
+        self.buttons(box, self.pause, self.resume, self.stop, push("Stop all", lambda: self.do(
             lambda: f"Stopping {jobs.get_manager().cancel_all()}."), "danger"))
         self.detail = self.reader(box, "Progress and result")
         self.box.addWidget(frame)
-        self._drawn = None
+        frame, box = card("Unfinished", "Plans and workflows that stopped part-way, also before a restart. Running one "
+                                        "again does only what is left. Kept for a week.")
+        self.left = self.listing(box, "Unfinished runs", 90)
+        self.forget_left = push("Forget", self.forget, "danger")
+        self.buttons(box, push("Finish", self.finish, "primary"), self.forget_left)
+        self.box.addWidget(frame)
+        self._drawn = self._left = None
 
     def refresh(self):
+        from core.agents import checkpoint
         found = jobs.get_manager().all()
+        running = {j.data.get("run") for j in jobs.get_manager().running()}
+        left = [r for r in checkpoint.unfinished() if r["id"] not in running]
+        if left != self._left:
+            self._left = left
+            _items(self.left, [(r["id"], f"{r['when']}  {r['goal']} — {r['done']} of {r['steps']} steps done")
+                               for r in left], "Nothing is left unfinished.")
         state = [(j.id, j.state, len(j.steps)) for j in found]
         if state != self._drawn:  # redrawing every second would move the reader around
             self._drawn = state
@@ -149,9 +171,31 @@ class Activity(Page):
                    "Nothing has run since the app started.")
             self.show_job()
 
+    def hold(self, pause: bool):
+        job_id, manager = _chosen(self.list), jobs.get_manager()
+        if pause:
+            self.do(lambda: "It pauses before its next step." if manager.pause(job_id) else "It cannot be paused.")
+        else:
+            self.do(lambda: "Going on." if manager.resume(job_id) else "It is not paused.")
+
+    def finish(self):
+        from core.workflows import run
+        run_id = _chosen(self.left)
+        if run_id:
+            self.do(lambda: f"Running what is left: {run.resume(run_id).title}.")
+
+    def forget(self):
+        from core.agents import checkpoint
+        run_id = _chosen(self.left)
+        if run_id and self.sure(self.forget_left, run_id):
+            self.do(lambda: checkpoint.forget(run_id) or "Forgotten.")
+
     def show_job(self):
         job = jobs.get_manager().get(_chosen(self.list))
-        self.stop.setEnabled(bool(job) and job.state in ("running", "waiting"))
+        live = bool(job) and job.state not in jobs.ENDED
+        self.stop.setEnabled(live)
+        self.pause.setEnabled(live and job.pausable and job.go.is_set())
+        self.resume.setEnabled(live and not job.go.is_set())
         if job is None:
             self.detail.setPlainText("")
             return
@@ -280,7 +324,7 @@ class Documents(Page):
         from core.documents import library
         _items(self.list, [(e["path"], e["path"]) for e in library.entries()], "No documents yet. Add a file.")
         job = jobs.get_manager().get(self._job) if self._job else None
-        if job and job.state not in ("running", "waiting"):
+        if job and job.state in jobs.ENDED:
             self.view.setPlainText(job.result or (job.error or {}).get("message", ""))
             self._job = ""
             self.say("")
@@ -485,6 +529,10 @@ class Settings(Page):
         self.notify = Switch("Show notifications", "Events about to start, tasks due and work that failed.")
         self.notify.toggled.connect(lambda on: self.do(lambda: (notifications.configure(enabled=on), "")[1]))
         box.addWidget(self.notify)
+        self.watch = Switch("Watch connected accounts", "Every ten minutes, look for important mail and meetings "
+                                                        "about to start. This reads from the connected services.")
+        self.watch.toggled.connect(lambda on: self.do(lambda: (notifications.configure(watch_accounts=on), "")[1]))
+        box.addWidget(self.watch)
         self.quiet_start, self.quiet_end = self.entry("Quiet from, HH:MM"), self.entry("Until, HH:MM")
         box.addLayout(row(self.quiet_start, self.quiet_end, push("Save quiet hours", self.save_quiet)))
         self.box.addWidget(frame)
@@ -498,6 +546,7 @@ class Settings(Page):
         for key, switch in self.switches.items():
             self._set(switch, bool(config.get(key)))
         self._set(self.notify, options["enabled"])
+        self._set(self.watch, options["watch_accounts"])
         for edit, key in ((self.quiet_start, "quiet_start"), (self.quiet_end, "quiet_end")):
             if not edit.hasFocus():
                 edit.setText(options[key])
@@ -518,7 +567,8 @@ class Settings(Page):
                                                 quiet_end=self.quiet_end.text()) and "Saved.")
 
 
-PAGES = (Activity, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
+Today, Services = workspace_accounts.pages()
+PAGES = (Today, Services, Activity, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
 
 
 class Workspace(Dialog):
@@ -542,7 +592,18 @@ class Workspace(Dialog):
             self.stack.addWidget(page)
         self.nav.currentRowChanged.connect(self._show)
         layout.addWidget(self.nav)
-        layout.addWidget(self.stack, 1)
+        right = QVBoxLayout()
+        right.setSpacing(0)
+        self.question = QWidget()  # the on-screen question is in the main window, which this one may cover
+        notice = QHBoxLayout(self.question)
+        notice.setContentsMargins(24, 10, 24, 0)
+        self.asked = label("", "error")
+        notice.addWidget(self.asked, 1)
+        notice.addWidget(push("Show the question", self.show_question, "primary"))
+        self.question.hide()
+        right.addWidget(self.question)
+        right.addWidget(self.stack, 1)
+        layout.addLayout(right, 1)
         self.clock = QTimer(self)
         self.clock.timeout.connect(self._tick)
         self.clock.start(1000)
@@ -555,7 +616,18 @@ class Workspace(Dialog):
         self.stack.setCurrentIndex(number)
         self.pages[number].refresh()
 
+    def show_question(self):
+        window = self.parentWidget()
+        if window is not None:
+            window.showNormal()
+            window.raise_()
+            window.activateWindow()
+
     def _tick(self):
+        title = confirm.pending_title()
+        self.question.setVisible(bool(title))
+        if title:
+            self.asked.setText(f"Waiting for your answer: {readable(title)}")
         page = self.stack.currentWidget()
         if isinstance(page, (Activity, Documents)):  # what can change on its own
             page.refresh()

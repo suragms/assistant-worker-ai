@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from core import approvals, calendar, jobs, planner
+from core import approvals, calendar, jobs, planner, productivity
 
 KINDS = {"PDF": {".pdf"}, "Word": {".doc", ".docx", ".odt"}, "Spreadsheets": {".xls", ".xlsx", ".csv", ".ods"},
          "Presentations": {".ppt", ".pptx", ".odp"}, "Text": {".txt", ".md", ".rtf"}}
@@ -16,6 +16,7 @@ def daily_briefing(now: datetime | None = None) -> str:
     lines = [planner.briefing(now=now)]
     events = calendar.between(now, datetime.combine(now.date(), datetime.min.time()) + timedelta(days=1))
     lines.append("Events today: " + "; ".join(map(calendar.line, events[:10])) if events else "No more events today.")
+    lines += productivity.briefing_extra(now)
     failed = [j for j in jobs.get_manager().all() if j.state == "failed"][:3]
     if failed:
         lines.append("Background work that failed: " + "; ".join(j.title for j in failed))

@@ -6,6 +6,31 @@ def _step(tool: str, purpose: str, needs=(), **parameters) -> dict:
 
 
 TEMPLATES = {
+    "review recruiter mail": {
+        "description": "Find the recruiter mail that matters, summarize it and suggest replies",
+        "steps": [_step("productivity", "Read and summarize recruiter mail", action="inbox",
+                        query="recruiter interview job offer role")],
+    },
+    "plan my day": {
+        "description": "Meetings, deadlines and priorities made into a schedule for today",
+        "steps": [_step("briefing", "Gather today's events, reminders and tasks"),
+                  _step("productivity", "Order what is waiting", action="priorities"),
+                  _step("write", "Write the schedule", instruction=(
+                      "Make a schedule for today around the fixed events, with the most pressing work first:"
+                      "\n{{s1}}\n{{s2}}"))],
+    },
+    "review repository activity": {
+        "description": "Recent commits of the repository you pushed to last, and open issues that involve you",
+        "steps": [_step("services", "Read recent commits", service="github", action="activity"),
+                  _step("services", "Read open issues", service="github", action="issues"),
+                  _step("write", "Point out what is unresolved", instruction=(
+                      "List the unresolved issues and what recent work touched them:\n{{s1}}\n{{s2}}"))],
+    },
+    "summarize project documents": {
+        "description": "Find documents about a project and summarize them; asks which project",
+        "steps": [_step("documents", "Find and read the documents about {topic}", action="ask",
+                        question="Summarize what the documents say about {topic}")],
+    },
     "daily development briefing": {
         "description": "Today's reminders, tasks and events, and where the current project stands",
         "steps": [_step("briefing", "Gather today's reminders, tasks, events and background work"),

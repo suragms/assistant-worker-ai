@@ -37,15 +37,21 @@ for what is done, what is not and what has not been tried, and the
 - Short-lived Downloads / newest PDF context, compact action history and optional
   temporary target highlights.
 - Verified key presses, shortcuts, double/right clicks, copy and paste.
-- A **Workspace** window (header button or Ctrl+Shift+W) for background work, research,
-  code, documents, workflows, memory, permissions and settings.
+- A **Workspace** window (header button or Ctrl+Shift+W) for your day, connected services,
+  background work, research, code, documents, workflows, memory, permissions and settings.
+- Optional [connected services](docs/INTEGRATIONS.md): Gmail, Google Calendar and Drive,
+  Outlook mail and calendar, GitHub, Slack and Notion, each off, read only, or read and
+  change. Every change asks on screen first.
+- A briefing, important mail, meeting preparation, priorities, unanswered mail, deadlines
+  and project progress. [Workflow examples](docs/WORKFLOWS.md).
 - Research that reads several sources, marks what they support, and saves PDF or Markdown.
 - Work in an existing code project: a change is shown before it is written; tests and git
   commits, branches and pushes ask first.
 - Questions, summaries and tables from your PDF, Word, Excel, CSV and text files.
 - Plans carried out by specialist helpers that each have a fixed, limited set of tools.
 - Workflows you can save and schedule while the app is open, with on-screen notices and
-  quiet hours. Email is drafted, never sent.
+  quiet hours. Pause, resume, and finishing what was left after a restart. Email is sent
+  only from a connected account and only after your yes on screen.
 - Planner: tasks, notes and repeating reminders, by voice, typing or its own screen,
   with a daily briefing ("What's my day?").
 - Plans of several steps are recorded and can be checked, resumed or cancelled, also
@@ -396,6 +402,9 @@ connection: the windows on Windows, the phone page in Chromium at the size of a 
 
 ## Troubleshooting
 
+- **Connected services:** see [troubleshooting](docs/INTEGRATIONS.md#troubleshooting).
+  Design and limits: [architecture](docs/PHASE4_ARCHITECTURE.md),
+  [security](docs/PHASE4_SECURITY.md).
 - **Screen off/protected:** enable Current window sharing, focus the target, and
   inspect your exclusions. UAC/elevated apps and inaccessible UIA controls may be
   unavailable. Do not elevate the assistant merely to bypass those restrictions.

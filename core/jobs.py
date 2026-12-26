@@ -1,7 +1,7 @@
 """Long work in the background: research, code changes, agent plans and workflows.
 
 Each job runs on a thread of its own, says what it is doing, can be cancelled at once, and
-ends done, failed or cancelled. A failure carries a code and a message fit to show.
+ends done, failed or cancelled. Work made of steps can also be paused between two of them. A failure carries a code and a message fit to show.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from core.providers.base import ProviderError
 
 logger = logging.getLogger("assistant.jobs")
 
-RUNNING, WAITING, DONE, FAILED, CANCELLED = "running", "waiting", "done", "failed", "cancelled"
+RUNNING, WAITING, PAUSED, DONE, FAILED, CANCELLED = "running", "waiting", "paused", "done", "failed", "cancelled"
 ENDED = (DONE, FAILED, CANCELLED)
 MAX_STEPS = 200
 KEPT = 100
@@ -52,6 +52,9 @@ class Job:
     def __post_init__(self):
         self.stop = threading.Event()
         self.ended = threading.Event()
+        self.go = threading.Event()  # cleared while paused
+        self.go.set()
+        self.pausable = False  # set by work that calls hold()
         self._manager = None
 
     def cancelled(self) -> bool:
@@ -67,12 +70,26 @@ class Job:
         if self._manager:
             self._manager.tell(self, "progress")
 
+    def hold(self) -> None:
+        """Between two steps: stay here while the user has paused the job."""
+        self.check()
+        if self.go.is_set():
+            return
+        self._state(PAUSED)
+        while not self.go.wait(0.1):
+            self.check()
+        self.check()
+        self._state(RUNNING)
+
+    def _state(self, state: str) -> None:
+        self.state = state
+        if self._manager:
+            self._manager.tell(self, "progress")
+
     def waiting(self, on: bool) -> None:
         """While the user has a question to answer."""
         if self.state not in ENDED:
-            self.state = WAITING if on else RUNNING
-            if self._manager:
-                self._manager.tell(self, "progress")
+            self._state(WAITING if on else RUNNING)
 
 
 class JobManager:
@@ -145,6 +162,21 @@ class JobManager:
         if job is None or job.state in ENDED:
             return False
         job.stop.set()
+        return True
+
+    def pause(self, job_id: str) -> bool:
+        """Takes effect before the job's next step."""
+        job = self.get(job_id)
+        if job is None or job.state in ENDED or not job.pausable:
+            return False
+        job.go.clear()
+        return True
+
+    def resume(self, job_id: str) -> bool:
+        job = self.get(job_id)
+        if job is None or job.state in ENDED or job.go.is_set():
+            return False
+        job.go.set()
         return True
 
     def cancel_all(self) -> int:

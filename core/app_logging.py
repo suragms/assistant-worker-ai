@@ -21,6 +21,7 @@ from pathlib import Path
 KEY_SHAPES = re.compile(
     r"AIza[0-9A-Za-z_\-]{35}|ya29\.[0-9A-Za-z_\-]{20,}|\bsk-[0-9A-Za-z_\-]{16,}|\bsk_[0-9A-Za-z]{32,}"
     r"|\bgh[pousr]_[0-9A-Za-z]{30,}|\bgithub_pat_[0-9A-Za-z_]{40,}|\bxox[baprs]-[0-9A-Za-z\-]{10,}"
+    r"|\bntn_[0-9A-Za-z]{20,}|\bsecret_[0-9A-Za-z]{40,}|\b1//0[0-9A-Za-z_\-]{20,}"
     r"|\bAKIA[0-9A-Z]{16}\b|\beyJ[0-9A-Za-z_\-]{8,}\.[0-9A-Za-z_\-]{8,}\.[0-9A-Za-z_\-]{8,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)")
 # A value given under a name that says it is secret: the name stays, the value goes.

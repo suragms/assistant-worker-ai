@@ -30,13 +30,18 @@ def smoke_test(runtime_factory=None):
                              ("research", {"action": "history"}), ("background_tasks", {"action": "status"}),
                              ("coding", {"action": "inspect"}), ("agent_team", {"action": "list"}),
                              ("email_draft", {"action": "read"}), ("calendar_events", {"action": "list"}),
-                             ("workflows", {"action": "list"})):
+                             ("workflows", {"action": "list"}), ("services", {"action": "list"}),
+                             ("productivity", {"action": "priorities"})):
         ran[tool] = str(registry.run(tool, parameters))
         # Running a tool imports all it is built from: a module left out of the build shows here.
         assert not ran[tool].startswith(("Tool '", "Action '")), f"{tool} does not run: {ran[tool]}"
     from core.documents import extract, tables, answers  # noqa: F401
     from core.research import engine, fetch  # noqa: F401
     from core.workflows import builtin, run, scheduler  # noqa: F401
+    from core.integrations import manager
+    expected = {"github", "gmail", "google_calendar", "google_drive", "notion", "outlook_calendar", "outlook_mail",
+                "slack"}
+    assert expected <= set(manager.services()), f"Connectors missing from the build: {expected - set(manager.services())}"
     page = resource_path("dashboard/static")
     if page.is_dir():  # the small build cannot be controlled from a phone
         missing = {"app.html", "login.html", "look.css", "line.js", "icon.png"} - {file.name for file in page.iterdir()}

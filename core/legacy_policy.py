@@ -41,7 +41,7 @@ _SAFE = {
                   "export_table"},
     # Web reading only, into a report of its own.
     "research": {"start", "history", "show", "export"},
-    "background_tasks": {"status", "result", "cancel"},
+    "background_tasks": {"status", "result", "cancel", "pause", "resume", "retry", "unfinished"},
     # Writing, running, git changes and undo each ask inside the tool, showing exactly what they will do.
     "coding": {"inspect", "search", "errors", "test", "dependencies", "task", "git_status", "git_diff", "review", "branch",
                "commit", "push", "pull_request", "undo_change"},
@@ -68,8 +68,10 @@ SETTINGS_SAFE = frozenset({
     "page_up", "page_down", "copy", "cut", "undo", "redo", "select_all", "save", "escape", "screenshot",
     "lock_screen", "open_settings", "file_explorer", "open_run", "dark_mode"})
 
+_SAFE["productivity"] = {"briefing", "inbox", "meetings", "priorities", "recommend", "deadlines", "follow_ups",
+                        "project"}
 KNOWN_TOOLS = _ALWAYS | set(_SAFE) | {"computer_settings", "file_processor", "send_message", "dev_agent",
-                                      "desktop_agent", "open_app"}
+                                      "desktop_agent", "open_app", "services"}
 
 # How much of a program the question shows.
 _SHOWN_LINES, _SHOWN_CHARS = 400, 20_000
@@ -96,6 +98,8 @@ def guarded_call(name, parameters, run):
     refusal = _refusal(name, operation)
     if refusal:
         return refusal
+    if name == "services":
+        return _account(operation, parameters, run)
     if name in ("computer_control", "browser_control", "computer_settings") and operation == "screenshot":
         from datetime import datetime
         target = parameters.get("path") or str(Path.home() / "Pictures" / f"AssistantWorker-{datetime.now():%Y%m%d-%H%M%S}.png")
@@ -136,6 +140,32 @@ def guarded_call(name, parameters, run):
     if operation:
         title += f": {operation.replace('_', ' ')}"
     return _ask("legacy_" + name, title, "\n".join(lines), accepted)
+
+
+def _account(operation, parameters, run):
+    """A connected account: reading runs at once, every change is asked about with what it will really do."""
+    from core.integrations import manager
+    from core.integrations.base import WRITE, IntegrationError, failed
+    found = manager.capability(parameters.get("service"), operation)
+    if found is None or found.access != WRITE:
+        return run()  # reading, or a name the tool will answer with the ones that exist
+    if confirm.pending_title():
+        return Refused("A confirmation is already waiting. Allow or cancel it first.")
+    try:
+        prepared = manager.prepare(parameters.get("service"), operation, parameters)
+    except IntegrationError as error:
+        return failed(error)
+
+    def accepted():
+        from core.agent_runtime import get_runtime
+        if get_runtime().executor.control.cancelled.is_set():
+            return Failed("Stopped. Nothing was done.")
+        try:
+            return prepared.perform()
+        except IntegrationError as error:
+            return failed(error)
+
+    return _ask(f"service_{operation}", prepared.title, "\n".join(prepared.lines), accepted)
 
 
 def guarded_plugin(name, parameters, run, asks_first=True):

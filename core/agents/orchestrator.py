@@ -3,7 +3,8 @@
 The model writes the plan; this module decides what may run. A step must name a tool its agent
 is allowed. What an earlier step found may only fill text such as a note or a question, never a
 path, address, command or choice of operation, so a web page cannot steer what is done.
-Anything that asks on screen waits there for the user.
+Anything that asks on screen waits there for the user. A step that only reads is tried again
+when the trouble looks passing; a run that does not finish is kept, so the rest can be done later.
 """
 from __future__ import annotations
 
@@ -14,18 +15,25 @@ from dataclasses import asdict, dataclass, field
 from typing import Callable
 
 from core import approvals, confirm, llm_task, untrusted
-from core.agents import registry
+from core.agents import checkpoint, registry
 from core.coding.repo import CodeError
 from core.jobs import JobError
 from core.llm_task import Cancelled
 from core.providers.base import ProviderError
 
 MAX_STEPS = 8
+_RETRY_WAITS = (3.0, 15.0)  # seconds before a reading step is tried again
+_PASSING = {"unavailable", "rate_limited", "provider_network", "provider_timeout", "provider_server",
+            "provider_rate_limit"}
 ANSWER_SECONDS = 180.0
 _TEXT_FIELDS = {"content", "text", "query", "question", "instruction", "message", "body", "description", "notes",
                 "subject", "title"}
 # These read their text as what to do, so nothing an earlier step found may be put into it.
 _NO_REFERENCES = {"computer_settings", "desktop_agent", "desktop_control", "open_app", "browser_control", "coding"}
+# What these find is the user's own. It may not go into anything that sends its text out to search.
+_PRIVATE = {"services", "productivity", "briefing", "documents", "recall", "projects", "email_draft",
+            "calendar_events", "planner", "file_controller", "file_processor", "coding"}
+_SEARCHES = {"web_search", "research", "weather_report"}
 _REFERENCE = re.compile(r"\{\{\s*(s\d+)\s*\}\}")
 _FAILED = re.compile(r"^(Tool '.+' failed|Action '.+' is not available|Stopped\b|Not done:|Unknown action)")
 
@@ -73,12 +81,20 @@ def make_plan(goal: str, cancelled=lambda: False) -> tuple:
         "earlier results: {\"instruction\": \"...\"}; \"recall\" takes {\"query\": \"...\"}. To use an earlier result in "
         f"a text parameter write {{{{s1}}}}. At most {MAX_STEPS} steps. If the goal cannot be done with these tools, "
         "give an empty list and say why in \"reason\".\n\n"
+        f"{_accounts()}"
         f"Goal: {goal}\n\nReturn {{\"steps\": [...], \"reason\": \"\"}}.", cancelled=cancelled)
     if not isinstance(reply, dict) or not isinstance(reply.get("steps"), list):
         raise JobError("The planner did not give a plan.", "no_plan")
     if not reply["steps"]:
         raise JobError(str(reply.get("reason") or "There is no way to do this with the tools here."), "not_possible")
     return parse(reply["steps"]), by
+
+
+def _accounts() -> str:
+    from core.integrations import manager
+    return ("The tool \"services\" takes {\"service\": id, \"action\": operation, ...values}. An id of a message, "
+            "event or file must be one the goal names, not one from an earlier step. Operations now:\n"
+            f"{manager.describe()}\n\n")
 
 
 def parse(raw: list) -> list:
@@ -96,10 +112,25 @@ def parse(raw: list) -> list:
     return steps
 
 
+def restored(saved: list) -> list:
+    """Steps of a saved run, with what became of each."""
+    steps = parse(saved)
+    for step, kept in zip(steps, saved):
+        step.status, step.output, step.error = (kept.get("status") or "waiting", kept.get("output") or "",
+                                                kept.get("error"))
+    return steps
+
+
 def review(steps: list) -> list:
     """The security agent's work: every reason this plan may not run. Nothing is approved here."""
-    problems, seen = [], set()
+    problems, seen, private = [], set(), set()
     for step in steps:
+        used = set(_REFERENCE.findall(json.dumps(step.parameters, default=str)))
+        if step.tool in _SEARCHES and used & private:
+            problems.append(f"{step.id}: your own data may not go into a web search")
+        # "write" is given every earlier result, whether or not it names one.
+        if step.tool in _PRIVATE or used & private or step.tool == "write" and private:
+            private.add(step.id)
         if step.id in seen or not re.fullmatch(r"s\d+", step.id):
             problems.append(f"{step.id}: step ids must be s1, s2 and so on, each once")
         if not registry.may(step.agent, step.tool, step.parameters):
@@ -163,6 +194,11 @@ def _direct(job, step: Step, results: dict, goal: str) -> str | None:
     if step.tool == "briefing":
         from core.workflows import builtin
         return builtin.daily_briefing()
+    if step.tool == "productivity" and registry.operation("productivity", step.parameters) in ("inbox", "meetings"):
+        from core import productivity  # inside this job: it must not wait for a job of its own
+        if registry.operation("productivity", step.parameters) == "inbox":
+            return productivity.inbox_review(job, str(step.parameters.get("query") or goal))
+        return productivity.meeting_prep(job)
     if step.tool == "organize_downloads":
         from core.workflows import builtin
         return builtin.organize_downloads(job)
@@ -208,7 +244,7 @@ def _run_step(job, step: Step, parameters: dict, results: dict, goal: str) -> No
         if said.startswith("A confirmation is already waiting"):
             step.fail("failed", "busy", said)
         elif isinstance(said, untrusted.Failed) or _FAILED.match(said):
-            step.fail("failed", "tool_error", said)
+            step.fail("failed", getattr(said, "code", "tool_error"), said)
         else:
             step.status, step.output = "done", said
     except Cancelled:
@@ -222,21 +258,40 @@ def _run_step(job, step: Step, parameters: dict, results: dict, goal: str) -> No
         step.fail("failed", "error", f"Internal problem ({type(error).__name__}).")
 
 
-def execute(job, goal: str, steps: list) -> str:
-    """Run a reviewed plan. Returns the report; the structured steps are left on the job."""
+def _attempt(job, step: Step, parameters: dict, results: dict, goal: str) -> None:
+    """The step, tried again when it only reads and the trouble looks passing."""
+    for wait in (*_RETRY_WAITS, None):
+        step.status, step.error, step.output = "running", None, ""
+        _run_step(job, step, parameters, results, goal)
+        if (step.status != "failed" or wait is None or (step.error or {}).get("code") not in _PASSING
+                or not registry.read_only(step.tool, step.parameters)):
+            return
+        job.progress(f"{step.error['message']} Trying again in {wait:g} seconds.")
+        job.stop.wait(wait)
+        job.check()
+
+
+def execute(job, goal: str, steps: list, run_id: str | None = None) -> str:
+    """Run a reviewed plan, or the rest of one. Returns the report; the structured steps are
+    left on the job."""
     problems = review(steps)
     if problems:
         raise JobError("The plan was not run: " + "; ".join(problems[:6]), "not_allowed")
-    results: dict = {}
+    results: dict = {s.id: s.output for s in steps if s.status == "done"}
     by_id = {s.id: s for s in steps}
+    run_id = run_id or job.id
+    job.data["run"], job.pausable = run_id, True
 
     def publish():
         job.data["steps"] = [asdict(s) for s in steps]
+        checkpoint.save(run_id, goal, steps)
 
     publish()
     stopped = ""  # an approval not given stops everything after it
     for number, step in enumerate(steps, 1):
-        job.check()
+        job.hold()
+        if step.status == "done" or (step.error or {}).get("code") == "unknown_outcome":
+            continue  # done before, or not safe to do again
         needed = set(step.needs) | set(_REFERENCE.findall(json.dumps(step.parameters, default=str)))
         broken = [n for n in needed if by_id[n].status != "done"]
         if stopped:
@@ -248,7 +303,7 @@ def execute(job, goal: str, steps: list) -> str:
             publish()
             job.progress(f"Step {number} of {len(steps)}, {step.agent} agent: {step.purpose or step.tool}")
             parameters, _ = _filled(step.parameters, results)
-            _run_step(job, step, parameters, results, goal)
+            _attempt(job, step, parameters, results, goal)
             if step.status == "done":
                 results[step.id] = step.output
             elif step.tool == "approval":
@@ -256,6 +311,8 @@ def execute(job, goal: str, steps: list) -> str:
         publish()
 
     done = sum(s.status == "done" for s in steps)
+    if done == len(steps):
+        checkpoint.forget(run_id)
     lines = [f"# {goal}", f"{done} of {len(steps)} steps finished.", ""]
     for step in steps:
         lines.append(f"## {step.id} — {step.agent}: {step.purpose or step.tool}\n{step.status.capitalize()}"

@@ -14,7 +14,8 @@ FILE = USER_DATA_DIR / "notifications.json"
 PER_HOUR = 4
 REPEAT_AFTER = timedelta(hours=12)
 HOUR = timedelta(hours=1)
-DEFAULTS = {"enabled": True, "quiet_start": "22:00", "quiet_end": "08:00"}
+# watch_accounts: look at connected mail and calendars now and then, to tell what is new. Off unless switched on.
+DEFAULTS = {"enabled": True, "quiet_start": "22:00", "quiet_end": "08:00", "watch_accounts": False}
 
 _sink = None
 
@@ -29,10 +30,13 @@ def settings() -> dict:
     return {**DEFAULTS, **safe_store.read_json(FILE, {}).get("settings", {})}
 
 
-def configure(*, enabled: bool | None = None, quiet_start: str | None = None, quiet_end: str | None = None) -> dict:
+def configure(*, enabled: bool | None = None, quiet_start: str | None = None, quiet_end: str | None = None,
+              watch_accounts: bool | None = None) -> dict:
     changes = {}
     if enabled is not None:
         changes["enabled"] = bool(enabled)
+    if watch_accounts is not None:
+        changes["watch_accounts"] = bool(watch_accounts)
     for key, value in (("quiet_start", quiet_start), ("quiet_end", quiet_end)):
         if value:
             changes[key] = datetime.strptime(value.strip(), "%H:%M").strftime("%H:%M")
