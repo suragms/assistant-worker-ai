@@ -14,6 +14,10 @@ def build(config: dict, memory: dict, now: datetime | None = None, query: str = 
     known = format_memory_for_prompt(memory)
     if known:
         parts.append(known.strip())
+    from core import feedback
+    wanted = feedback.for_prompt()
+    if wanted:
+        parts.append(wanted)
     from core.knowledge import context as going_on
     state = going_on.build(query, now)
     if state:

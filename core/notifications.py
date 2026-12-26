@@ -14,8 +14,14 @@ FILE = USER_DATA_DIR / "notifications.json"
 PER_HOUR = 4
 REPEAT_AFTER = timedelta(hours=12)
 HOUR = timedelta(hours=1)
+# What a notification is about, by the start of its key. Anything else is always said.
+KINDS = {"meetings": "Meetings and events about to start", "deadlines": "Tasks due", "mail": "Important mail",
+         "failures": "Work that failed or stopped", "suggestions": "Suggested routines", "health": "System health"}
+_KEY_KINDS = {"event": "meetings", "tasks": "deadlines", "mail": "mail", "workflow": "failures",
+              "unfinished": "failures", "habit": "suggestions", "health": "health"}
+
 # watch_accounts: look at connected mail and calendars now and then, to tell what is new. Off unless switched on.
-DEFAULTS = {"enabled": True, "quiet_start": "22:00", "quiet_end": "08:00", "watch_accounts": False}
+DEFAULTS = {"enabled": True, "quiet_start": "22:00", "quiet_end": "08:00", "watch_accounts": False, "muted": []}
 
 _sink = None
 
@@ -31,7 +37,9 @@ def settings() -> dict:
 
 
 def configure(*, enabled: bool | None = None, quiet_start: str | None = None, quiet_end: str | None = None,
-              watch_accounts: bool | None = None) -> dict:
+              watch_accounts: bool | None = None, kind: str = "", on: bool = True) -> dict:
+    if kind and kind not in KINDS:
+        raise ValueError(f"There is no kind of notification called {kind}.")
     changes = {}
     if enabled is not None:
         changes["enabled"] = bool(enabled)
@@ -42,6 +50,9 @@ def configure(*, enabled: bool | None = None, quiet_start: str | None = None, qu
             changes[key] = datetime.strptime(value.strip(), "%H:%M").strftime("%H:%M")
     with safe_store.lock:
         data = safe_store.read_json(FILE, {})
+        if kind:
+            muted = set(data.get("settings", {}).get("muted", [])) - {kind}
+            changes["muted"] = sorted(muted if on else muted | {kind})
         data["settings"] = {**data.get("settings", {}), **changes}
         safe_store.write_json(FILE, data)
     return settings()
@@ -79,7 +90,7 @@ def notify(title: str, text: str, key: str = "", now: datetime | None = None) ->
     with safe_store.lock:
         data = safe_store.read_json(FILE, {})
         options = {**DEFAULTS, **data.get("settings", {})}
-        if not options["enabled"]:
+        if not options["enabled"] or _KEY_KINDS.get(key.split(":", 1)[0]) in options["muted"]:
             return "off"
         sent = data.get("sent", [])
         if any(s["key"] == key and _within(s, now, REPEAT_AFTER) for s in sent):

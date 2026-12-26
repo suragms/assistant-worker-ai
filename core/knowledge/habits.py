@@ -15,7 +15,7 @@ FILE = USER_DATA_DIR / "habits.json"
 TIMES, DAYS = 3, 2
 # Looking around is not a routine worth saving.
 _IGNORED = frozenset({"recall_memory", "save_memory", "manage_memory", "system_status", "screen_process",
-                      "close_camera", "shutdown_assistant", "undo", "background_tasks"})
+                      "close_camera", "shutdown_assistant", "undo", "background_tasks", "feedback"})
 _current: list = []
 _last_used = 0.0
 IDLE_SECONDS = 60.0  # this long with no further step and the request is taken to be over

@@ -1,0 +1,20 @@
+[
+ ["identity", "name", "Ravi"],
+ ["identity", "city", "Kochi"],
+ ["identity", "job", "backend developer"],
+ ["preferences", "favorite_food", "masala dosa"],
+ ["preferences", "drink", "filter coffee"],
+ ["preferences", "editor", "VS Code"],
+ ["preferences", "music", "old Ilaiyaraaja songs"],
+ ["relationships", "sister", "Meera, lives in Pune"],
+ ["relationships", "manager", "Anil"],
+ ["relationships", "friend", "Joseph from college"],
+ ["projects", "shop_app", "a billing app for a grocery shop"],
+ ["projects", "thesis", "a paper on caching"],
+ ["wishes", "travel", "see Japan in spring"],
+ ["wishes", "purchase", "a standing desk"],
+ ["notes", "allergy", "allergic to peanuts"],
+ ["notes", "gym", "goes on Monday and Thursday"],
+ ["notes", "car", "service due in March"],
+ ["notes", "bank", "salary account is at the city branch"]
+]

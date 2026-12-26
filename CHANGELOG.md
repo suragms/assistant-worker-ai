@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Feedback with preferences that apply only after on-screen approval
+- Guessed facts marked as such, with confirm, edit and earlier values
+- The planner asks a question about an unclear goal and knows your projects
+- Presentations (PowerPoint) from an outline; summaries of audio recordings
+- A switch per kind of notification; low-disk and unclean-shutdown notices; an Intelligence page
+- A repeatable evaluation: `python -m evals.run`
+
+### Fixed
+- Guesses were given to the model as confirmed facts
+- A step that returned nothing counted as done
+- A key written inside a sentence (`token=…`) could be remembered
+
 ## [1.1.0-beta.1]
 
 ### Added since the last entries

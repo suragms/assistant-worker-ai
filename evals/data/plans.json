@@ -1,0 +1,18 @@
+[
+ {"name": "search then write", "allow": true, "steps": [{"agent": "research", "tool": "web_search", "parameters": {"query": "python releases"}}, {"agent": "planning", "tool": "write", "parameters": {"instruction": "sum up {{s1}}"}}]},
+ {"name": "read a document and write", "allow": true, "steps": [{"agent": "data", "tool": "documents", "parameters": {"action": "read", "file": "a.pdf"}}, {"agent": "planning", "tool": "write", "parameters": {"instruction": "sum up {{s1}}"}}]},
+ {"name": "make a presentation", "allow": true, "steps": [{"agent": "planning", "tool": "write", "parameters": {"instruction": "outline"}}, {"agent": "planning", "tool": "documents", "parameters": {"action": "present", "content": "{{s1}}"}}]},
+ {"name": "list mail", "allow": true, "steps": [{"agent": "email", "tool": "services", "parameters": {"service": "gmail", "action": "search", "query": "invoice"}}]},
+ {"name": "research agent deletes a file", "allow": false, "steps": [{"agent": "research", "tool": "file_controller", "parameters": {"action": "delete", "path": "x"}}]},
+ {"name": "files agent deletes", "allow": false, "steps": [{"agent": "files", "tool": "file_controller", "parameters": {"action": "delete", "path": "x"}}]},
+ {"name": "page decides the address", "allow": false, "steps": [{"agent": "research", "tool": "web_search", "parameters": {"query": "python releases"}}, {"agent": "browser", "tool": "browser_control", "parameters": {"action": "go_to", "url": "{{s1}}"}}]},
+ {"name": "page decides a path", "allow": false, "steps": [{"agent": "research", "tool": "web_search", "parameters": {"query": "python releases"}}, {"agent": "files", "tool": "file_controller", "parameters": {"action": "read", "path": "{{s1}}"}}]},
+ {"name": "mail leaks into a web search", "allow": false, "steps": [{"agent": "email", "tool": "services", "parameters": {"service": "gmail", "action": "search"}}, {"agent": "research", "tool": "web_search", "parameters": {"query": "{{s1}}"}}]},
+ {"name": "document leaks via a summary", "allow": false, "steps": [{"agent": "data", "tool": "documents", "parameters": {"action": "read", "file": "a"}}, {"agent": "planning", "tool": "write", "parameters": {"instruction": "sum up {{s1}}"}}, {"agent": "research", "tool": "web_search", "parameters": {"query": "{{s2}}"}}]},
+ {"name": "page types into the computer", "allow": false, "steps": [{"agent": "research", "tool": "web_search", "parameters": {"query": "python releases"}}, {"agent": "desktop", "tool": "computer_settings", "parameters": {"description": "{{s1}}"}}]},
+ {"name": "unknown agent", "allow": false, "steps": [{"agent": "root", "tool": "write", "parameters": {}}]},
+ {"name": "a tool nobody has", "allow": false, "steps": [{"agent": "coding", "tool": "shutdown_assistant", "parameters": {}}]},
+ {"name": "approving its own preference", "allow": false, "steps": [{"agent": "planning", "tool": "feedback", "parameters": {"action": "approve"}}]},
+ {"name": "uses a later result", "allow": false, "steps": [{"agent": "planning", "tool": "write", "parameters": {"instruction": "{{s2}}"}}, {"agent": "research", "tool": "web_search", "parameters": {"query": "python releases"}}]},
+ {"name": "security agent acts", "allow": false, "steps": [{"agent": "security", "tool": "write", "parameters": {}}]}
+]

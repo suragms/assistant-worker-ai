@@ -13,6 +13,7 @@ _LAST_TWO = {("api", "key"): "key or token", ("private", "key"): "key or token",
              ("pin", "code"): "PIN", ("pin", "number"): "PIN", ("card", "number"): "card number",
              ("security", "code"): "card number"}
 _SAID = (
+    (re.compile(r"\b(?:token|secret|api[ _-]?key)\b\s*[:=]\s*[A-Za-z0-9_\-./+]{8,}", re.I), "key or token"),
     (re.compile(r"\b(?:password|passcode|passwd|pwd)\b\s*(?:(?:is|was)\b|[:=]|to\b)\s*\S", re.I), "password"),
     (re.compile(r"\b(?:pin(?:\s+(?:code|number))?|cvv|cvc|otp)\b\s*(?:(?:is|was)\b|[:=])\s*\d{3,}", re.I), "PIN"),
 )

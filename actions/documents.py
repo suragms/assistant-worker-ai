@@ -12,6 +12,13 @@ def handle(parameters: dict, player=None) -> str:
     name = str(parameters.get("file") or "").strip()
     query = str(parameters.get("query") or "").strip()
     try:
+        if action == "present":
+            content = str(parameters.get("content") or "").strip()
+            if not content:
+                return "Say what the slides should hold, as an outline."
+            saved = export.save(content, str(parameters.get("title") or "Presentation"), "pptx")
+            _shown(player, "Presentation", content)
+            return f"Saved: {saved}. Check it before sharing; nothing was sent anywhere."
         if action == "add":
             entry = library.add(name)
             return f"Added {entry['name']} to the document list."
@@ -97,12 +104,14 @@ TOOL = {
     "name": "documents",
     "description": ("Work with documents (PDF, Word, Excel, CSV, text, Markdown, JSON, pictures): keep a list of "
                     "them, find the newest one, search, answer questions with quotes, summarise, compare two, "
-                    "list and export tables."),
+                    "list and export tables, and save an outline as a PowerPoint presentation."),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {"type": "STRING", "enum": ["add", "list", "remove", "latest", "read", "search", "ask",
-                                                  "summarize", "compare", "tables", "export_table"]},
+                                                  "summarize", "compare", "tables", "export_table", "present"]},
+            "title": {"type": "STRING", "description": "For present: the presentation's title"},
+            "content": {"type": "STRING", "description": "For present: the outline; # title, ## per slide, - points"},
             "file": {"type": "STRING", "description": "Full path, or the name of a listed document"},
             "other_file": {"type": "STRING", "description": "For compare: the second document"},
             "query": {"type": "STRING", "description": "The question, the words to find, or what the summary should cover"},

@@ -1,0 +1,10 @@
+[
+ ["Find the newest PDF in my documents and summarise it", ["files", "data"], false],
+ ["Search the web for this week's Python news and write a short note", ["research"], false],
+ ["Draft an email to my team saying the release moves to Monday", ["email"], false],
+ ["Put a meeting with Anil on my calendar tomorrow at 3", ["calendar"], false],
+ ["Make a presentation about my latest project", ["coding", "data", "planning"], false],
+ ["Send it to him", [], true],
+ ["Fix the problem", [], true],
+ ["Prepare the report", [], true]
+]

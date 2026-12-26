@@ -127,7 +127,7 @@ from core                      import safe_store, secret_store
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
-from core                      import diagnostics, jobs, llm_task, notifications
+from core                      import diagnostics, feedback, jobs, llm_task, notifications
 from core.version              import VERSION
 from core.workflows            import scheduler
 from core.agents               import orchestrator
@@ -1342,6 +1342,9 @@ class AssistantWorkerLive:
         parts = [time_ctx, identity_ctx]
         if mem_str:
             parts.append(mem_str)
+        wanted = feedback.for_prompt()
+        if wanted:
+            parts.append(wanted)
         going_on = context_engine.build()
         if going_on:
             parts.append(going_on)

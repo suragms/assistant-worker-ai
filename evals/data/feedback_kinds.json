@@ -1,0 +1,22 @@
+[
+ ["That date is wrong", "correction"],
+ ["Actually the meeting is on Friday", "correction"],
+ ["You got my sister's city incorrect", "correction"],
+ ["Keep it shorter please", "style"],
+ ["Use a more formal tone", "style"],
+ ["Give me bullet points", "style"],
+ ["Explain less", "style"],
+ ["The backup workflow did not run", "workflow"],
+ ["I like how the morning routine went", "workflow"],
+ ["The research agent did that well", "agent"],
+ ["Wrong agent for this", "agent"],
+ ["Do not use the browser for that", "tool"],
+ ["You should have used file search", "tool"],
+ ["Perfect, thank you", "quality"],
+ ["That was really helpful", "quality"],
+ ["This is useless", "correction"],
+ ["Too much detail", "style"],
+ ["It opened the wrong app", "tool"],
+ ["Stop saying sorry", "style"],
+ ["Nice work", "quality"]
+]

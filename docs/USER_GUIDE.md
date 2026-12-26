@@ -63,6 +63,19 @@ must already be on the PC.
 
 [Setup for each service](INTEGRATIONS.md) and [workflow examples](WORKFLOWS.md).
 
+## Feedback, preferences and memory
+
+Say what went well or badly, by voice, by typing, or in **Workspace → Intelligence**. If a lasting
+preference is suggested (for example "keep answers short"), it does nothing until you approve it there.
+Nothing is used to train an AI model.
+
+In the memory panel a fact the assistant guessed is marked **A guess, not confirmed**. Press **That’s
+right** to confirm it, or **Edit** to correct it; the last three earlier values are shown.
+
+**Workspace → Settings** turns each kind of notification on or off. "Make a presentation about…" saves a
+PowerPoint file you can check before sharing; "summarise this recording" transcribes it first, which
+needs a Gemini key.
+
 ## Privacy and security
 
 - With a cloud AI provider, what you say or type, shared screen content and what tools read are sent

@@ -55,6 +55,7 @@ def _no_real_accounts(monkeypatch):
 
 
 OWN_STORES = {
+    "core.feedback": {"FILE": "feedback.json"},
     "core.knowledge.projects": {"PROJECTS_FILE": "projects.json"},
     "core.knowledge.conversations": {"FILE": "conversations.json"},
     "core.knowledge.habits": {"FILE": "habits.json"},

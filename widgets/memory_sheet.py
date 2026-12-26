@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from core.providers import history
 from memory import commands, memory_manager
@@ -23,7 +23,10 @@ def _day(stored):
 
 def _about(fact):
     """What is special about a fact, in words."""
-    said = ["Kept as important."] if fact["important"] else []
+    said = ["A guess, not confirmed."] if fact.get("source") == "inferred" else []
+    if fact.get("was"):
+        said.append(f"Before {_day(fact['was'][-1]['until'])}: {fact['was'][-1]['value']}")
+    said += ["Kept as important."] if fact["important"] else []
     if fact["expired"]:
         said.append(f"No longer used: it was only until {_day(fact['expires'])}.")
     elif fact["expires"]:
@@ -63,11 +66,71 @@ class _Fact(QWidget):
         self.about = label(_about(fact), "hint")
         self.about.setVisible(bool(self.about.text()))
         layout.addWidget(self.about)
+        self.right = push("That’s right", self._confirm)
+        self.right.setAccessibleName(f"Confirm: {self._name}")
+        self.right.setVisible(fact.get("source") == "inferred")
+        self.edit = push("Edit", self._edit)
+        self.edit.setAccessibleName(f"Edit: {self._name}")
+        self.field = QLineEdit(fact["value"])
+        self.field.setAccessibleName(f"New wording: {self._name}")
+        self.field.returnPressed.connect(self._save)
+        self.save = push("Save", self._save, "primary")
+        self.field.hide()
+        self.save.hide()
+        actions = QHBoxLayout()
+        actions.addWidget(self.field, stretch=1)
+        actions.addWidget(self.save)
+        actions.addStretch()
+        actions.addWidget(self.right)
+        actions.addWidget(self.edit)
+        layout.addLayout(actions)
+
+    def _changed(self):
+        """Read the fact again after a confirmation or an edit."""
+        fact = next((f for f in memory_manager.all_entries_for_ui()
+                     if (f["category"], f["key"]) == (self.fact["category"], self.fact["key"])), None)
+        if fact:
+            self.fact = fact
+            self.value.setText(fact["value"])
+            self.field.setText(fact["value"])
+            self.about.setText(_about(fact))
+            self.about.setVisible(bool(self.about.text()))
+            self.right.setVisible(fact.get("source") == "inferred")
+
+    def _confirm(self):
+        try:
+            memory_manager.confirm_fact(self.fact["category"], self.fact["key"])
+        except OSError:
+            self.title.setText(f"{self._name} could not be saved.")
+            return
+        self._changed()
+
+    def _edit(self):
+        self.field.show()
+        self.save.show()
+        self.field.setFocus()
+
+    def _save(self):
+        try:
+            done = memory_manager.correct_fact(self.fact["category"], self.fact["key"], self.field.text())
+        except OSError:
+            done = False
+        if not done:
+            self.about.setText("Not saved: it is empty, or looks like a password, key or card number.")
+            self.about.show()
+            return
+        self.field.hide()
+        self.save.hide()
+        self._changed()
 
     def _show(self, kept):
-        for part in (self.value, self.date, self.drop):
+        for part in (self.value, self.date, self.drop, self.edit):
             part.setVisible(kept)
         self.about.setVisible(kept and bool(self.about.text()))
+        self.right.setVisible(kept and self.fact.get("source") == "inferred")
+        if not kept:
+            self.field.hide()
+            self.save.hide()
         self.back.setVisible(not kept)
         self.title.setText(self._name if kept else f"{self._name} is forgotten.")
         (self.drop if kept else self.back).setFocus()
