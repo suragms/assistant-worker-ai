@@ -63,7 +63,13 @@ Windows build and tests; lint, type check, bandit, dependency audit (also weekly
 
 ## 9. Tests
 Linux, this code: 1259 passed, 19 skipped (Windows only), 1 failed (the known Windows-only test).
-Windows runner: results for the final commit to be recorded here.
+
+| Where (commit `1fbb1f3`) | Result |
+|---|---|
+| Windows, Python 3.11 ([run](https://github.com/suragms/assistant-worker-ai/actions/runs/51950765632)) | 1277 passed, 2 skipped |
+| Windows, Python 3.12 ([run](https://github.com/suragms/assistant-worker-ai/actions/runs/51950430025)) | 1277 passed, 2 skipped |
+| Windows package: build, install, upgrade, start, uninstall, checksum | passed |
+| Lint, type check, security scan, dependency audit | passed |
 
 ## 10. Known limitations
 - The wake word is not in the installed app; no automatic updates.
