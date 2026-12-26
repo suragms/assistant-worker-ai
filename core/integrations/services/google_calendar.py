@@ -57,10 +57,10 @@ def _times(start: datetime, args: dict, length: timedelta = timedelta(hours=1)) 
     return start, end
 
 
-def _shown(title: str, start: datetime, end: datetime, location: str, invited: list) -> list:
+def _shown(title: str, start: datetime, end: datetime, location: str, invited: list, body: str) -> list:
     return [f"Title: {title}", f"From: {start:%a %d %b %Y %H:%M}", f"To: {end:%a %d %b %Y %H:%M}",
             *([f"Where: {location}"] if location else []),
-            *([f"Invitations are sent to: {', '.join(invited)}"] if invited else [])]
+            *([f"Invitations are sent to: {', '.join(invited)}"] if invited else []), *(["", body] if body else [])]
 
 
 def _prepare_create(api, args):
@@ -69,7 +69,7 @@ def _prepare_create(api, args):
     event = {"summary": args["title"], "start": _moment(start), "end": _moment(end),
              "location": args.get("location", ""), "description": args.get("body", ""),
              "attendees": [{"email": a} for a in invited]}
-    return _shown(args["title"], start, end, args.get("location", ""), invited), {"event": event}
+    return _shown(args["title"], start, end, args.get("location", ""), invited, args.get("body", "")), {"event": event}
 
 
 def _create(api, args):

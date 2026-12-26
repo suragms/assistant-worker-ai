@@ -20,6 +20,9 @@ _SECRET_NAMES = frozenset({
     "login data", "logins.json", "secrets.json", "token.json"})
 _SECRET_SUFFIXES = frozenset({".jks", ".kdbx", ".key", ".keystore", ".p12", ".pem", ".pfx", ".ppk"})
 
+# In the app's own folder: account sign-ins, and what unfinished work found. Copies beside them too.
+_OWN_SECRETS = ("connections.", "unfinished_runs.")
+
 SECRET_REFUSAL = "That is where keys or passwords are kept, so I do not read, copy, move or send it."
 
 
@@ -61,7 +64,8 @@ def is_secret(path: Path) -> bool:
     for spelling in _spellings(Path(path)):
         name = _as_windows_reads(spelling.name)
         if (name in _SECRET_NAMES or name.startswith(".env.") or Path(name).suffix in _SECRET_SUFFIXES
-                or _inside(spelling, _SECRET_FOLDERS) or spelling.is_relative_to(paths.CONFIG_DIR)):
+                or _inside(spelling, _SECRET_FOLDERS) or spelling.is_relative_to(paths.CONFIG_DIR)
+                or name.startswith(_OWN_SECRETS) and spelling.is_relative_to(paths.USER_DATA_DIR)):
             return True
     return False
 

@@ -70,6 +70,7 @@ def _prepare_create(api, args):
     lines = [f"Title: {args['title']}", f"From: {start:%a %d %b %Y %H:%M}", f"To: {end:%a %d %b %Y %H:%M}"]
     lines += [f"Where: {args['location']}"] if args.get("location") else []
     lines += [f"Invitations are sent to: {', '.join(invited)}"] if invited else []
+    lines += ["", args["body"]] if args.get("body") else []
     event = {"subject": args["title"], "start": _moment(start), "end": _moment(end),
              "location": {"displayName": args.get("location", "")},
              "body": {"contentType": "Text", "content": args.get("body", "")},

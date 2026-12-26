@@ -1,7 +1,7 @@
 """Notion: search pages shared with the integration, read them, add pages and text."""
 from __future__ import annotations
 
-from core.integrations.base import Account, Service, capabilities, line, limit, read, segment, write
+from core.integrations.base import Account, IntegrationError, Service, capabilities, line, limit, read, segment, write
 from core.integrations.services._common import BODY_LIMIT
 
 API = "https://api.notion.com/v1"
@@ -65,12 +65,19 @@ def _blocks(text: str) -> list:
               ([paragraph[i:i + 2000] for i in range(0, len(paragraph), 2000)] or [""])]
     return [{"object": "block", "type": "paragraph",
              "paragraph": {"rich_text": [{"type": "text", "text": {"content": p}}] if p else []}}
-            for p in pieces[:100]]
+            for p in pieces]
+
+
+def _whole(text: str) -> str:
+    """Notion takes 100 blocks at once. Longer text is refused, never sent cut short."""
+    if len(_blocks(text)) > 100:
+        raise IntegrationError("That is too long for one Notion change. Send it in parts.")
+    return text
 
 
 def _prepare_create(api, args):
     parent = api.get(f"{API}/pages/{segment(args['parent'])}")
-    body = args.get("body", "")
+    body = _whole(args.get("body", ""))
     return [f"Make the Notion page “{args['title']}” under “{line(_title(parent), 120)}”", "", body], \
         {"parent": parent["id"], "title": args["title"], "body": body}
 
@@ -84,6 +91,7 @@ def _create(api, args):
 
 
 def _prepare_append(api, args):
+    _whole(args["body"])
     page = api.get(f"{API}/pages/{segment(args['id'])}")
     return [f"Add to the Notion page “{line(_title(page), 120)}”", "", args["body"]], \
         {"id": page["id"], "body": args["body"]}

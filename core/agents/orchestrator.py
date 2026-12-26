@@ -30,6 +30,10 @@ _TEXT_FIELDS = {"content", "text", "query", "question", "instruction", "message"
                 "subject", "title"}
 # These read their text as what to do, so nothing an earlier step found may be put into it.
 _NO_REFERENCES = {"computer_settings", "desktop_agent", "desktop_control", "open_app", "browser_control", "coding"}
+# What these find is the user's own. It may not go into anything that sends its text out to search.
+_PRIVATE = {"services", "productivity", "briefing", "documents", "recall", "projects", "email_draft",
+            "calendar_events", "planner", "file_controller", "file_processor", "coding"}
+_SEARCHES = {"web_search", "research", "weather_report"}
 _REFERENCE = re.compile(r"\{\{\s*(s\d+)\s*\}\}")
 _FAILED = re.compile(r"^(Tool '.+' failed|Action '.+' is not available|Stopped\b|Not done:|Unknown action)")
 
@@ -119,8 +123,14 @@ def restored(saved: list) -> list:
 
 def review(steps: list) -> list:
     """The security agent's work: every reason this plan may not run. Nothing is approved here."""
-    problems, seen = [], set()
+    problems, seen, private = [], set(), set()
     for step in steps:
+        used = set(_REFERENCE.findall(json.dumps(step.parameters, default=str)))
+        if step.tool in _SEARCHES and used & private:
+            problems.append(f"{step.id}: your own data may not go into a web search")
+        # "write" is given every earlier result, whether or not it names one.
+        if step.tool in _PRIVATE or used & private or step.tool == "write" and private:
+            private.add(step.id)
         if step.id in seen or not re.fullmatch(r"s\d+", step.id):
             problems.append(f"{step.id}: step ids must be s1, s2 and so on, each once")
         if not registry.may(step.agent, step.tool, step.parameters):
