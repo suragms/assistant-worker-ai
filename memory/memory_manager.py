@@ -53,6 +53,7 @@ PROMPT_MAX_PER_CATEGORY = 6
 def _empty_memory() -> dict:
     return {
         "identity":      {},
+        "skills":        {},
         "preferences":   {},
         "projects":      {},
         "relationships": {},
@@ -168,7 +169,11 @@ def _recursive_update(target: dict, updates: dict) -> bool:
             same     = existing.get("value") == new_val
             source   = given.get("source") or (existing.get("source", "") if same else "")
             if source == "inferred" and existing.get("value") and existing.get("source") != "inferred":
-                continue  # a guess never replaces, or casts doubt on, what was said
+                # A guess never replaces, or casts doubt on, what was said. A different one is
+                # kept beside it for the user to settle.
+                if not same and existing.get("disputed") != new_val:
+                    existing["disputed"], changed = new_val, True
+                continue
             entry    = {"value": new_val, "updated": datetime.now().strftime("%Y-%m-%d")}
             if source:
                 entry["source"] = source
@@ -300,6 +305,7 @@ def _pretty(key: str) -> str:
 # Identity is always in the prompt; these categories compete for the remaining
 # budget by recency.
 _CATEGORY_LABELS = {
+    "skills":        "Skills",
     "preferences":   "Preferences",
     "projects":      "Active projects / goals",
     "relationships": "People in their life",
@@ -562,13 +568,13 @@ def all_entries_for_ui() -> list[dict]:
                 "source":   details.get("source", ""),
                 "confidence": details.get("confidence", 1.0),
                 "was":      details.get("was", []),
+                "disputed": details.get("disputed", ""),
             })
     rows.sort(key=lambda r: (r["updated"] or "0000-00-00"), reverse=True)
     return rows
 
 def remember(key: str, value: str, category: str = "notes") -> str:
-    valid = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
-    if category not in valid:
+    if category not in CATEGORIES:
         category = "notes"
     kind = privacy.sensitive(key, value)
     update_memory({category: {key: {"value": value}}})
@@ -624,6 +630,18 @@ def confirm_fact(category: str, key: str) -> bool:
         entry.pop("confidence", None)
         save_memory(memory)
     return True
+
+
+def settle(category: str, key: str, use_new: bool) -> bool:
+    """The user decides between what they said and a guess that disagrees. False if there is none."""
+    with _lock:
+        memory = _current()
+        entry = (memory.get(category) or {}).get(key)
+        if not isinstance(entry, dict) or not entry.get("disputed"):
+            return False
+        new = entry.pop("disputed")
+        save_memory(memory)
+    return correct_fact(category, key, new) if use_new else True
 
 
 def correct_fact(category: str, key: str, value: str) -> bool:

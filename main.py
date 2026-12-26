@@ -521,6 +521,7 @@ TOOL_DECLARATIONS = [
                     "type": "STRING",
                     "description": (
                         "identity — name, age, birthday, city, job, language, nationality | "
+                        "skills — a technology or professional skill and how well, only as the user stated it | "
                         "preferences — favorite food/color/music/film/game/sport, hobbies | "
                         "projects — active projects, goals, things being built | "
                         "relationships — friends, family, partner, colleagues | "

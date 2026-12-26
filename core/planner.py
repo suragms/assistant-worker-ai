@@ -183,7 +183,8 @@ def open_tasks() -> list:
 
 
 def set_done(item_id: int, done: bool = True) -> dict:
-    return update("tasks", item_id, done=done)
+    when = datetime.now().isoformat(timespec="seconds") if done else ""
+    return update("tasks", item_id, done=done, done_at=when)
 
 
 # ── Reminders ────────────────────────────────────────────────────────────────
