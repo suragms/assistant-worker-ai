@@ -98,9 +98,8 @@ running app.
 - Linux (Python 3.13): 1312 passed, 19 skipped, 1 failed. The failure,
   `test_offline_intent_routing_and_confirmation_gate`, expects Windows behaviour and fails the same way
   without these changes.
-- Windows (GitHub Actions, Python 3.11): 1329 passed, 2 skipped; the package job (build, smoke test,
+- Windows (GitHub Actions, Python 3.11): 1330 passed, 2 skipped (commit `9cdad65`, the last code change); the package job (build, smoke test,
   installer) passed. The quality job (ruff, mypy, bandit, pip-audit, and Python 3.12) passed.
-- The Windows figures are from commit `ffeb8e8`, before a last small change to recording summaries.
 - The Intelligence page and the memory panel were checked from renders, not used by hand.
 
 ## 13. Known limitations
