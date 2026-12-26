@@ -308,50 +308,57 @@ def _focus_window(title: str) -> str:
 
     return f"focus_window: unknown OS '{os_name}'"
 
+def _screen():
+    from core.agent_runtime import get_runtime
+    return get_runtime().screen
+
+
+def _window_rect(handle: int) -> tuple:
+    import win32gui
+    return win32gui.GetWindowRect(handle)
+
+
+def _locate(picture: bytes, size: tuple, description: str) -> tuple[int, int] | None:
+    """Where the AI sees `description` in the picture, in the picture's own pixels."""
+    w, h = size
+    prompt = (
+        f"This is a {w}×{h} pixel picture of one window. "
+        f"Locate the UI element described as: '{description}'. "
+        f"Reply with ONLY the center coordinates as: x,y "
+        f"If the element is not visible, reply: NOT_FOUND"
+    )
+    from core import gemini
+    response = gemini.call(
+        [get_genai_types().Part.from_bytes(data=picture, mime_type="image/jpeg"), prompt],
+        tier=gemini.FAST, timeout_ms=20_000,
+    )
+    text = (response.text or "").strip() if response is not None else ""
+    match = None if "NOT_FOUND" in text.upper() else re.search(r"(\d+)\s*,\s*(\d+)", text)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
 def _screen_find(description: str) -> tuple[int, int] | None:
-    api_key = _get_api_key()
-    if not api_key:
+    """A point on screen. Only the shared window is pictured, under the same exclusions as
+    any other picture, so nothing beside it is ever sent."""
+    if not _get_api_key():
         print("[ComputerControl] ⚠️ No API key for screen_find")
         return None
-
     try:
-        genai = get_genai()
-        gtypes = get_genai_types()
-
-        _require_pyautogui()
-        w, h  = pyautogui.size()
-        img   = pyautogui.screenshot()
-        buf   = io.BytesIO()
-        img.save(buf, format="PNG")
-        image_bytes = buf.getvalue()
-
-        prompt = (
-            f"This is a screenshot of a {w}×{h} pixel screen. "
-            f"Locate the UI element described as: '{description}'. "
-            f"Reply with ONLY the center coordinates as: x,y "
-            f"If the element is not visible, reply: NOT_FOUND"
-        )
-
-        from core import gemini
-        response = gemini.call(
-            [gtypes.Part.from_bytes(data=image_bytes, mime_type="image/png"), prompt],
-            tier=gemini.FAST, timeout_ms=20_000,
-        )
-        if response is None:
+        context = _screen().observe(force=True, screenshot=True)
+        if not context.screenshot:
             return None
-
-        text = (response.text or "").strip()
-        if "NOT_FOUND" in text.upper():
+        from PIL import Image
+        size = Image.open(io.BytesIO(context.screenshot)).size
+        found = _locate(context.screenshot, size, description)
+        if found is None or not (0 <= found[0] < size[0] and 0 <= found[1] < size[1]):
             return None
-
-        match = re.search(r"(\d+)\s*,\s*(\d+)", text)
-        if match:
-            return int(match.group(1)), int(match.group(2))
-
+        left, top, right, bottom = _window_rect(context.window_handle)
+        return (left + round(found[0] * (right - left) / size[0]),
+                top + round(found[1] * (bottom - top) / size[1]))
     except Exception as e:
         print(f"[ComputerControl] ⚠️ screen_find failed: {e}")
+        return None
 
-    return None
 
 def computer_control(
     parameters: dict,
