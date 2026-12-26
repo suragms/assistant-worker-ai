@@ -19,6 +19,14 @@ def com_thread():
         pythoncom.CoUninitialize()
 
 
+def picture_rect(handle: int) -> tuple:
+    """The part of the screen a picture of this window shows: inside its title bar and border."""
+    import win32gui
+    left, top = win32gui.ClientToScreen(handle, (0, 0))
+    _, _, width, height = win32gui.GetClientRect(handle)
+    return left, top, left + width, top + height
+
+
 class WindowsContextProvider:
     MAX_ELEMENTS = 240
     MAX_DEPTH = 10

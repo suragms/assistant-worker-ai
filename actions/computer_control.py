@@ -314,8 +314,8 @@ def _screen():
 
 
 def _window_rect(handle: int) -> tuple:
-    import win32gui
-    return win32gui.GetWindowRect(handle)
+    from core.windows_context import picture_rect
+    return picture_rect(handle)
 
 
 def _locate(picture: bytes, size: tuple, description: str) -> tuple[int, int] | None:

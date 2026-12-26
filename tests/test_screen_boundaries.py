@@ -52,3 +52,16 @@ def test_what_was_on_screen_may_not_go_into_a_search(operation):
         {"agent": "desktop", "tool": "desktop_agent", "parameters": {"operation": operation}},
         {"agent": "research", "tool": "web_search", "parameters": {"query": "{{s1}}"}}])
     assert any("web search" in problem for problem in orchestrator.review(steps))
+
+
+def test_points_in_the_picture_are_measured_from_inside_the_frame(monkeypatch):
+    """The picture of a window leaves out its title bar and border, so points must too."""
+    import sys
+
+    from core.agent_runtime import DesktopAdapter
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(
+        GetWindowRect=lambda h: (100, 100, 536, 359), GetClientRect=lambda h: (0, 0, 420, 220),
+        ClientToScreen=lambda h, point: (108 + point[0], 131 + point[1])))
+    assert DesktopAdapter.window_point(0, 0, 7) == (108, 131)
+    assert DesktopAdapter.window_point(1000, 1000, 7) == (527, 350)
+    assert computer_control._window_rect(7) == (108, 131, 528, 351)

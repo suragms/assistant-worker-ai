@@ -164,7 +164,8 @@ def test_real_error_label_is_diagnosed_and_a_picture_point_lands_on_its_button(t
     import io
     import warnings
     import win32gui
-    from PIL import Image
+    import numpy as np
+    from PIL import Image, ImageGrab
     from actions import computer_control
     from core import screen_insight
     from core.screen_context import PrivacyPolicy, ScreenContextEngine, ScreenScope, resolve_reference
@@ -208,18 +209,23 @@ app.exec()
         picture_ms = (time.perf_counter() - started) * 1000
         assert pictured.screenshot, pictured.privacy_flags
         button = resolve_reference(pictured, "Retry")
-        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-        width, height = Image.open(io.BytesIO(pictured.screenshot)).size
-        middle = ((button.bounds[0] + button.bounds[2]) // 2, (button.bounds[1] + button.bounds[3]) // 2)
-        in_picture = (round((middle[0] - left) * width / (right - left)),
-                      round((middle[1] - top) * height / (bottom - top)))
+        # Where the button's own pixels are inside the picture, found without the code under test.
+        picture = Image.open(io.BytesIO(pictured.screenshot)).convert("L")
+        width, height = picture.size
+        crop = ImageGrab.grab(bbox=button.bounds, all_screens=True).convert("L")
+        whole, part = np.asarray(picture, dtype=np.int16), np.asarray(crop, dtype=np.int16)
+        rows, columns = part.shape
+        _, row, column = min((np.abs(whole[y:y + rows, x:x + columns] - part).mean(), y, x)
+                             for y in range(height - rows + 1) for x in range(width - columns + 1))
+        in_picture = (column + columns // 2, row + rows // 2)
+        assert win32gui.GetClientRect(hwnd)[2:] == (width, height), "the picture is the inside of the window"
         monkeypatch.setattr(computer_control, "_screen", lambda: screen)
         monkeypatch.setattr(computer_control, "_get_api_key", lambda: "not-used")
         monkeypatch.setattr(computer_control, "_locate", lambda *a: in_picture)
         x, y = computer_control._screen_find("Retry")
         assert button.bounds[0] <= x < button.bounds[2] and button.bounds[1] <= y < button.bounds[3]
         warnings.warn(f"MEASURE controls_read_ms={read_ms:.0f} with_picture_ms={picture_ms:.0f} "
-                      f"picture={width}x{height} window={right - left}x{bottom - top}")
+                      f"picture={width}x{height}")
     finally:
         process.terminate()
         process.wait(timeout=5)
