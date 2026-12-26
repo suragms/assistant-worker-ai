@@ -1,11 +1,8 @@
 """The workspace window over the real stores: it shows what is there and its buttons do what they say."""
-import os
 import time
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PyQt6.QtWidgets import QApplication
 
 from core import jobs, notifications
 from core.knowledge import conversations, projects
@@ -13,11 +10,11 @@ from core.research import history
 from core.workflows import store
 from widgets import workspace as ws
 
-app = QApplication.instance() or QApplication([])
-
 
 @pytest.fixture
-def window(monkeypatch, tmp_path):
+def window(monkeypatch, tmp_path, application):
+    if application is None:
+        pytest.skip("No display to draw with")
     monkeypatch.setattr("memory.config_manager.CONFIG_FILE", tmp_path / "api_keys.json")  # never the user's
     monkeypatch.setattr(jobs, "_manager", jobs.JobManager(), raising=False)
     made = ws.Workspace()
@@ -36,10 +33,10 @@ def rows(listing):
     return [listing.item(i).text() for i in range(listing.count())]
 
 
-def test_every_area_opens_with_nothing_saved(window):
+def test_every_area_opens_with_nothing_saved(window, application):
     for number in range(window.nav.count()):
         window.nav.setCurrentRow(number)
-        app.processEvents()
+        application.processEvents()
     assert [window.nav.item(i).text() for i in range(window.nav.count())] == [p.name for p in window.pages]
 
 
