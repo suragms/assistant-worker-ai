@@ -20,6 +20,34 @@ def application():
 
 
 @pytest.fixture(autouse=True)
+def own_stores(tmp_path, monkeypatch):
+    """Projects, notes, research and the like go to a folder of the test's own, never the user's."""
+    import importlib
+    for module, names in OWN_STORES.items():
+        try:
+            loaded = importlib.import_module(module)
+        except ImportError:
+            continue
+        for name, file in names.items():
+            monkeypatch.setattr(loaded, name, tmp_path / "stores" / file, raising=False)
+    from core.knowledge import session
+    session.clear()
+
+
+OWN_STORES = {
+    "core.knowledge.projects": {"PROJECTS_FILE": "projects.json"},
+    "core.knowledge.conversations": {"FILE": "conversations.json"},
+    "core.knowledge.habits": {"FILE": "habits.json"},
+    "core.knowledge.semantic": {"CACHE_FILE": "embeddings.json"},
+    "core.documents.library": {"FILE": "documents.json"},
+    "core.research.history": {"FILE": "research.json"},
+    "core.workflows.store": {"FILE": "workflows.json", "RUNS_FILE": "workflow_runs.json"},
+    "core.notifications": {"FILE": "notifications.json"},
+    "core.calendar": {"FILE": "calendar.json"},
+}
+
+
+@pytest.fixture(autouse=True)
 def nothing_left(application):
     """What a test asked to be deleted is gone before the next one counts anything."""
     yield

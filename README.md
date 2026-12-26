@@ -37,6 +37,15 @@ for what is done, what is not and what has not been tried, and the
 - Short-lived Downloads / newest PDF context, compact action history and optional
   temporary target highlights.
 - Verified key presses, shortcuts, double/right clicks, copy and paste.
+- A **Workspace** window (header button or Ctrl+Shift+W) for background work, research,
+  code, documents, workflows, memory, permissions and settings.
+- Research that reads several sources, marks what they support, and saves PDF or Markdown.
+- Work in an existing code project: a change is shown before it is written; tests and git
+  commits, branches and pushes ask first.
+- Questions, summaries and tables from your PDF, Word, Excel, CSV and text files.
+- Plans carried out by specialist helpers that each have a fixed, limited set of tools.
+- Workflows you can save and schedule while the app is open, with on-screen notices and
+  quiet hours. Email is drafted, never sent.
 - Planner: tasks, notes and repeating reminders, by voice, typing or its own screen,
   with a daily briefing ("What's my day?").
 - Plans of several steps are recorded and can be checked, resumed or cancelled, also
@@ -108,7 +117,7 @@ exclusion checks invalidate that reference.
 The global hold-to-talk setting uses the existing hotkey implementation. The live bar
 opens with the button in the message box, and by itself while live control is on.
 Keyboard shortcuts: Ctrl+Space (talk), Ctrl+M or F4 (mute), Escape (interrupt), F11
-(fullscreen), Ctrl+F9 (command bar).
+(fullscreen), Ctrl+F9 (command bar), Ctrl+Shift+W (Workspace).
 
 ## Screen awareness and privacy
 
@@ -322,6 +331,11 @@ than retaining full-resolution screen images.
 See the reproducible [Phase 2 benchmark summary](reports/phase2_summary.md),
 [stability exercise](scripts/stress_phase2.py), and
 [after-measurement script](scripts/measure_phase2_after.py).
+
+Three features are off until you switch them on, in the Workspace under Settings:
+stopping the spoken answer by talking (`voice_barge_in`), noticing repeated steps
+(`learn_habits`) and searching your notes by meaning, which sends their text to your AI
+provider (`semantic_search`). See `docs/PHASE3_ARCHITECTURE.md`.
 
 ## Tests and build
 

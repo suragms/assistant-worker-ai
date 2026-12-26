@@ -1243,6 +1243,8 @@ class AssistantWorkerWindow(QMainWindow):
         self._talk_key.setEnabled(not get_push_to_talk_enabled())
         sc_full = QShortcut(QKeySequence("F11"), self)
         sc_full.activated.connect(self._toggle_fullscreen)
+        sc_work = QShortcut(QKeySequence("Ctrl+Shift+W"), self)
+        sc_work.activated.connect(self._open_workspace)
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._escape)
         if self._ready:
@@ -2755,6 +2757,10 @@ class AssistantWorkerWindow(QMainWindow):
             self.on_audio_device_change()
 
     # ── Memory panel ─────────────────────────────────────────────────────────
+
+    def _open_workspace(self):
+        from widgets.workspace import open_workspace
+        open_workspace(self)
 
     def _open_planner(self):
         from widgets.planner_dialog import open_planner

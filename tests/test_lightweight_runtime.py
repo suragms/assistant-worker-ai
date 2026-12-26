@@ -115,7 +115,7 @@ runtime = main.AssistantWorkerLive(ui)
 heavy = [m for m in ('cv2', 'playwright.async_api', 'torch', 'vosk', 'faster_whisper',
                     'pyttsx3', 'fastapi', 'google.genai', 'PyQt6.QtMultimediaWidgets') if m in sys.modules]
 assert not heavy, heavy
-assert len(runtime._action_registry.names()) == 19
+assert len(runtime._action_registry.names()) == 28
 runtime.stop()
 ui._win._agent_controls.shutdown()
 ui._win._tray.hide()

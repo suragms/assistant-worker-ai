@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from core.providers import build_provider, context, current_provider
 from core.providers.base import ProviderError
 from core.providers.chat_agent import ChatAgent
+from core.speech_chunks import Sentences
 from memory.config_manager import load_api_keys
 from memory.memory_manager import load_memory
 
@@ -54,6 +55,7 @@ class ProviderBridge:
             self._generation = getattr(self.app, "_tool_generation", 0)
         trouble = ""  # with the service itself, shown in the header until it answers again
         self._working = True
+        speech = self._speech()
         try:
             config = load_api_keys()
             provider = build_provider(config)
@@ -64,8 +66,9 @@ class ProviderBridge:
             reply = await self.agent.ask(provider, text, tools, name=self.app._asst_name,
                                          image=await asyncio.to_thread(self._screen_picture),
                                          max_turns=policy.history_turns,
-                                         context=context.build(config, await asyncio.to_thread(load_memory)),
-                                         keep=text.partition("\n")[0] if from_app else None)
+                                         context=context.build(config, await asyncio.to_thread(load_memory), query=text),
+                                         keep=text.partition("\n")[0] if from_app else None,
+                                         **({"on_text": speech.feed} if speech else {}))
         except asyncio.CancelledError:
             reply, trouble = "Stopped.", None
         except ProviderError as exc:
@@ -77,7 +80,11 @@ class ProviderBridge:
         self._working = False
         if trouble is not None:
             self.app.ui.set_provider_problem(trouble)
-        self._say(reply or "Done.")
+        aloud = True
+        if speech and trouble == "" and reply and speech.text.rstrip().endswith(reply):
+            speech.finish()  # it has been spoken as it arrived
+            aloud = False
+        self._say(reply or "Done.", aloud)
         late = self.agent.take_notes()  # said after the last step: a request of its own
         if late and not self._cancelled():
             await self.handle(late)
@@ -86,6 +93,18 @@ class ProviderBridge:
                 self._reports.clear()  # "stop" also means: say no more about it
             else:
                 await self.handle(self._reports.pop(0), from_app=True)
+
+    def _speech(self):
+        """Speaks the reply while it is written, when replies are spoken on this PC."""
+        if not getattr(self.app, "_offline_active", False):
+            return None
+        generation = self._generation
+
+        def speak(part):
+            if getattr(self.app, "_tool_generation", 0) == generation:
+                self.app._offline_voice.speak(part, int(self.app._target_volume * 100))
+
+        return Sentences(speak)
 
     def _screen_picture(self):
         """The shared window, only when the user opted in to sending pictures."""
@@ -110,10 +129,10 @@ class ProviderBridge:
     def _cancelled(self) -> bool:
         return getattr(self.app, "_tool_generation", 0) != self._generation
 
-    def _say(self, reply: str) -> None:
+    def _say(self, reply: str, aloud: bool = True) -> None:
         line = f"{self.app._asst_name}: {reply}"
         self.app.ui.write_log(line)
         self.app.ui.set_transcript(line)
-        if getattr(self.app, "_offline_active", False):
+        if aloud and getattr(self.app, "_offline_active", False):
             self.app._offline_voice.speak(reply, int(self.app._target_volume * 100))
         self.app.ui.set_state("LISTENING")

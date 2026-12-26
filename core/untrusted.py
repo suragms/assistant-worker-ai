@@ -17,8 +17,17 @@ def wrap(text: str, source: str) -> str:
             f"{text}\n[END OUTSIDE DATA {boundary}]")
 
 
+class Failed(str):
+    """A tool's answer saying it did not do what was asked. It reads like any other answer;
+    work that runs steps can tell it apart."""
+
+
 class AppNote(str):
     """A tool result written by the app itself, which the model may act on."""
+
+
+class Refused(AppNote, Failed):
+    """The app itself would not do it."""
 
 
 def for_model(result, source: str) -> str:
@@ -43,6 +52,12 @@ def shorten(text: str, limit: int) -> str:
     last = text.rsplit("\n", 1)[-1]
     tail = "\n...\n" + last if last.startswith("[END OUTSIDE DATA ") else ""
     return text[:limit - len(tail)] + tail
+
+
+def finished_task(title: str, outcome: str) -> str:
+    """What the model is told when a background task has ended."""
+    return (f"[APP] A background task has ended: {one_line(title)}. Tell the user in one or two short sentences, "
+            "claiming no more than the data shows.\n" + wrap(outcome, "that task"))
 
 
 def approved_action(title: str, result: str) -> str:

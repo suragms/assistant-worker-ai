@@ -17,7 +17,7 @@ class OfflineVoiceService:
         self.can_listen, self.on_level, self.on_audio = can_listen, on_level, on_audio
         self.on_speaking = on_speaking
         self.audio = queue.Queue(maxsize=32)
-        self.speech = queue.Queue(maxsize=8)
+        self.speech = queue.Queue(maxsize=64)
         self._stop = threading.Event()
         self._thread = None
         self._lock = threading.Lock()

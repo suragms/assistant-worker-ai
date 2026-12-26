@@ -14,7 +14,7 @@ import tokenize
 from pathlib import Path
 
 from core import confirm, file_safety, window_focus
-from core.untrusted import AppNote
+from core.untrusted import Failed, Refused
 
 # What the user calls the tools they are asked about.
 _NAMES = {"file_controller": "Files", "computer_control": "Keyboard and mouse", "browser_control": "Browser",
@@ -33,8 +33,25 @@ _SAFE = {
     "browser_control": {"go_to", "search", "new_tab", "list_browsers", "switch", "scroll", "get_text",
                         "get_url", "back", "forward", "reload", "close_tab", "close", "close_all"},
     "code_helper": {"explain", "write", "build"},  # build asks by itself before it runs what it wrote
-    "desktop_control": {"list", "stats", "wallpaper", "wallpaper_url"},
+    "desktop_control": {"list", "stats", "wallpaper", "wallpaper_url", "windows"},
     "game_updater": {"update", "install", "list", "download_status", "schedule_status", "cancel_schedule"},
+    "projects": {"list", "add", "use", "search", "conversations"},
+    # Reading and reporting. An export always makes a new file and never replaces one.
+    "documents": {"add", "list", "remove", "latest", "read", "search", "ask", "summarize", "compare", "tables",
+                  "export_table"},
+    # Web reading only, into a report of its own.
+    "research": {"start", "history", "show", "export"},
+    "background_tasks": {"status", "result", "cancel"},
+    # Writing, running, git changes and undo each ask inside the tool, showing exactly what they will do.
+    "coding": {"inspect", "search", "errors", "test", "dependencies", "task", "git_status", "git_diff", "review", "branch",
+               "commit", "push", "pull_request", "undo_change"},
+    # Each step an agent takes comes back through this gate on its own.
+    "agent_team": {"run", "plan", "list"},
+    # A draft is never sent; calendar events are kept on this PC only.
+    "email_draft": {"draft", "read"},
+    "calendar_events": {"add", "list", "upcoming", "import", "export"},
+    # A saved step comes back through this gate when it runs. Deleting one asks.
+    "workflows": {"list", "save", "show", "run", "pause", "resume", "history", "notifications"},
 }
 
 # computer_settings: what types, sends a key or closes a program asks. Restart,
@@ -71,10 +88,10 @@ def guarded_call(name, parameters, run):
     context = None
     if interactive:
         if runtime.executor.control.cancelled.is_set():
-            return AppNote("Automation stopped. A new user request is required.")
+            return Refused("Automation stopped. A new user request is required.")
         context = runtime.screen.observe(force=True)
         if context.privacy_flags:
-            return AppNote("Screen context is off or protected. Enable sharing before interacting with "
+            return Refused("Screen context is off or protected. Enable sharing before interacting with "
                            "the current screen.")
     refusal = _refusal(name, operation)
     if refusal:
@@ -104,15 +121,15 @@ def guarded_call(name, parameters, run):
 
     def accepted():
         if runtime.executor.control.cancelled.is_set():
-            return "Stopped. Nothing was done."
+            return Failed("Stopped. Nothing was done.")
         if refocus and not window_focus.restore(window):
-            return "The window this was meant for could not be brought back, so nothing was done."
+            return Failed("The window this was meant for could not be brought back, so nothing was done.")
         if program and _digest(program) != seen:
-            return "The file changed after you approved it, so it was not run."
+            return Failed("The file changed after you approved it, so it was not run.")
         if interactive:
             current = runtime.screen.observe(force=True)
             if current.privacy_flags or current.window_handle != context.window_handle or current.fingerprint != context.fingerprint:
-                return "The screen changed after approval. Please request the action again."
+                return Failed("The screen changed after approval. Please request the action again.")
         return "Legacy operation attempted; result requires verification. " + str(run())
 
     title = _NAMES.get(name, name.replace("_", " ").capitalize())
@@ -130,7 +147,7 @@ def guarded_plugin(name, parameters, run, asks_first=True):
 
     def accepted():
         if runtime.executor.control.cancelled.is_set():
-            return "Stopped. Nothing was done."
+            return Failed("Stopped. Nothing was done.")
         return str(run())
 
     return _ask("plugin_" + name, name.replace("_", " ").capitalize(),
@@ -156,13 +173,13 @@ def _settle(name, parameters):
 
 def _refusal(name, operation):
     if name == "computer_control" and operation in _BLIND:
-        return AppNote("Use desktop_agent to observe and select a structured control before clicking. "
+        return Refused("Use desktop_agent to observe and select a structured control before clicking. "
                        "Blind coordinate actions are disabled.")
     if name == "computer_control" and operation in ("random_data", "user_data"):
-        return AppNote("Use screen_process for privacy-checked screen context. Missing personal information "
+        return Refused("Use screen_process for privacy-checked screen context. Missing personal information "
                        "must be requested from the user.")
     if name == "desktop_control" and operation not in _SAFE["desktop_control"]:
-        return AppNote("Use individual desktop_agent file actions with explicit paths; unrestricted generated "
+        return Refused("Use individual desktop_agent file actions with explicit paths; unrestricted generated "
                        "desktop code is disabled.")
     return ""
 
@@ -191,6 +208,8 @@ def _reasons_to_ask(name, operation, parameters):
         if name == "computer_control" and operation == "copy":
             return ["The assistant will read what is on the clipboard, which may be a password."]
         return []
+    if name == "workflows" and operation == "save" and parameters.get("every"):
+        return ["This will run by itself on a schedule while the app is open."]
     if name == "file_controller" and operation in ("create_file", "move", "copy", "rename"):
         from actions.file_controller import destination_of
         # A rename onto an existing name is refused by the tool itself.
@@ -244,7 +263,7 @@ def approve_programs(key, title, details, programs, run):
 
     def accepted():
         if runtime.executor.control.cancelled.is_set():
-            return "Stopped. Nothing was done."
+            return Failed("Stopped. Nothing was done.")
         if any(_digest(path) != digest for path, digest in seen.items()):
             return "A file changed after you approved it, so nothing was run."
         return str(run())
@@ -323,5 +342,5 @@ def _listing(parameters):
 
 def _ask(key, title, detail, accepted):
     if confirm.pending_title():
-        return AppNote("A confirmation is already waiting. Allow or cancel it first.")
+        return Refused("A confirmation is already waiting. Allow or cancel it first.")
     return confirm.request(key, title, detail, accepted)

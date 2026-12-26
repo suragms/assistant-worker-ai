@@ -24,6 +24,19 @@ def smoke_test(runtime_factory=None):
         agent_pointer, audio_sheet, clipboard_card, live_bar, look_sheet, memory_sheet, models_sheet, phone_sheet,
         planner_dialog, plugins_sheet, privacy_dialog, question_sheet, result_cards, settings_panel, setup_sheet,
         share_frame, voice_panel, window_header)
+    from widgets import workspace  # noqa: F401
+    ran = {}
+    for tool, parameters in (("projects", {"action": "list"}), ("documents", {"action": "list"}),
+                             ("research", {"action": "history"}), ("background_tasks", {"action": "status"}),
+                             ("coding", {"action": "inspect"}), ("agent_team", {"action": "list"}),
+                             ("email_draft", {"action": "read"}), ("calendar_events", {"action": "list"}),
+                             ("workflows", {"action": "list"})):
+        ran[tool] = str(registry.run(tool, parameters))
+        # Running a tool imports all it is built from: a module left out of the build shows here.
+        assert not ran[tool].startswith(("Tool '", "Action '")), f"{tool} does not run: {ran[tool]}"
+    from core.documents import extract, tables, answers  # noqa: F401
+    from core.research import engine, fetch  # noqa: F401
+    from core.workflows import builtin, run, scheduler  # noqa: F401
     page = resource_path("dashboard/static")
     if page.is_dir():  # the small build cannot be controlled from a phone
         missing = {"app.html", "login.html", "look.css", "line.js", "icon.png"} - {file.name for file in page.iterdir()}

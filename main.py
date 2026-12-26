@@ -87,7 +87,7 @@ from memory import privacy
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
     save_session_summary, pop_last_session,
-    search_memory, set_trim_notifier, when_all_forgotten,
+    set_trim_notifier, when_all_forgotten,
 )
 
 # The file-backed tools (open_app, web_search, browser_control, …) are no longer
@@ -116,7 +116,7 @@ from memory.config_manager     import (
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
     get_wake_word_enabled, save_wake_word_enabled, get_input_device, get_output_device,
-    get_tts_volume, get_voice_mode, save_voice_mode,
+    get_tts_volume, get_voice_mode, save_voice_mode, load_api_keys,
 )
 from core.offline_fallback        import OfflineFallbackManager
 from core.providers import history as chat_history
@@ -127,6 +127,12 @@ from core                      import safe_store, secret_store
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
+from core                      import jobs, llm_task, notifications
+from core.workflows            import scheduler
+from core.agents               import orchestrator
+from core.providers.base       import ProviderError
+from core.knowledge            import context as context_engine
+from core.knowledge            import conversations, habits, projects, recall, session
 from core                      import audio_devices
 from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
@@ -525,6 +531,8 @@ TOOL_DECLARATIONS = [
                 "value": {"type": "STRING", "description": "Concise value in English (e.g. Fatih, pizza, older sister)"},
                 "important": {"type": "BOOLEAN", "description": "true only for what must not be forgotten: an allergy, a medical fact, or something they ask you to always remember"},
                 "expires": {"type": "STRING", "description": "YYYY-MM-DD, only for a fact that stops being true after a known day, such as an appointment or a holiday"},
+                "inferred": {"type": "BOOLEAN", "description": "true when you worked this out rather than the user saying it"},
+                "temporary": {"type": "BOOLEAN", "description": "true for what only matters today or in this session, such as 'I am in a meeting'. It is not written to disk"},
             },
             "required": ["category", "key", "value"]
         }
@@ -784,6 +792,10 @@ class AssistantWorkerLive:
             logger=lambda msg: print(f"[Actions] {msg}"),
             lazy=True,
         )
+
+        # The specialist agents run tools the same way the conversation does: through the gate.
+        orchestrator.bind(lambda name, args: self._action_registry.run(
+            name, args, {"player": self.ui, "speak": self.speak, "response": None, "session_memory": None}))
 
         # Plugins must not collide with either an inline tool or a discovered action.
         _core_names = _inline_names | self._action_registry.names()
@@ -1161,6 +1173,34 @@ class AssistantWorkerLive:
             self._turn_done_event.clear()
         self.ui.write_log("SYS: Interrupted — listening...")
 
+    def _listen_for_barge_in(self, block) -> None:
+        """Called from the microphone thread while the assistant is talking."""
+        now = time.monotonic()
+        if now - getattr(self, "_barge_checked", -10.0) > 2.0:  # the setting can change while running
+            self._barge_checked, self._barge_on = now, bool(load_api_keys().get("voice_barge_in"))
+        if not self._barge_on:
+            return
+        try:
+            voice = self._echo.is_user_speech(block, SEND_SAMPLE_RATE, _pcm_level(block))
+        except Exception:
+            voice = False
+        # Before anything has been played there is no echo to tell a voice apart from.
+        self._barge_blocks = getattr(self, "_barge_blocks", 0) + 1 if voice and self._echo._hist else 0
+        if self._barge_blocks >= self._echo.required_blocks:
+            self._barge_blocks = 0
+            if self._loop:
+                self._loop.call_soon_threadsafe(self._stop_talking)
+
+    def _stop_talking(self) -> None:
+        """The user spoke over the answer: stop saying it. Work in progress carries on."""
+        batch = self._tool_batch
+        self._interrupted = self._reply_open or (batch is not None and not batch.done())
+        self._cut_speech()
+        self.set_speaking(False)
+        if self._turn_done_event:
+            self._turn_done_event.clear()
+        self.ui.write_log("SYS: You spoke, so I stopped talking.")
+
     def _cut_speech(self) -> None:
         """Drop the audio that is still waiting to be played."""
         q = self.audio_in_queue
@@ -1209,11 +1249,29 @@ class AssistantWorkerLive:
 
     def _action_done(self, title: str, result: str) -> None:
         """An allowed action runs after the model has moved on, so tell it what came of it."""
-        note = untrusted.approved_action(title, result)
+        self._tell_model(untrusted.approved_action(title, result))
+
+    def _tell_model(self, note: str) -> None:
         if uses_other_provider():
             self._providers.report(note)
         else:
             self._send_turn(note)
+
+    def _notify(self, title: str, text: str) -> None:
+        """A notification: on screen only. It is not spoken and starts nothing."""
+        self.ui.write_log(f"SYS: {title}: {text}")
+        self.ui.show_content(title[:48], text)
+
+    def _job_event(self, job, event: str) -> None:
+        """A background task started or ended: show it, and tell the model so it can say so."""
+        if event == "started":
+            self.ui.write_log(f"SYS: Working in the background: {job.title} (task {job.id})")
+        elif event == "finished":
+            outcome = job.result or (job.error or {}).get("message", "") or "It was stopped."
+            self.ui.write_log(f"SYS: {job.title}: {job.state}.")
+            if job.state != "cancelled":
+                self.ui.show_content(job.title[:48], str(job.data.get("report") or outcome)[:4000])
+                self._tell_model(untrusted.finished_task(job.title, f"{job.state}. {outcome}"[:3000]))
 
     def speak_error(self, tool_name: str, error: str):
         short = str(error)[:120]
@@ -1283,6 +1341,9 @@ class AssistantWorkerLive:
         parts = [time_ctx, identity_ctx]
         if mem_str:
             parts.append(mem_str)
+        going_on = context_engine.build()
+        if going_on:
+            parts.append(going_on)
         parts.append(sys_prompt)
 
         cfg = dict(
@@ -1416,14 +1477,20 @@ class AssistantWorkerLive:
         print(f"[ASSISTANT] Tool: {name}")
         _record_call(name, args)
         self.ui.set_state("THINKING")
+        habits.used(name, str(args.get("action") or ""))  # does nothing unless the user switched it on
 
 
         if name == "save_memory":
             category = args.get("category", "notes")
             key      = args.get("key", "")
             value    = args.get("value", "")
+            if key and value and args.get("temporary") in (True, "true"):
+                self.ui.set_state("LISTENING")
+                return get_genai_types().FunctionResponse(
+                    id=fc.id, name=name, response={"result": session.note(key, value), "silent": True})
             if key and value:
-                flags = {"important": args.get("important") in (True, "true"), "expires": args.get("expires")}
+                flags = {"important": args.get("important") in (True, "true"), "expires": args.get("expires"),
+                         "source": "inferred" if args.get("inferred") in (True, "true") else "user"}
                 update_memory({category: {key: {"value": value, **flags}}})  # refuses private values and says so
                 kind = privacy.sensitive(key, value)
                 if kind:
@@ -1448,7 +1515,7 @@ class AssistantWorkerLive:
                 # the executor deliberately — it is a dictionary scan over a few
                 # hundred short strings, and a thread hop would cost more than
                 # the work itself.
-                result = search_memory(args.get("query", ""), limit=8)
+                result = await asyncio.to_thread(recall.answer, args.get("query", ""))
 
             elif name == "manage_memory":
                 result = await asyncio.to_thread(
@@ -1674,15 +1741,12 @@ class AssistantWorkerLive:
             # the echo of what we are playing right now", sustained long enough
             # that a cough or a keystroke cannot trigger it.
             if assistant_worker_speaking:
-                # Nothing is streamed while Assistant Worker talks.
-                #
-                # Interrupting by voice used to live here: `EchoGuard` can pick a
-                # user out from under our own echo, and `core/echo.py` still does
-                # that for the tail below. Re-enabling is small — classify each
-                # block here and call interrupt() after `required_blocks` of
-                # agreement — but it depends on the listener's room, so it stays
-                # out until it can be tried on real hardware.
+                # Nothing is streamed while Assistant Worker talks. Interrupting by
+                # voice is off unless the user switches it on: how well its own echo
+                # can be told from a voice depends on the room.
+                self._listen_for_barge_in(indata)
                 return
+            self._barge_blocks = 0
 
             # ── Echo tail ────────────────────────────────────────────────────
             # The speaking flag has dropped but the speakers have not finished.
@@ -2399,12 +2463,16 @@ class AssistantWorkerLive:
             "Output ONLY the summary text, nothing else:\n\n" + convo
         )
         try:
-            from core import gemini
-            summary = await asyncio.to_thread(
-                gemini.text, prompt, gemini.SMART, None, 30_000,
-            )
+            # Only the chosen AI is asked: never Gemini behind another provider's back, nothing offline.
+            summary = (await asyncio.to_thread(llm_task.ask, prompt)).text
             if summary:
                 save_session_summary(summary, lang)
+                project = projects.current()
+                conversations.add(summary, project["name"] if project else "")
+        except ProviderError as e:
+            print(f"[Memory] ⚠️ Session summary failed: {e}")
+            if e.kind != "setup":  # offline mode or no key: there is simply no summary
+                _note_failure("The session summary could not be made", e)
         except Exception as e:
             print(f"[Memory] ⚠️ Session summary failed: {e}")
             _note_failure("The session summary could not be made", e)
@@ -2680,6 +2748,9 @@ class AssistantWorkerLive:
             done = self._action_done,
         )
         set_trim_notifier(self.ui.write_log)
+        jobs.get_manager().subscribe(self._job_event)
+        notifications.bind(self._notify)
+        scheduler.start(self._background_allowed)
         when_all_forgotten(lambda: self._session_log.clear())  # so no note about it is written afterwards
         from core.agent_runtime import get_runtime
         when_all_forgotten(get_runtime().tasks.clear)  # the task record names files and controls
@@ -2997,6 +3068,7 @@ class AssistantWorkerLive:
         if self._stopped.is_set():
             return
         self._stopped.set()
+        scheduler.stop()
         self._offline_voice.stop()
         if self._loop and self._loop.is_running() and self._run_task:
             self._loop.call_soon_threadsafe(self._run_task.cancel)

@@ -1,0 +1,275 @@
+"""Plan a goal into steps, check the plan, run it step by step, and say what happened to each.
+
+The model writes the plan; this module decides what may run. A step must name a tool its agent
+is allowed. What an earlier step found may only fill text such as a note or a question, never a
+path, address, command or choice of operation, so a web page cannot steer what is done.
+Anything that asks on screen waits there for the user.
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+from dataclasses import asdict, dataclass, field
+from typing import Callable
+
+from core import approvals, confirm, llm_task, untrusted
+from core.agents import registry
+from core.coding.repo import CodeError
+from core.jobs import JobError
+from core.llm_task import Cancelled
+from core.providers.base import ProviderError
+
+MAX_STEPS = 8
+ANSWER_SECONDS = 180.0
+_TEXT_FIELDS = {"content", "text", "query", "question", "instruction", "message", "body", "description", "notes",
+                "subject", "title"}
+# These read their text as what to do, so nothing an earlier step found may be put into it.
+_NO_REFERENCES = {"computer_settings", "desktop_agent", "desktop_control", "open_app", "browser_control", "coding"}
+_REFERENCE = re.compile(r"\{\{\s*(s\d+)\s*\}\}")
+_FAILED = re.compile(r"^(Tool '.+' failed|Action '.+' is not available|Stopped\b|Not done:|Unknown action)")
+
+_tool_runner: Callable | None = None
+
+
+def bind(run_tool: Callable[[str, dict], str]) -> None:
+    """The app hands over its way of running a tool, gate included."""
+    global _tool_runner
+    _tool_runner = run_tool
+
+
+def run_tool(name: str, parameters: dict) -> str:
+    if _tool_runner is None:
+        from core.action_loader import discover_actions
+        from core.paths import resource_path
+        actions = discover_actions(actions_dir=resource_path("actions"), lazy=True)
+        bind(lambda tool, args: actions.run(tool, args))
+    return _tool_runner(name, parameters)
+
+
+@dataclass
+class Step:
+    id: str
+    agent: str
+    tool: str
+    parameters: dict
+    purpose: str = ""
+    needs: list = field(default_factory=list)
+    status: str = "waiting"  # running, done, failed, declined, skipped
+    output: str = ""
+    error: dict | None = None
+
+    def fail(self, status: str, code: str, message: str) -> None:
+        self.status, self.error = status, {"code": code, "message": message[:500]}
+
+
+def make_plan(goal: str, cancelled=lambda: False) -> tuple:
+    """(steps, who planned). The planning agent's work."""
+    reply, by = llm_task.ask_json(
+        "You plan work for specialist agents. Use as few steps and agents as will do the job; one is often enough.\n\n"
+        f"{registry.describe()}\n\n"
+        "A step is {\"id\": \"s1\", \"agent\": \"files\", \"tool\": \"file_controller\", \"parameters\": {\"action\": "
+        "\"list\", \"path\": \"downloads\"}, \"purpose\": \"why\", \"needs\": []}. The tool \"write\" composes text from "
+        "earlier results: {\"instruction\": \"...\"}; \"recall\" takes {\"query\": \"...\"}. To use an earlier result in "
+        f"a text parameter write {{{{s1}}}}. At most {MAX_STEPS} steps. If the goal cannot be done with these tools, "
+        "give an empty list and say why in \"reason\".\n\n"
+        f"Goal: {goal}\n\nReturn {{\"steps\": [...], \"reason\": \"\"}}.", cancelled=cancelled)
+    if not isinstance(reply, dict) or not isinstance(reply.get("steps"), list):
+        raise JobError("The planner did not give a plan.", "no_plan")
+    if not reply["steps"]:
+        raise JobError(str(reply.get("reason") or "There is no way to do this with the tools here."), "not_possible")
+    return parse(reply["steps"]), by
+
+
+def parse(raw: list) -> list:
+    steps = []
+    if len(raw) > MAX_STEPS:
+        raise JobError(f"The plan has more than {MAX_STEPS} steps. Ask for less at once.", "too_long")
+    for number, item in enumerate(raw, 1):
+        if not isinstance(item, dict):
+            raise JobError("A step of the plan was not understood.", "bad_plan")
+        parameters = item.get("parameters")
+        steps.append(Step(f"s{number}" if not item.get("id") else str(item["id"]), str(item.get("agent") or ""),
+                          str(item.get("tool") or ""), dict(parameters) if isinstance(parameters, dict) else {},
+                          " ".join(str(item.get("purpose") or "").split())[:200],
+                          [str(n) for n in item.get("needs") or []]))
+    return steps
+
+
+def review(steps: list) -> list:
+    """The security agent's work: every reason this plan may not run. Nothing is approved here."""
+    problems, seen = [], set()
+    for step in steps:
+        if step.id in seen or not re.fullmatch(r"s\d+", step.id):
+            problems.append(f"{step.id}: step ids must be s1, s2 and so on, each once")
+        if not registry.may(step.agent, step.tool, step.parameters):
+            what = f"{step.tool} {registry.operation(step.tool, step.parameters)}".strip()
+            problems.append(f"{step.id}: the {step.agent or 'unnamed'} agent may not use {what}")
+        for key, value in step.parameters.items():
+            references = _REFERENCE.findall(json.dumps(value, default=str))
+            if references and (key not in _TEXT_FIELDS or step.tool in _NO_REFERENCES):
+                problems.append(f"{step.id}: an earlier result may not decide “{key}”")
+            unknown = [r for r in references if r not in seen]
+            if unknown:
+                problems.append(f"{step.id}: uses {', '.join(unknown)} before it has run")
+        if any(n not in seen for n in step.needs):
+            problems.append(f"{step.id}: needs a step that does not come before it")
+        seen.add(step.id)
+    return problems
+
+
+def _filled(parameters: dict, results: dict) -> tuple:
+    """(parameters with earlier results put into the text fields, ids used)."""
+    used = []
+
+    def put(match):
+        used.append(match[1])
+        return results.get(match[1], "")[:4000]
+
+    return {k: _REFERENCE.sub(put, v) if k in _TEXT_FIELDS and isinstance(v, str) else v
+            for k, v in parameters.items()}, used
+
+
+def _wait_for_user(job, said: str) -> tuple:
+    """(allowed, result) for a tool that put a question on screen."""
+    done, allowed, outcome = threading.Event(), threading.Event(), {}
+    key = confirm.follow(lambda result: (outcome.update(result=result), done.set()), done.set, allowed.set)
+    if not key:
+        return False, "The question was answered before it could be followed; check the activity log."
+    job.waiting(True)
+    try:
+        waited = 0.0
+        while not done.wait(0.1):
+            waited += 0 if allowed.is_set() else 0.1  # once allowed, it may take as long as it takes
+            if job.cancelled() or waited > ANSWER_SECONDS:
+                confirm.withdraw(key)
+                job.check()
+                return False, "Nobody answered the question on screen."
+    finally:
+        job.waiting(False)
+    return ("result" in outcome), outcome.get("result", "It was not allowed.")
+
+
+def _direct(job, step: Step, results: dict, goal: str) -> str | None:
+    """Work that runs inside this job: None when the step is an ordinary tool."""
+    if step.tool == "write":
+        material = "\n\n".join(untrusted.wrap(f"{key}: {text[:6000]}", "an earlier step") for key, text in results.items())
+        instruction = str(step.parameters.get("instruction") or step.purpose or "Write up the results.")
+        return llm_task.ask(f"{material}\n\nThe user's goal: {goal}\n{instruction}\nClaim nothing the results do not show.",
+                            cancelled=job.cancelled).text
+    if step.tool == "recall":
+        from core.knowledge import recall
+        return recall.answer(str(step.parameters.get("query") or goal))
+    if step.tool == "briefing":
+        from core.workflows import builtin
+        return builtin.daily_briefing()
+    if step.tool == "organize_downloads":
+        from core.workflows import builtin
+        return builtin.organize_downloads(job)
+    if step.tool == "approval":
+        message = str(step.parameters.get("message") or step.purpose or "Continue?")[:1000]
+        job.waiting(True)
+        try:
+            allowed = approvals.ask_and_wait("Continue the task", f"{goal}\n{message}", cancelled=job.cancelled)
+        finally:
+            job.waiting(False)
+        job.check()
+        if not allowed:
+            raise JobError("It was not allowed on screen.", "declined")
+        return "Allowed on screen."
+    if step.tool == "system_status":
+        from actions.system_monitor import get_system_status
+        return json.dumps(get_system_status())
+    if step.tool == "research" and registry.operation("research", step.parameters) == "start":
+        from core.research import engine
+        return engine.research(step.parameters.get("question") or goal, job)["report"]
+    if step.tool == "coding" and registry.operation("coding", step.parameters) == "task":
+        from actions.coding import _repo
+        from core.coding import engine
+        outcome = engine.run(job, _repo(step.parameters), str(step.parameters.get("text") or goal))
+        if job.data.get("tests") == "FAILED":
+            raise JobError(outcome, "tests_failed")
+        return outcome
+    return None
+
+
+def _run_step(job, step: Step, parameters: dict, results: dict, goal: str) -> None:
+    try:
+        direct = _direct(job, step, results, goal)
+        if direct is not None:
+            step.status, step.output = "done", direct
+            return
+        said = run_tool(step.tool, parameters)
+        if said.startswith("[CONFIRMATION_PENDING]"):
+            allowed, said = _wait_for_user(job, said)
+            if not allowed:
+                step.fail("declined", "declined", said)
+                return
+        if said.startswith("A confirmation is already waiting"):
+            step.fail("failed", "busy", said)
+        elif isinstance(said, untrusted.Failed) or _FAILED.match(said):
+            step.fail("failed", "tool_error", said)
+        else:
+            step.status, step.output = "done", said
+    except Cancelled:
+        raise
+    except (JobError, CodeError) as error:
+        step.fail("declined" if getattr(error, "code", "") == "declined" else "failed",
+                  getattr(error, "code", "tool_error"), str(error))
+    except ProviderError as error:
+        step.fail("failed", f"provider_{error.kind}", str(error))
+    except Exception as error:  # one agent's failure must not take the others' results with it
+        step.fail("failed", "error", f"Internal problem ({type(error).__name__}).")
+
+
+def execute(job, goal: str, steps: list) -> str:
+    """Run a reviewed plan. Returns the report; the structured steps are left on the job."""
+    problems = review(steps)
+    if problems:
+        raise JobError("The plan was not run: " + "; ".join(problems[:6]), "not_allowed")
+    results: dict = {}
+    by_id = {s.id: s for s in steps}
+
+    def publish():
+        job.data["steps"] = [asdict(s) for s in steps]
+
+    publish()
+    stopped = ""  # an approval not given stops everything after it
+    for number, step in enumerate(steps, 1):
+        job.check()
+        needed = set(step.needs) | set(_REFERENCE.findall(json.dumps(step.parameters, default=str)))
+        broken = [n for n in needed if by_id[n].status != "done"]
+        if stopped:
+            step.fail("skipped", "not_approved", f"{stopped} was not approved.")
+        elif broken:
+            step.fail("skipped", "earlier_step", f"It needs {', '.join(broken)}, which did not finish.")
+        else:
+            step.status = "running"
+            publish()
+            job.progress(f"Step {number} of {len(steps)}, {step.agent} agent: {step.purpose or step.tool}")
+            parameters, _ = _filled(step.parameters, results)
+            _run_step(job, step, parameters, results, goal)
+            if step.status == "done":
+                results[step.id] = step.output
+            elif step.tool == "approval":
+                stopped = step.id
+        publish()
+
+    done = sum(s.status == "done" for s in steps)
+    lines = [f"# {goal}", f"{done} of {len(steps)} steps finished.", ""]
+    for step in steps:
+        lines.append(f"## {step.id} — {step.agent}: {step.purpose or step.tool}\n{step.status.capitalize()}"
+                     + (f": {step.error['message']}" if step.error else "") + (f"\n\n{step.output[:3000]}" if step.output else ""))
+    job.data["report"] = "\n\n".join(lines)
+    if not done:
+        raise JobError("No step finished. " + (steps[0].error or {}).get("message", ""), "all_failed")
+    last = next(s for s in reversed(steps) if s.status == "done")
+    unfinished = "; ".join(f"{s.id} {s.status}: {s.error['message']}" for s in steps if s.status != "done")
+    return f"{done} of {len(steps)} steps finished." + (f" Not done: {unfinished}." if unfinished else "") \
+        + f"\n{last.output[:1500]}"
+
+
+def run(job, goal: str) -> str:
+    job.progress("Planning")
+    steps, _ = make_plan(goal, job.cancelled)
+    return execute(job, goal, steps)

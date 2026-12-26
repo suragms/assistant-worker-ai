@@ -6,7 +6,7 @@ import json
 import uuid
 
 from core.providers.base import (REPLY_SECONDS, ProviderError, Reply, ToolCall, is_local_url,
-                                 parameters_of, post_json)
+                                 parameters_of, post_json, stream_json)
 
 OPENAI_URL = "https://api.openai.com"
 OLLAMA_URL = "http://localhost:11434"
@@ -49,11 +49,37 @@ class OpenAI:
             {"type": "text", "text": text},
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}}]}
 
-    def complete(self, system: str, messages: list, tools: list) -> Reply:
-        data = post_json(f"{self.url}/v1/chat/completions",
-                         {"model": self.model, "tools": _functions(tools),
-                          "messages": [{"role": "system", "content": system}, *messages]},
-                         {"Authorization": f"Bearer {self.key}"} if self.key else {}, timeout=self.timeout)
+    def _streamed(self, url: str, body: dict, headers: dict, on_text) -> dict:
+        """The pieces of a streamed reply, put together in the form of an unstreamed one."""
+        words, calls, finish = [], {}, None
+        for event in stream_json(url, {**body, "stream": True}, headers, timeout=self.timeout):
+            if event.get("error"):
+                raise ProviderError("The server reported an error part way through; nothing was run.")
+            choice = (event.get("choices") or [{}])[0]
+            delta = choice.get("delta") or {}
+            if delta.get("content"):
+                words.append(delta["content"])
+                on_text(delta["content"])
+            for part in delta.get("tool_calls") or []:
+                call = calls.setdefault(part.get("index", 0), {"id": "", "type": "function",
+                                                               "function": {"name": "", "arguments": ""}})
+                call["id"] = part.get("id") or call["id"]
+                function = part.get("function") or {}
+                call["function"]["name"] += function.get("name") or ""
+                call["function"]["arguments"] += function.get("arguments") or ""
+            finish = choice.get("finish_reason") or finish
+        if not finish:
+            raise ProviderError("The reply was cut off before it finished; nothing was run.")
+        message = {"content": "".join(words) or None, "tool_calls": [calls[i] for i in sorted(calls)]}
+        return {"choices": [{"message": message, "finish_reason": finish}]}
+
+    def complete(self, system: str, messages: list, tools: list, on_text=None) -> Reply:
+        url = f"{self.url}/v1/chat/completions"
+        body = {"model": self.model, **({"tools": _functions(tools)} if tools else {}),
+                "messages": [{"role": "system", "content": system}, *messages]}
+        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        data = self._streamed(url, body, headers, on_text) if on_text \
+            else post_json(url, body, headers, timeout=self.timeout)
         try:
             choice = data["choices"][0]
             message = choice["message"]
@@ -88,11 +114,27 @@ class Ollama:
             message["images"] = [base64.standard_b64encode(image).decode("ascii")]
         return message
 
-    def complete(self, system: str, messages: list, tools: list) -> Reply:
-        data = post_json(f"{self.url}/api/chat",
-                         {"model": self.model, "stream": False, "tools": _functions(tools),
-                          "messages": [{"role": "system", "content": system}, *messages]},
-                         timeout=self.timeout)
+    def _streamed(self, url: str, body: dict, on_text) -> dict:
+        words, calls, done = [], [], False
+        for event in stream_json(url, {**body, "stream": True}, timeout=self.timeout):
+            if event.get("error"):
+                raise ProviderError("Ollama reported an error part way through; nothing was run.")
+            piece = event.get("message") or {}
+            if piece.get("content"):
+                words.append(piece["content"])
+                on_text(piece["content"])
+            calls += piece.get("tool_calls") or []
+            done = done or bool(event.get("done"))
+        if not done:
+            raise ProviderError("The reply was cut off before it finished; nothing was run.")
+        message = {"role": "assistant", "content": "".join(words)}
+        return {"message": {**message, **({"tool_calls": calls} if calls else {})}}
+
+    def complete(self, system: str, messages: list, tools: list, on_text=None) -> Reply:
+        url = f"{self.url}/api/chat"
+        body = {"model": self.model, "stream": False, **({"tools": _functions(tools)} if tools else {}),
+                "messages": [{"role": "system", "content": system}, *messages]}
+        data = self._streamed(url, body, on_text) if on_text else post_json(url, body, timeout=self.timeout)
         message = data.get("message")
         if not isinstance(message, dict):
             raise ProviderError("Ollama's reply had no message.")
