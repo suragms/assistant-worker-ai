@@ -291,6 +291,73 @@ class Intelligence(Page):
             self.say("Not kept: it looks like a password, key or card number.")
 
 
+class Screen(Page):
+    name = "Screen"
+    SCOPES = {"SCREEN OFF": "Nothing is shared.", "WINDOW CONTEXT": "Current window is shared.",
+              "APP CONTEXT": "Current application is shared.", "FULL DESKTOP": "The whole desktop is shared."}
+
+    def build(self):
+        frame, box = card("Looking at your screen", "What to share is chosen under Screen & privacy. "
+                                                    "Pictures are never saved by this.")
+        self.summary = label("", "hint")
+        self.summary.setWordWrap(True)
+        box.addWidget(self.summary)
+        self.hold = push("Pause", self.pause)
+        self.buttons(box, self.hold)
+        self.looks = self.listing(box, "Recent looks at the screen", 130)
+        self.forget = push("Clear this list", self.clear)
+        self.buttons(box, self.forget)
+        self.box.addWidget(frame)
+        frame, box = card("Notes about apps", "Kept only after you allowed each one.")
+        self.kept = self.listing(box, "Notes about apps", 120)
+        self.drop = push("Remove", self.remove, "danger")
+        self.buttons(box, self.drop)
+        self.box.addWidget(frame)
+        frame, box = card("AI use today", "Counts for background work and typed replies, not live voice. "
+                                          "Your provider's page has the bill.")
+        self.used = self.listing(box, "AI use today", 90)
+        self.box.addWidget(frame)
+
+    def engine(self):
+        from core.agent_runtime import get_runtime
+        return get_runtime().screen
+
+    def refresh(self):
+        from datetime import datetime
+
+        from core.knowledge import screen_notes
+        from core.providers import usage
+        screen = self.engine()
+        self.summary.setText(("Paused: nothing is looked at. " if screen.paused else "") +
+                             self.SCOPES[screen.scope.value])
+        self.hold.setText("Resume" if screen.paused else "Pause")
+        _items(self.looks, [(str(e["at"]), f"{datetime.fromtimestamp(e['at']):%H:%M:%S}  {e['app'] or 'unknown'}: "
+                             + ("picture and controls" if e["picture"] else "controls")
+                             + (f" (refused: {e['refused']})" if e["refused"] else ""))
+                            for e in reversed(screen.history)], "Nothing has been looked at since the app started.")
+        _items(self.kept, [(n["id"], f"{n['app']}: {n['note']}") for n in screen_notes.notes()],
+               "No notes are kept.")
+        _items(self.used, [(name, f"{name}: {row['requests']} requests, {row['failures']} failed, "
+                                  f"{row['input']} tokens in, {row['output']} out"
+                                  + (f", {row['uncounted']} without a count" if row["uncounted"] else ""))
+                           for name, row in usage.today().items()], "Nothing yet today.")
+
+    def pause(self):
+        screen = self.engine()
+        screen.pause(not screen.paused)
+        self.refresh()
+
+    def clear(self):
+        self.engine().history.clear()
+        self.refresh()
+
+    def remove(self):
+        from core.knowledge import screen_notes
+        key = _chosen(self.kept)
+        if key and self.sure(self.drop, key):
+            self.do(lambda: "Removed." if screen_notes.remove(key) else "Not found.")
+
+
 class Research(Page):
     name = "Research"
 
@@ -630,7 +697,7 @@ class Settings(Page):
 
 
 Today, Services, System = workspace_accounts.pages()
-PAGES = (Today, Services, Activity, Intelligence, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
+PAGES = (Today, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
 
 
 class Workspace(Dialog):

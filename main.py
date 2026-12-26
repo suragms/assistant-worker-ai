@@ -1563,6 +1563,8 @@ class AssistantWorkerLive:
                         if not context.screenshot:
                             raise PermissionError("Screen sharing is off or protected. Enable Current window in Screen settings.")
                         img_b, mime_t = context.screenshot, "image/jpeg"
+                        from core import screen_insight
+                        user_text = screen_insight.with_question(user_text, context)
                         print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
                         _stall = "screen"
                     self._pending_vision = (img_b, mime_t, user_text, angle, vision_generation)

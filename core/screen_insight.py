@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 
+from core import untrusted
 from core.screen_context import ScreenContext
 
 _ERROR = re.compile(r"\b(error|failed|failure|cannot|can't|could not|couldn't|exception|not found|denied|"
@@ -70,6 +71,11 @@ def describe(context: ScreenContext) -> str:
     if context.truncated:
         lines.append("The window has more controls than were read.")
     return "\n".join(lines)
+
+
+def with_question(question: str, context: ScreenContext) -> str:
+    """The question to send with a picture, together with what the window's controls say."""
+    return f"{question}\n\n{untrusted.wrap(describe(context), 'the controls of the shared window')}"
 
 
 def changes(before: ScreenContext, after: ScreenContext) -> str:

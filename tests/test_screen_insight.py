@@ -105,3 +105,9 @@ def test_an_error_that_was_already_there_changes_nothing():
     result = ActionExecutor(engine(BROKEN), Adapter()).execute(
         Action.from_dict({"type": "FocusWindow", "target": "", "reason": "test"}))
     assert result.status == "completed"
+
+
+def test_a_question_about_the_screen_carries_what_the_controls_say():
+    said = insight.with_question("What is wrong?", BROKEN)
+    assert said.startswith("What is wrong?") and "Import failed" in said
+    assert "[OUTSIDE DATA " in said, "other programs' words are data"

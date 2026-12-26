@@ -228,3 +228,35 @@ def test_preferences_are_approved_only_from_the_intelligence_page(window, applic
     shown.drop.click()
     shown.drop.click()
     assert feedback.preferences() == []
+
+
+def test_the_screen_page_shows_and_controls_what_is_looked_at(window, application, monkeypatch):
+    from core import agent_runtime
+    from core.knowledge import screen_notes
+    from core.providers import usage
+    from core.screen_context import ScreenContext, ScreenContextEngine, ScreenScope
+
+    class Provider:
+        def observe(self, scope, policy, screenshot=False):
+            return ScreenContext(active_process="code.exe")
+
+    screen = ScreenContextEngine(Provider())
+    screen.set_scope(ScreenScope.WINDOW)
+    screen.observe(force=True)
+    monkeypatch.setattr(agent_runtime, "get_runtime", lambda: type("R", (), {"screen": screen})())
+    screen_notes.add("code.exe", "Restart the language server")
+    usage.record("claude", {"input_tokens": 5, "output_tokens": 2})
+
+    shown = page(window, ws.Screen)
+    assert "Current window" in shown.summary.text() and "code.exe" in rows(shown.looks)[0]
+    assert "language server" in rows(shown.kept)[0] and "5" in rows(shown.used)[0]
+    shown.hold.click()
+    assert screen.paused and "Paused" in shown.summary.text() and shown.hold.text() == "Resume"
+    shown.hold.click()
+    assert not screen.paused
+    shown.forget.click()
+    assert not screen.history
+    shown.kept.setCurrentRow(0)
+    shown.drop.click()
+    shown.drop.click()
+    assert screen_notes.notes() == []
