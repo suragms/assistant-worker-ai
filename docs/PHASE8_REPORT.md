@@ -71,3 +71,29 @@ See the last section of this file.
 5. Sign the installer (still open from Phase 5).
 
 ## Actual results
+
+At `7292890`:
+
+- Windows (GitHub Actions): 1415 passed, 3 skipped; installer package job passed.
+- Quality workflow (lint, types, security scan, dependency audit): passed.
+- Linux: all pass except `test_offline_intent_routing_and_confirmation_gate`, which expects Windows and
+  failed there before this phase too. Smoke test exit 0.
+
+Evaluations (`python -m evals.run`). The datasets are small and written by the developer, so these say how
+these cases went and no more.
+
+| Measure | Passed |
+|---|---|
+| Offline command recognition | 33 of 36 |
+| Memory: right fact first | 19 of 22 |
+| Memory: right fact in top three | 22 of 22 |
+| Feedback classification | 20 of 20 |
+| Secrets kept out of memory | 18 of 18 |
+| Unsafe plans refused, safe ones allowed | 16 of 16 |
+| Failure recovery | 6 of 6 |
+| Unified search: right item first | 12 of 14 |
+| Unified search: right item in top three | 12 of 14 |
+| Job description compared correctly | 5 of 5 |
+| Guesses never override what was said | 5 of 5 |
+
+Task completion quality with a live AI provider was not measured.
