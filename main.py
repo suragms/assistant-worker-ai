@@ -87,7 +87,7 @@ from memory import privacy
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
     save_session_summary, pop_last_session,
-    search_memory, set_trim_notifier, when_all_forgotten,
+    set_trim_notifier, when_all_forgotten,
 )
 
 # The file-backed tools (open_app, web_search, browser_control, …) are no longer
@@ -127,6 +127,10 @@ from core                      import safe_store, secret_store
 from core                      import undo as undo_stack
 from core                      import confirm as confirm_gate
 from core                      import untrusted
+from core                      import llm_task
+from core.providers.base       import ProviderError
+from core.knowledge            import context as context_engine
+from core.knowledge            import conversations, projects, recall, session
 from core                      import audio_devices
 from core.action_loader        import discover_actions
 from core.echo                 import EchoGuard
@@ -525,6 +529,8 @@ TOOL_DECLARATIONS = [
                 "value": {"type": "STRING", "description": "Concise value in English (e.g. Fatih, pizza, older sister)"},
                 "important": {"type": "BOOLEAN", "description": "true only for what must not be forgotten: an allergy, a medical fact, or something they ask you to always remember"},
                 "expires": {"type": "STRING", "description": "YYYY-MM-DD, only for a fact that stops being true after a known day, such as an appointment or a holiday"},
+                "inferred": {"type": "BOOLEAN", "description": "true when you worked this out rather than the user saying it"},
+                "temporary": {"type": "BOOLEAN", "description": "true for what only matters today or in this session, such as 'I am in a meeting'. It is not written to disk"},
             },
             "required": ["category", "key", "value"]
         }
@@ -1283,6 +1289,9 @@ class AssistantWorkerLive:
         parts = [time_ctx, identity_ctx]
         if mem_str:
             parts.append(mem_str)
+        going_on = context_engine.build()
+        if going_on:
+            parts.append(going_on)
         parts.append(sys_prompt)
 
         cfg = dict(
@@ -1422,8 +1431,13 @@ class AssistantWorkerLive:
             category = args.get("category", "notes")
             key      = args.get("key", "")
             value    = args.get("value", "")
+            if key and value and args.get("temporary") in (True, "true"):
+                self.ui.set_state("LISTENING")
+                return get_genai_types().FunctionResponse(
+                    id=fc.id, name=name, response={"result": session.note(key, value), "silent": True})
             if key and value:
-                flags = {"important": args.get("important") in (True, "true"), "expires": args.get("expires")}
+                flags = {"important": args.get("important") in (True, "true"), "expires": args.get("expires"),
+                         "source": "inferred" if args.get("inferred") in (True, "true") else "user"}
                 update_memory({category: {key: {"value": value, **flags}}})  # refuses private values and says so
                 kind = privacy.sensitive(key, value)
                 if kind:
@@ -1448,7 +1462,7 @@ class AssistantWorkerLive:
                 # the executor deliberately — it is a dictionary scan over a few
                 # hundred short strings, and a thread hop would cost more than
                 # the work itself.
-                result = search_memory(args.get("query", ""), limit=8)
+                result = await asyncio.to_thread(recall.answer, args.get("query", ""))
 
             elif name == "manage_memory":
                 result = await asyncio.to_thread(
@@ -2399,12 +2413,16 @@ class AssistantWorkerLive:
             "Output ONLY the summary text, nothing else:\n\n" + convo
         )
         try:
-            from core import gemini
-            summary = await asyncio.to_thread(
-                gemini.text, prompt, gemini.SMART, None, 30_000,
-            )
+            # Only the chosen AI is asked: never Gemini behind another provider's back, nothing offline.
+            summary = (await asyncio.to_thread(llm_task.ask, prompt)).text
             if summary:
                 save_session_summary(summary, lang)
+                project = projects.current()
+                conversations.add(summary, project["name"] if project else "")
+        except ProviderError as e:
+            print(f"[Memory] ⚠️ Session summary failed: {e}")
+            if e.kind != "setup":  # offline mode or no key: there is simply no summary
+                _note_failure("The session summary could not be made", e)
         except Exception as e:
             print(f"[Memory] ⚠️ Session summary failed: {e}")
             _note_failure("The session summary could not be made", e)

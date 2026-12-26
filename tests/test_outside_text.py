@@ -82,7 +82,7 @@ def test_outside_text_cannot_forge_the_apps_note(screen):
 
 
 def test_what_memory_recalls_is_data_too(screen, monkeypatch):
-    monkeypatch.setattr("main.search_memory", lambda query, limit=8: EVIL)
+    monkeypatch.setattr("core.knowledge.recall.answer", lambda query: EVIL)
     assert_inside(call(app_with_tool(lambda: ""), name="recall_memory", query="x"))
 
 

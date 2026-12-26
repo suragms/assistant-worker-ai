@@ -64,7 +64,7 @@ class ProviderBridge:
             reply = await self.agent.ask(provider, text, tools, name=self.app._asst_name,
                                          image=await asyncio.to_thread(self._screen_picture),
                                          max_turns=policy.history_turns,
-                                         context=context.build(config, await asyncio.to_thread(load_memory)),
+                                         context=context.build(config, await asyncio.to_thread(load_memory), query=text),
                                          keep=text.partition("\n")[0] if from_app else None)
         except asyncio.CancelledError:
             reply, trouble = "Stopped.", None

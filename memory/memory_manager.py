@@ -164,13 +164,20 @@ def _recursive_update(target: dict, updates: dict) -> bool:
             existing = target.get(key)
             existing = existing if isinstance(existing, dict) else {}
             same     = existing.get("value") == new_val
+            source   = given.get("source") or (existing.get("source", "") if same else "")
+            if source == "inferred" and existing.get("value") and existing.get("source") != "inferred":
+                continue  # a guess never replaces, or casts doubt on, what was said
             entry    = {"value": new_val, "updated": datetime.now().strftime("%Y-%m-%d")}
+            if source:
+                entry["source"] = source
+            if source == "inferred":
+                entry["confidence"] = 0.5
             if given.get("important") or existing.get("important"):
                 entry["important"] = True
             expires = _date(given.get("expires")) or (existing.get("expires", "") if same else "")
             if expires:  # a new value does not inherit the old one's last day
                 entry["expires"] = expires
-            if not same or any(existing.get(name) != entry.get(name) for name in ("important", "expires")):
+            if not same or any(existing.get(name) != entry.get(name) for name in ("important", "expires", "source")):
                 target[key] = entry
                 changed = True
     return changed
@@ -538,6 +545,8 @@ def all_entries_for_ui() -> list[dict]:
                 "important": bool(details.get("important")),
                 "expires":  details.get("expires", ""),
                 "expired":  _expired(details),
+                "source":   details.get("source", ""),
+                "confidence": details.get("confidence", 1.0),
             })
     rows.sort(key=lambda r: (r["updated"] or "0000-00-00"), reverse=True)
     return rows
@@ -621,6 +630,9 @@ def forget_all() -> int:
             copy.unlink(missing_ok=True)
     for callback in tuple(_when_all_forgotten):
         callback()
+    from core.knowledge import conversations, habits, semantic, session
+    for held in (conversations.forget_all, habits.forget_all, semantic.clear, session.clear):
+        held()
     return removed
 
 

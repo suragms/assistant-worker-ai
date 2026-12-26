@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 
 
-def build(config: dict, memory: dict, now: datetime | None = None) -> str:
+def build(config: dict, memory: dict, now: datetime | None = None, query: str = "") -> str:
     from memory.memory_manager import format_memory_for_prompt
     now = now or datetime.now()
     parts = [f"It is {now:%A, %d %B %Y, %H:%M} on the user's PC. Work out dates such as \"tomorrow\" from this."]
@@ -14,5 +14,9 @@ def build(config: dict, memory: dict, now: datetime | None = None) -> str:
     known = format_memory_for_prompt(memory)
     if known:
         parts.append(known.strip())
+    from core.knowledge import context as going_on
+    state = going_on.build(query, now)
+    if state:
+        parts.append(state)
     parts.append("When the user shares a lasting fact or preference, keep it with save_memory.")
     return "\n\n".join(parts)

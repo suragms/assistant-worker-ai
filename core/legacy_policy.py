@@ -35,6 +35,7 @@ _SAFE = {
     "code_helper": {"explain", "write", "build"},  # build asks by itself before it runs what it wrote
     "desktop_control": {"list", "stats", "wallpaper", "wallpaper_url"},
     "game_updater": {"update", "install", "list", "download_status", "schedule_status", "cancel_schedule"},
+    "projects": {"list", "add", "use", "search", "conversations"},
 }
 
 # computer_settings: what types, sends a key or closes a program asks. Restart,
