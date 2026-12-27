@@ -6,15 +6,17 @@ otherwise. The gate also settles what the operation is, once, and writes it back
 the tool receives exactly what was judged.
 """
 import codecs
+import contextvars
 import hashlib
 import io
 import json
 import os
+import threading
 import tokenize
 import time
 from pathlib import Path
 
-from core import confirm, diagnostics, file_safety, window_focus
+from core import confirm, diagnostics, file_safety, observe, window_focus
 from core.untrusted import Failed, Refused
 
 # What the user calls the tools they are asked about.
@@ -73,7 +75,7 @@ _SAFE["personal"] = {"profile", "progress", "week", "goals", "add_goal", "add_mi
                      "remove_goal", "review_projects", "find_projects", "related", "duplicates", "compare_job",
                      "backup",  # encrypted; export_data is not listed, so the gate asks before writing everything out readable
                      "restore", "delete_data"}  # these two ask on screen themselves, saying what will go
-_SAFE["engineering"] = {"health", "analyse_error", "app_log", "history", "improvements", "usage",
+_SAFE["engineering"] = {"health", "analyse_error", "app_log", "history", "improvements", "usage", "tools",
                         "recover", "apply_improvement", "rollback"}  # these three ask on screen themselves
 _SAFE["feedback"] = {"record", "list"}  # approving a preference has no tool: only the window does it
 _SAFE["productivity"] = {"briefing", "inbox", "meetings", "priorities", "recommend", "deadlines", "follow_ups",
@@ -87,12 +89,65 @@ _SHOWN_LINES, _SHOWN_CHARS = 400, 20_000
 _BLIND = {"click", "left_click", "double_click", "right_click", "drag", "screen_click", "screen_find"}
 
 
+_CALL: contextvars.ContextVar = contextvars.ContextVar("tool_call", default=None)
+# Seconds a tool that only looks may take before the answer is given up. A change is never cut off.
+_LIMITS = {"weather_report": 60, "web_search": 90}
+_LIMIT = 300
+
+
+def time_limit(name, parameters):
+    from core.agents import registry
+    return _LIMITS.get(name, _LIMIT) if registry.read_only(name, parameters) else None
+
+
+def _limited(name, parameters, run):
+    """`run` with the time limit. A read that overruns is left to end by itself; its answer is dropped."""
+    def limited():
+        limit = None if name == "desktop_agent" else time_limit(name, parameters)
+        if limit is None:
+            return run()
+        box, context = {}, contextvars.copy_context()
+
+        def work():
+            try:
+                box["answer"] = context.run(run)
+            except BaseException as error:  # handed back to the caller below
+                box["error"] = error
+
+        thread = threading.Thread(target=work, daemon=True, name=f"read-{name}")
+        thread.start()
+        thread.join(limit)
+        if thread.is_alive():
+            answer = Failed("This took too long, so I stopped waiting for it. Nothing was changed.")
+            answer.code = "timeout"
+            return answer
+        if "error" in box:
+            raise box["error"]
+        return box["answer"]
+    return limited
+
+
+def _outcome(answer):
+    return ("failed", getattr(answer, "code", "")) if isinstance(answer, Failed) else ("done", "")
+
+
 def guarded_call(name, parameters, run):
     started = time.perf_counter()
+    planned, asked_before = observe.planned(), confirm.pending_title()
+    token = _CALL.set((name, parameters))
+    status, code = "failed", "exception"
     try:
-        return _guarded(name, parameters, run)
+        answer = _guarded(name, parameters, _limited(name, parameters, run))
+        status, code = _outcome(answer)
+        if confirm.pending_title() not in ("", None, asked_before):
+            status = "asked"
+        return answer
     finally:
-        diagnostics.record(name, (time.perf_counter() - started) * 1000)
+        _CALL.reset(token)
+        seconds = time.perf_counter() - started
+        diagnostics.record(name, seconds * 1000)
+        if not planned:
+            observe.direct(name, str(parameters.get("action") or parameters.get("mode") or ""), status, code, seconds)
 
 
 def _guarded(name, parameters, run):
@@ -389,4 +444,22 @@ def _listing(parameters):
 def _ask(key, title, detail, accepted):
     if confirm.pending_title():
         return Refused("A confirmation is already waiting. Allow or cancel it first.")
-    return confirm.request(key, title, detail, accepted)
+    return confirm.request(key, title, detail, _noted(accepted))
+
+
+def _noted(accepted):
+    """What was done after a yes goes in the record too: that is when the change really happens."""
+    call, planned = _CALL.get(), observe.planned()
+    if call is None or planned:
+        return accepted
+    name, parameters = call
+
+    def done():
+        started, status, code = time.perf_counter(), "failed", "exception"
+        try:
+            answer = accepted()
+            status, code = _outcome(answer)
+            return answer
+        finally:
+            observe.direct(name, str(parameters.get("action") or ""), status, code, time.perf_counter() - started)
+    return done

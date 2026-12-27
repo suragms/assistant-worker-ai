@@ -324,7 +324,8 @@ def execute(job, goal: str, steps: list, run_id: str | None = None) -> str:
             job.progress(f"Step {number} of {len(steps)}, {step.agent} agent: {step.purpose or step.tool}")
             parameters, _ = _filled(step.parameters, results)
             started = time.monotonic()
-            tries = _attempt(job, step, parameters, results, goal)
+            with observe.in_plan():
+                tries = _attempt(job, step, parameters, results, goal)
             observe.record(run=goal if job.kind == "workflow" else "plan", agent=step.agent, tool=step.tool,
                            operation=str(registry.operation(step.tool, step.parameters) or ""), status=step.status,
                            code=(step.error or {}).get("code", ""), seconds=time.monotonic() - started, tries=tries)

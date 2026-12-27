@@ -53,7 +53,7 @@ AGENTS = {agent.name: agent for agent in (
            "deadlines follow_ups project"),
     _agent("security", "Checks a plan against what each agent is allowed to do; it acts on nothing"),
     _agent("system", "Reports on the computer, the app's health and its background work", system_status="",
-           engineering="health analyse_error history improvements usage",
+           engineering="health analyse_error history improvements usage tools",
            background_tasks="status"),
 )}
 
@@ -68,7 +68,7 @@ _READING = {
     "coding": "inspect search errors test_gaps scan dependencies git_status git_diff review",
     "calendar_events": "list upcoming", "email_draft": "read", "projects": "list search conversations",
     "browser_control": "get_text get_url", "research": "start", "background_tasks": "status",
-    "desktop_agent": "observe diagnose", "engineering": "health analyse_error history improvements usage",
+    "desktop_agent": "observe diagnose", "engineering": "health analyse_error history improvements usage tools",
     "personal": "profile progress week goals review_projects related duplicates compare_job",
 }
 _ONLY_READS = {"web_search", "weather_report", "recall", "write", "briefing", "system_status"}
