@@ -23,7 +23,7 @@ AGENTS = {agent.name: agent for agent in (
     _agent("research", "Looks things up on the web and reports what sources say",
            research="start", web_search="", weather_report="", documents="search ask summarize read latest compare",
            write=""),
-    _agent("coding", "Inspects and changes code projects", coding="inspect search errors test dependencies task git_status "
+    _agent("coding", "Inspects and changes code projects", coding="inspect search errors test test_gaps scan dependencies task git_status "
            "git_diff review", write="", services="list github.repositories github.issues github.pulls github.activity "
            "github.read github.create_issue github.comment"),
     _agent("browser", "Opens and reads web pages in the browser",
@@ -64,7 +64,7 @@ OPERATION_KEY = {"web_search": "mode"}
 _READING = {
     "documents": "search ask summarize read latest compare tables list",
     "file_controller": "list find info read largest disk_usage",
-    "coding": "inspect search errors dependencies git_status git_diff review",
+    "coding": "inspect search errors test_gaps scan dependencies git_status git_diff review",
     "calendar_events": "list upcoming", "email_draft": "read", "projects": "list search conversations",
     "browser_control": "get_text get_url", "research": "start", "background_tasks": "status",
     "desktop_agent": "observe diagnose",

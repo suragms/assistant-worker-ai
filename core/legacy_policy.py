@@ -44,7 +44,7 @@ _SAFE = {
     "research": {"start", "history", "show", "export"},
     "background_tasks": {"status", "result", "cancel", "pause", "resume", "retry", "unfinished"},
     # Writing, running, git changes and undo each ask inside the tool, showing exactly what they will do.
-    "coding": {"inspect", "search", "errors", "test", "dependencies", "task", "git_status", "git_diff", "review", "branch",
+    "coding": {"inspect", "search", "errors", "test", "test_check", "test_gaps", "scan", "dependencies", "task", "git_status", "git_diff", "review", "branch",
                "commit", "push", "pull_request", "undo_change"},
     # Each step an agent takes comes back through this gate on its own.
     "agent_team": {"run", "plan", "list"},

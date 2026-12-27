@@ -88,7 +88,7 @@ def apply(name: str) -> str:
         after = [{**s, "id": renumber[s["id"]], "needs": [renumber.get(n, n) for n in s.get("needs") or []]}
                  for s in json.loads(text)]
         _write(name, after)
-        _keep(name, [*_history(name), {"at": datetime.now().isoformat(timespec="milliseconds"), "steps": before,
+        _keep(name, [*_history(name), {"at": datetime.now().isoformat(timespec="seconds"), "after": observe.last(), "steps": before,
                                        "why": proposal["why"]}])
     return f"Changed “{name}”. “Roll back” restores the version before."
 
@@ -124,10 +124,10 @@ def regressions() -> list:
         history = _history(workflow["name"])
         if not history:
             continue
-        changed = history[-1]["at"]
+        changed = history[-1]["after"]
         runs = list(reversed(observe.entries()))
         runs = [e for e in runs if e["run"].casefold() == workflow["name"].casefold()]
-        before, after = _rate([e for e in runs if e["at"] <= changed]), _rate([e for e in runs if e["at"] > changed])
+        before, after = _rate([e for e in runs if e["n"] <= changed]), _rate([e for e in runs if e["n"] > changed])
         if before[0] < ENOUGH or after[0] < ENOUGH:
             continue
         worse = after[1] < before[1] - 0.2 or (before[2] > 1 and after[2] > before[2] * 1.5)

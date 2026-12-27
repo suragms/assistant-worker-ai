@@ -27,7 +27,7 @@ def test_a_record_holds_names_and_numbers_only(tmp_path):
     observe.record(run="my run sk-abcdefghijklmnopqrstu", agent="a", tool="t", operation="o", status="failed",
                    code="tool_error", seconds=1.23456, tries=2)
     [entry] = observe.entries()
-    assert set(entry) == {"at", "run", "agent", "tool", "operation", "status", "code", "seconds", "tries"}
+    assert set(entry) == {"at", "run", "agent", "tool", "operation", "status", "code", "seconds", "tries", "n"}
     assert "sk-abc" not in observe.FILE.read_text(encoding="utf-8") and entry["seconds"] == 1.235
 
 
