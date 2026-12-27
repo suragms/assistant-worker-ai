@@ -50,7 +50,7 @@ Voice latency, response time and Windows memory use were not measured.
 ## 10. Test results
 | Check | Result |
 |---|---|
-| Tests (Linux) | 1452 passed, 21 skipped, 1 failed |
+| Tests (Linux) | 1451 passed, 21 skipped, 1 failed |
 | The failure | `test_offline_intent_routing_and_confirmation_gate`: `os.startfile` exists only on Windows |
 | ruff, mypy (115 files), bandit medium and above, source smoke test | passed |
 | Evaluations | unchanged from Phase 9 |
