@@ -33,6 +33,8 @@ against live AI and account services.
 2. A runtime lifecycle test sent a real web search.
 3. Direct tool requests left no record, so history, health and improvement findings saw only workflows.
 4. No tool had a time limit of its own; a hung lookup could stall the conversation.
+5. The build file did not name `core.career` and `core.knowledge.graph`, which only tool files import, so
+   job comparison and "related items" would fail in the installed app. A test now checks this.
 
 ## Architecture
 No competing engines were found. `planner_commands` (offline), `agent_team`, the orchestrator and
@@ -49,5 +51,5 @@ They are left in place: removing them is the owner's decision.
 (about 0.1 s each) run on the interface thread.
 
 ## Plan
-Fix the four faults, add the tool catalogue, test the developer workflow end to end, then document.
+Fix the five faults, add the tool catalogue, test the developer workflow end to end, then document.
 Splitting the large files and adding a sandbox are separate pieces of work.

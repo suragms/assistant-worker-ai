@@ -5,7 +5,7 @@ Phase 10 is **not complete** in the sense of the brief: the Windows build has no
 and no live or hands-on testing was possible.
 
 ## 1. Repository audit
-See [PHASE10_AUDIT.md](PHASE10_AUDIT.md): the inventory, four faults, and what is missing.
+See [PHASE10_AUDIT.md](PHASE10_AUDIT.md): the inventory, five faults, and what is missing.
 
 ## 2. Existing architecture
 PyQt6 app; Gemini Live or OpenAI, Claude, Ollama; actions discovered from `actions/`; one permission gate;
@@ -16,6 +16,7 @@ agents and workflows on top; JSON files for storage. See [DEVELOPER_GUIDE.md](DE
 - One record for every tool run, including the action performed after an approval.
 - A tool catalogue (`engineering` → `tools`) made from the declarations and the permission rules.
 - A time limit on read-only tools; changes are never cut off.
+- Two modules missing from the Windows build are now included, with a test for it.
 - An end-to-end test of the developer workflow; tests no longer search the web.
 
 ## 4. Integration status
@@ -49,7 +50,7 @@ Voice latency, response time and Windows memory use were not measured.
 ## 10. Test results
 | Check | Result |
 |---|---|
-| Tests (Linux) | 1451 passed, 21 skipped, 1 failed |
+| Tests (Linux) | 1452 passed, 21 skipped, 1 failed |
 | The failure | `test_offline_intent_routing_and_confirmation_gate`: `os.startfile` exists only on Windows |
 | ruff, mypy (115 files), bandit medium and above, source smoke test | passed |
 | Evaluations | unchanged from Phase 9 |

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed (Phase 10)
 - Saying goodbye ended the process at once, skipping task shutdown and marking the session as a crash
 - A test ran a real web search
+- The installed app lacked two modules, so job comparison and related items failed there
 - Single requests could push workflow history out of the record
 
 ### Earlier work since beta.1
