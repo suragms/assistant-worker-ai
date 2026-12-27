@@ -76,6 +76,19 @@ right** to confirm it, or **Edit** to correct it; the last three earlier values 
 PowerPoint file you can check before sharing; "summarise this recording" transcribes it first, which
 needs a Gemini key.
 
+## Health, errors and improvement
+
+Workspace → **Health**, or ask ("check your health", "explain this error").
+
+- **Check now** lists what works and what to do about what does not. **Repair data files** sets damaged
+  files aside; it deletes nothing you stored.
+- **Explain an error** separates what the message shows from what might be behind it.
+- **Improvement** shows steps that keep failing or are slow. A proposed workflow change happens only
+  when you allow it, and **Roll back** restores the version before.
+- For a code project, ask to scan it, to find untested files, or to run the tests twice. A change on
+  the main branch is written on a new branch.
+- Settings → AI provider can limit requests per day. Live voice is not counted.
+
 ## Privacy and security
 
 - With a cloud AI provider, what you say or type, shared screen content and what tools read are sent
