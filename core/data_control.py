@@ -30,6 +30,8 @@ STORES = {
     "workflow_runs": ("core.workflows.store", "RUNS_FILE"),
     "notifications": ("core.notifications", "FILE"),
     "ai_usage": ("core.providers.usage", "FILE"),
+    "agent_history": ("core.observe", "FILE"),
+    "workflow_versions": ("core.improve", "FILE"),
     "service_log": ("core.integrations.audit", "FILE"),
     "unfinished_runs": ("core.agents.checkpoint", "FILE"),
 }

@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
-from core import approvals, confirm, feedback, llm_task, untrusted
+from core import approvals, confirm, feedback, llm_task, observe, untrusted
 from core.agents import checkpoint, registry
 from core.coding.repo import CodeError
 from core.jobs import JobError
@@ -279,12 +280,12 @@ def _run_step(job, step: Step, parameters: dict, results: dict, goal: str) -> No
 
 def _attempt(job, step: Step, parameters: dict, results: dict, goal: str) -> None:
     """The step, tried again when it only reads and the trouble looks passing."""
-    for wait in (*_RETRY_WAITS, None):
+    for tries, wait in enumerate((*_RETRY_WAITS, None), 1):
         step.status, step.error, step.output = "running", None, ""
         _run_step(job, step, parameters, results, goal)
         if (step.status != "failed" or wait is None or (step.error or {}).get("code") not in _PASSING
                 or not registry.read_only(step.tool, step.parameters)):
-            return
+            return tries
         job.progress(f"{step.error['message']} Trying again in {wait:g} seconds.")
         job.stop.wait(wait)
         job.check()
@@ -322,7 +323,11 @@ def execute(job, goal: str, steps: list, run_id: str | None = None) -> str:
             publish()
             job.progress(f"Step {number} of {len(steps)}, {step.agent} agent: {step.purpose or step.tool}")
             parameters, _ = _filled(step.parameters, results)
-            _attempt(job, step, parameters, results, goal)
+            started = time.monotonic()
+            tries = _attempt(job, step, parameters, results, goal)
+            observe.record(run=goal if job.kind == "workflow" else "plan", agent=step.agent, tool=step.tool,
+                           operation=str(registry.operation(step.tool, step.parameters) or ""), status=step.status,
+                           code=(step.error or {}).get("code", ""), seconds=time.monotonic() - started, tries=tries)
             if step.status in ("done", "failed"):
                 feedback.outcome(step.agent, step.status == "done")
             if step.status == "done":

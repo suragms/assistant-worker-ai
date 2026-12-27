@@ -58,6 +58,8 @@ OWN_STORES = {
     "core.feedback": {"FILE": "feedback.json"},
     "core.goals": {"FILE": "goals.json"},
     "core.providers.usage": {"FILE": "usage.json"},
+    "core.observe": {"FILE": "observations.json"},
+    "core.improve": {"FILE": "workflow_versions.json"},
     "core.knowledge.screen_notes": {"FILE": "screen_notes.json"},
     "core.knowledge.projects": {"PROJECTS_FILE": "projects.json"},
     "core.knowledge.conversations": {"FILE": "conversations.json"},
