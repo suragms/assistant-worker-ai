@@ -77,3 +77,13 @@ def test_the_catalogue_describes_every_registered_tool():
     assert files["input"]["type"] == "OBJECT" and "delete" in files["asks"] and "read" not in files["asks"]
     assert next(e for e in entries if e["name"] == "weather_report")["risk"] == "reads only"
     assert "file_controller" in tool_catalog.describe(registry)
+
+
+def test_everyday_calls_do_not_push_workflow_history_out(monkeypatch):
+    monkeypatch.setattr(observe, "KEPT", 6)
+    monkeypatch.setattr(observe, "KEPT_CHAT", 3)
+    observe.record(run="Morning", agent="a", tool="t", operation="", status="done", code="", seconds=1)
+    for _ in range(10):
+        observe.direct("weather_report", "", "done", "", 0.1)
+    runs = [e["run"] for e in observe.entries()]
+    assert runs == ["chat", "chat", "chat", "Morning"]

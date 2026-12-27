@@ -12,6 +12,7 @@ from core.paths import USER_DATA_DIR
 
 FILE = USER_DATA_DIR / "observations.json"
 KEPT = 2000
+KEPT_CHAT = 500  # of those, at most this many are single requests, so workflow history is not pushed out
 
 
 def record(*, run: str, agent: str, tool: str, operation: str, status: str, code: str, seconds: float,
@@ -24,7 +25,17 @@ def record(*, run: str, agent: str, tool: str, operation: str, status: str, code
         with safe_store.lock:
             steps = safe_store.read_json(FILE, {}).get("steps", [])
             entry["n"] = steps[-1].get("n", len(steps)) + 1 if steps else 1  # order of events; clock times can tie
-            safe_store.write_json(FILE, {"steps": [*steps, entry][-KEPT:]})
+            steps = [*steps, entry]
+            extra = sum(e["run"] == "chat" for e in steps) - KEPT_CHAT
+            if extra > 0:
+                kept = []
+                for old in steps:
+                    if extra > 0 and old["run"] == "chat":
+                        extra -= 1
+                    else:
+                        kept.append(old)
+                steps = kept
+            safe_store.write_json(FILE, {"steps": steps[-KEPT:]})
     except (OSError, ValueError, TypeError, KeyError):
         pass  # watching must not stop the work
 
