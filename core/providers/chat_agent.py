@@ -8,8 +8,9 @@ from __future__ import annotations
 import asyncio
 
 from core import untrusted
-from core.providers import history
+from core.providers import history, usage
 from core.providers.base import ProviderError
+from memory.config_manager import load_api_keys
 
 MAX_ROUNDS = 12
 MAX_RESULT_CHARS = 8000
@@ -68,6 +69,7 @@ class ChatAgent:
         self.busy = True
         self._notes = []
         try:
+            usage.check_limit(type(provider).__name__.lower(), load_api_keys())
             signature = (type(provider).__name__, provider.model, tuple(t["name"] for t in tools))
             # History is only ever appended to or dropped whole.
             if (signature != self._signature or self._turns >= max_turns

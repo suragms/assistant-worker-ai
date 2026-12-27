@@ -352,7 +352,29 @@ def execute(job, goal: str, steps: list, run_id: str | None = None) -> str:
         + f"\n{last.output[:1500]}"
 
 
+def goal_check(goal: str, result: str, cancelled) -> str:
+    """One more question to the model: does the result do what was asked? "" when it cannot say."""
+    try:
+        reply, _ = llm_task.ask_json(
+            f"{untrusted.wrap(result[:8000], 'the result of the work')}\n\nThe user's goal: {goal}\nDoes the result "
+            'achieve the goal? Return {"met": "yes", "partly" or "no", "missing": "one sentence, empty if nothing"}.',
+            cancelled=cancelled)
+        met = str(reply.get("met", "")).lower()
+        missing = " ".join(str(reply.get("missing") or "").split())[:300]
+    except (ProviderError, AttributeError):
+        return ""
+    if met not in ("yes", "partly", "no"):
+        return ""
+    return f"Goal met: {met} (the AI's own judgement, not a test)." + (f" Missing: {missing}" if missing else "")
+
+
 def run(job, goal: str) -> str:
     job.progress("Planning")
     steps, _ = make_plan(goal, job.cancelled)
-    return execute(job, goal, steps)
+    said = execute(job, goal, steps)
+    job.progress("Checking the result against the goal")
+    verdict = goal_check(goal, job.data.get("report", ""), job.cancelled)
+    if verdict:
+        job.data["report"] += f"\n\n## Check against your goal\n{verdict}"
+        said += f"\n{verdict}"
+    return said

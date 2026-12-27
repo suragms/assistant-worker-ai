@@ -317,7 +317,8 @@ def _patch_config(**fields) -> None:
 
 
 AI_SETTING_NAMES = ("ai_provider", "gemini_api_key", "openai_api_key", "openai_model", "openai_url",
-                    "anthropic_api_key", "claude_model", "ollama_model", "ollama_url", "ai_fallback_provider")
+                    "anthropic_api_key", "claude_model", "ollama_model", "ollama_url", "ai_fallback_provider",
+                    "ai_daily_limit")
 
 
 def save_ai_settings(values: dict) -> None:

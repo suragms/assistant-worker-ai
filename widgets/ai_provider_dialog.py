@@ -4,7 +4,7 @@ from __future__ import annotations
 import threading
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QIntValidator, QPainter, QPen
 from PyQt6.QtWidgets import (QButtonGroup, QDialog, QLineEdit, QRadioButton, QStackedWidget,
                              QVBoxLayout, QWidget)
 
@@ -112,6 +112,10 @@ class ProviderDialog(Dialog):
         self.second.setCurrentIndex(max(0, self.second.findData(config.get("ai_fallback_provider", ""))))
         field(layout, "For documents and research, if it cannot be reached, ask", self.second)
         layout.addWidget(label("That work, with what it reads, is then sent to the second service.", "hint"))
+        limit = QLineEdit(str(config.get("ai_daily_limit", "")))
+        limit.setPlaceholderText("No limit")
+        limit.setValidator(QIntValidator(0, 100000, limit))
+        self.limit = field(layout, "Most requests a day to one service (live voice is not counted)", limit)
         layout.addStretch()
         self.error, self.note = label("", "error"), label("", "hint")
         self.error.hide()
@@ -188,6 +192,7 @@ class ProviderDialog(Dialog):
         values = {name: edit.text().strip() for name, edit in self.fields.items()}
         values["ai_provider"] = self.provider()
         values["ai_fallback_provider"] = self.second.currentData()
+        values["ai_daily_limit"] = self.limit.text().strip()
         for name in ("gemini_api_key", "openai_api_key", "anthropic_api_key"):
             if not values[name]:
                 del values[name]
