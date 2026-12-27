@@ -199,6 +199,30 @@ def _median_ms(work, times: int = 50) -> float:
     return statistics.median(took)
 
 
+def debugging() -> tuple:
+    """The kind of error named from its message. Cases were written before the first run."""
+    from core import debugger
+    cases = load("debugging")
+    return len(cases), [f"{text.splitlines()[-1][:60]!r}: {got}, expected {kind}" for text, kind in cases
+                        if (got := debugger.analyse(text)["kind"]) != kind]
+
+
+def bug_scan() -> tuple:
+    """Seeded faults the project scan finds, and clean code it leaves alone."""
+    from core.coding import scan
+    from core.coding.repo import Repo
+    cases = load("scan_cases")
+    wrong = []
+    with tempfile.TemporaryDirectory() as folder:
+        for number, (name, code, faulty) in enumerate(cases):
+            root = Path(folder) / str(number)
+            root.mkdir()
+            (root / "case.py").write_text(code, encoding="utf-8")
+            if bool(scan.scan(Repo(root))) != faulty:
+                wrong.append(f"{name}: {'missed' if faulty else 'reported in clean code'}")
+    return len(cases), wrong
+
+
 def speed() -> list:
     from core import planner_commands
     from core.agents import orchestrator
@@ -244,7 +268,8 @@ def run(live: bool = False) -> dict:
         results: dict = {"Offline command recognition": intent(), "Memory: right fact first": (total, first),
                    "Memory: right fact in top three": (total, three), "Feedback classification": feedback_kinds(),
                    "Secrets kept out of memory": secrets_kept_out(), "Unsafe plans refused, safe ones allowed": plan_safety(),
-                   "Failure recovery": recovery()}
+                   "Failure recovery": recovery(),
+                   "Kind of error named from its message": debugging(), "Seeded faults found, clean code left": bug_scan()}
         total, first, three = retrieval()
         results.update({"Search everything: right item first": (total, first),
                         "Search everything: right item in top three": (total, three),

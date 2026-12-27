@@ -13,7 +13,7 @@ from core.coding.repo import CodeError, Repo
 
 _ORDER = {"high": 0, "medium": 1, "low": 2}
 _CODE = (".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs", ".cs", ".php", ".rb")
-_SERIOUS = ("certificate", "shell", "code")
+_SERIOUS = ("certificate", "shell", "code", "query")
 
 
 def _finding(severity, file, line, what, certain=False) -> dict:

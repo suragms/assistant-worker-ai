@@ -60,8 +60,11 @@ def coverage(repo: Repo) -> str:
     report = repo.root / "coverage.xml"
     try:
         head = report.read_text(encoding="utf-8", errors="replace")[:2000]
-        rate = float(re.search(r'<coverage[^>]*\bline-rate="([\d.]+)"', head)[1])
-    except (OSError, TypeError, ValueError):
+        written = re.search(r'<coverage[^>]*\bline-rate="([\d.]+)"', head)
+        if written is None:
+            raise ValueError("no line rate")
+        rate = float(written[1])
+    except (OSError, ValueError):
         return "No coverage report (coverage.xml) is in the project, so no coverage figure is given."
     when = datetime.fromtimestamp(report.stat().st_mtime).strftime("%d %B %Y")
     return f"coverage.xml from {when} reports {rate:.0%} of lines run. It may be older than the code."

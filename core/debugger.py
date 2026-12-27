@@ -21,12 +21,12 @@ _KINDS = [
     ("missing key", r"KeyError: (.+)", "A lookup used the key {0}, which was not there.",
      ["The data has another shape than the code expects.", "The key is spelled differently."],
      ["Print the keys that are there at that line."]),
-    ("empty value", r"'NoneType' object|Cannot read propert(?:y|ies) .* of (?:undefined|null)",
+    ("empty value", r"'NoneType' object|Cannot read propert(?:y|ies).*(?:undefined|null)",
      "A value was empty where the code expected an object.",
      ["Something earlier returned nothing, often a lookup or a failed call."],
      ["Follow the value back from that line to where it was set."]),
     ("database", r"database is locked|no such table|no such column|disk image is malformed|OperationalError|"
-                 r"IntegrityError", "The database refused the operation.",
+                 r"IntegrityError|UniqueViolation|violates .{0,20}constraint|psycopg2|SQLSTATE", "The database refused the operation.",
      ["Another process holds it.", "A migration has not run.", "The file is damaged."],
      ["Back the database up before changing anything, then check migrations and other running copies."]),
     ("api limit", r"\b429\b|rate.?limit|quota", "The service refused because of a limit.",
@@ -46,6 +46,17 @@ _KINDS = [
     ("missing file", r"FileNotFoundError|ENOENT|No such file", "A file or folder was not there.",
      ["The program was started from another folder.", "The file was moved or never created."],
      ["Check the full path in the message."]),
+    ("recursion", r"RecursionError|maximum call stack|StackOverflow", "Calls went deeper than the limit.",
+     ["A function calls itself with no case that stops it.", "Two functions or properties call each other."],
+     ["Find the repeating lines in the stack trace."]),
+    ("memory", r"MemoryError|out of memory|heap limit|OutOfMemory", "The program ran out of memory.",
+     ["Something is loaded whole that could be read in parts.", "A list or cache only ever grows."],
+     ["Watch memory use while repeating the action."]),
+    ("port in use", r"Address already in use|EADDRINUSE", "The network port was taken already.",
+     ["An earlier copy of the program is still running.", "Another program uses the same port."],
+     ["See what holds the port before stopping anything."]),
+    ("arithmetic", r"ZeroDivisionError|OverflowError|FloatingPointError", "A calculation could not be done.",
+     ["An empty list or a zero count reached a division."], ["Print the values just before that line."]),
     ("syntax", r"SyntaxError|IndentationError", "The code could not be parsed.",
      ["A recent edit left a bracket, quote or indent wrong."], ["Look at that line and the one above it."]),
 ]
@@ -55,7 +66,7 @@ def analyse(text: str, repo=None) -> dict:
     text = redact(str(text or ""))[-20_000:]
     lines = _LAST.findall(text)
     error = (lines[-1] if lines else (text.strip().splitlines() or [""])[-1]).strip()[:300]
-    found = {"kind": "unknown", "error": error, "confirmed": [], "possible": [], "next": [], "where": []}
+    found: dict = {"kind": "unknown", "error": error, "confirmed": [], "possible": [], "next": [], "where": []}
     if error:
         found["confirmed"].append(f"The program reported: {error}")
     for kind, pattern, states, possible, check in _KINDS:

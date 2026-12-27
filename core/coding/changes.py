@@ -136,7 +136,8 @@ def revert(proposal: Proposal) -> str:
 _SECRETS = (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"\bAKIA[0-9A-Z]{16}\b", r"\bgh[pousr]_[A-Za-z0-9]{30,}",
             r"\bsk-[A-Za-z0-9_\-]{20,}", r"\bAIza[0-9A-Za-z_\-]{30,}", r"\bxox[baprs]-[A-Za-z0-9\-]{10,}",
             r"(?i)\b(password|passwd|secret|api[_-]?key|token)\b\s*[:=]\s*[\"'][^\"'\s]{8,}[\"']")
-_RISKS = ((r"\beval\s*\(|\bexec\s*\(", "runs text as code"), (r"shell\s*=\s*True", "runs a command through the shell"),
+_RISKS = ((r"\beval\s*\(|\bexec\s*\(", "runs text as code"),
+          (r"""\.execute(?:many)?\s*\(\s*(?:f["']|["'][^"']*["']\s*(?:%|\+|\.format\())""", "builds a database query from text"), (r"shell\s*=\s*True", "runs a command through the shell"),
           (r"verify\s*=\s*False|rejectUnauthorized\s*:\s*false", "turns off certificate checking"),
           (r"\bos\.system\s*\(", "runs a shell command"), (r"rm\s+-rf|shutil\.rmtree|rmdir\s+/s", "deletes folders"),
           (r"\bpickle\.loads?\s*\(|yaml\.load\s*\((?!.*SafeLoader)", "loads data that can run code"))

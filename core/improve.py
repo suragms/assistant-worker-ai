@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 
 from core import observe, safe_store
-from core.agents import orchestrator
+from core.agents import registry
 from core.paths import USER_DATA_DIR
 from core.workflows import store
 
@@ -38,13 +38,18 @@ def findings() -> list:
 
 
 def _duplicates(steps: list) -> list:
-    """Ids of steps that do again what an earlier one did, and that nothing else uses."""
+    """Ids of steps that look again at what was already looked at, with nothing changed in between
+    and nothing using the answer. A repeated change (volume up twice) is meant."""
     used = {n for s in steps for n in s.get("needs") or []}
     used |= set(re.findall(r"\{\{\s*(s\d+)\s*\}\}", json.dumps([s["parameters"] for s in steps])))
-    seen, extra = set(), []
+    seen: set = set()
+    extra = []
     for step in steps:
         same = json.dumps([step["tool"], step["parameters"]], sort_keys=True)
-        if same in seen and step["id"] not in used and step["tool"] != "approval":
+        if not registry.read_only(step["tool"], step["parameters"]):
+            seen.clear()  # after a change, looking again is not a repeat
+            continue
+        if same in seen and step["id"] not in used:
             extra.append(step["id"])
         seen.add(same)
     return extra
@@ -54,7 +59,6 @@ def proposals() -> list:
     """{"workflow", "remove", "why"} for each saved workflow that repeats itself."""
     out = []
     for workflow in store.all_workflows():
-        # "write" reads every earlier result, so a repeat only costs time and a second request.
         extra = _duplicates(workflow["steps"])
         if extra:
             out.append({"workflow": workflow["name"], "remove": extra,
@@ -103,6 +107,11 @@ def rollback(name: str) -> str:
     return f"“{name}” is back to the version from before {history[-1]['at'][:10]}."
 
 
+def changed(name: str) -> bool:
+    """Whether there is an earlier version to go back to."""
+    return bool(_history(name))
+
+
 def versions(name: str) -> str:
     history = _history(name)
     lines = [f"Until {v['at'][:16].replace('T', ' ')}: {len(v['steps'])} steps. Changed because: {v['why']}"
@@ -127,7 +136,7 @@ def regressions() -> list:
         changed = history[-1]["after"]
         runs = list(reversed(observe.entries()))
         runs = [e for e in runs if e["run"].casefold() == workflow["name"].casefold()]
-        before, after = _rate([e for e in runs if e["n"] <= changed]), _rate([e for e in runs if e["n"] > changed])
+        before, after = _rate([e for e in runs if e.get("n", 0) <= changed]), _rate([e for e in runs if e.get("n", 0) > changed])
         if before[0] < ENOUGH or after[0] < ENOUGH:
             continue
         worse = after[1] < before[1] - 0.2 or (before[2] > 1 and after[2] > before[2] * 1.5)

@@ -73,6 +73,8 @@ _SAFE["personal"] = {"profile", "progress", "week", "goals", "add_goal", "add_mi
                      "remove_goal", "review_projects", "find_projects", "related", "duplicates", "compare_job",
                      "backup",  # encrypted; export_data is not listed, so the gate asks before writing everything out readable
                      "restore", "delete_data"}  # these two ask on screen themselves, saying what will go
+_SAFE["engineering"] = {"health", "analyse_error", "app_log", "history", "improvements", "usage",
+                        "recover", "apply_improvement", "rollback"}  # these three ask on screen themselves
 _SAFE["feedback"] = {"record", "list"}  # approving a preference has no tool: only the window does it
 _SAFE["productivity"] = {"briefing", "inbox", "meetings", "priorities", "recommend", "deadlines", "follow_ups",
                         "project"}

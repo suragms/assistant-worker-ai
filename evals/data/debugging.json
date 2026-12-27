@@ -1,0 +1,22 @@
+[
+ ["ModuleNotFoundError: No module named 'flask'", "missing module"],
+ ["Error: Cannot find module 'express'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1028:15)", "missing module"],
+ ["Traceback (most recent call last):\n  File \"a.py\", line 2, in <module>\n    d['id']\nKeyError: 'id'", "missing key"],
+ ["TypeError: Cannot read properties of undefined (reading 'name')\n    at render (src/app.js:14:9)", "empty value"],
+ ["AttributeError: 'NoneType' object has no attribute 'split'", "empty value"],
+ ["django.db.utils.OperationalError: no such table: shop_order", "database"],
+ ["psycopg2.errors.UniqueViolation: duplicate key value violates unique constraint \"users_email_key\"", "database"],
+ ["openai.RateLimitError: Error code: 429 - {'error': {'message': 'Rate limit reached'}}", "api limit"],
+ ["requests.exceptions.HTTPError: 401 Client Error: Unauthorized for url: https://api.example.com/v1/me", "sign-in"],
+ ["FetchError: request to https://example.com failed, reason: connect ECONNREFUSED 127.0.0.1:5432", "network"],
+ ["ssl.SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED]", "network"],
+ ["SyntaxError: Unexpected token < in JSON at position 0", "bad data"],
+ ["UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0", "bad data"],
+ ["Error: EACCES: permission denied, open '/etc/app.conf'", "permission"],
+ ["FileNotFoundError: [Errno 2] No such file or directory: 'config.yml'", "missing file"],
+ ["  File \"x.py\", line 9\n    if a = 1:\n       ^\nSyntaxError: invalid syntax", "syntax"],
+ ["RecursionError: maximum recursion depth exceeded", "recursion"],
+ ["MemoryError", "memory"],
+ ["OSError: [Errno 98] Address already in use", "port in use"],
+ ["ZeroDivisionError: division by zero", "arithmetic"]
+]

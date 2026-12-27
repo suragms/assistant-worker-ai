@@ -93,3 +93,20 @@ def test_running_a_plan_leaves_records(tmp_path, monkeypatch):
     [entry] = observe.entries()
     assert (entry["tool"], entry["status"], entry["run"]) == ("web_search", "failed", "plan")
     assert "private goal text" not in json.dumps(entry)
+
+
+def test_only_a_pointless_repeat_is_proposed():
+    louder = {"agent": "desktop", "tool": "computer_settings", "parameters": {"action": "volume_up"}}
+    store.save("louder", [{**louder, "id": "s1"}, {**louder, "id": "s2"}])
+    look = {"agent": "files", "tool": "file_controller", "parameters": {"action": "list", "path": "downloads"}}
+    move = {"agent": "files", "tool": "file_controller",
+            "parameters": {"action": "move", "path": "downloads/a", "destination": "documents"}}
+    store.save("before and after", [{**look, "id": "s1"}, {**move, "id": "s2"}, {**look, "id": "s3"}])
+    assert improve.proposals() == []
+
+
+def test_an_older_or_hand_edited_record_does_not_stop_recording():
+    from core import safe_store
+    safe_store.write_json(observe.FILE, {"steps": [{"tool": "x"}]})
+    record()
+    assert observe.entries()[0]["n"] == 2 and observe.last() == 2

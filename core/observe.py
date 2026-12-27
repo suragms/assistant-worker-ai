@@ -21,7 +21,7 @@ def record(*, run: str, agent: str, tool: str, operation: str, status: str, code
     try:
         with safe_store.lock:
             steps = safe_store.read_json(FILE, {}).get("steps", [])
-            entry["n"] = steps[-1]["n"] + 1 if steps else 1  # order of events; clock times can tie
+            entry["n"] = steps[-1].get("n", len(steps)) + 1 if steps else 1  # order of events; clock times can tie
             safe_store.write_json(FILE, {"steps": [*steps, entry][-KEPT:]})
     except (OSError, ValueError, TypeError, KeyError):
         pass  # watching must not stop the work
@@ -38,7 +38,7 @@ def entries(query: str = "", limit: int = 0) -> list:
 def last() -> int:
     """The number of the newest record, 0 when there is none."""
     found = entries(limit=1)
-    return found[0]["n"] if found else 0
+    return found[0].get("n", 0) if found else 0
 
 
 def summary(found: list | None = None) -> dict:
