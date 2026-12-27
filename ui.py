@@ -981,6 +981,7 @@ def _saved_user_name() -> str:
 
 
 class AssistantWorkerWindow(QMainWindow):
+    _quit_sig       = pyqtSignal()           # quit asked for off the window's thread
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
     _content_sig    = pyqtSignal(str, str)   # (title, text) — thread-safe content display
@@ -1193,6 +1194,7 @@ class AssistantWorkerWindow(QMainWindow):
         self._current_mic_level = 0.0
         self._displayed_mic_pct = -1
 
+        self._quit_sig.connect(self.exit_app)
         self._log_sig.connect(self._log.append_log)
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
@@ -3267,6 +3269,10 @@ class AssistantWorkerUI:
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+
+    def quit_app(self):
+        """Quit as the tray menu does; safe to call from any thread."""
+        self._win._quit_sig.emit()
 
     def wait_for_api_key(self):
         while not self._win._ready:

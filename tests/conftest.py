@@ -33,6 +33,21 @@ def own_stores(tmp_path, monkeypatch):
     from core.knowledge import session
     session.clear()
     _no_real_accounts(monkeypatch)
+    _no_web_search(monkeypatch)
+
+
+def _no_web_search(monkeypatch):
+    """The search library has its own network code, so it is stopped here by name."""
+    try:
+        import ddgs
+    except ImportError:
+        return
+
+    def refused(*args, **kwargs):
+        raise OSError("a test tried to search the web")
+
+    for name in ("text", "news"):
+        monkeypatch.setattr(ddgs.DDGS, name, refused, raising=False)
 
 
 def _no_real_accounts(monkeypatch):

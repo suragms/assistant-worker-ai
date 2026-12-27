@@ -1615,8 +1615,7 @@ class AssistantWorkerLive:
                         except Exception:
                             pass
                     await asyncio.sleep(1.5)
-                    import os as _os
-                    _os._exit(0)
+                    self.ui.quit_app()  # the same way out as the tray's Quit: tasks stopped, session ended
                 asyncio.create_task(_do_shutdown())
 
             elif self._action_registry.has(name):
