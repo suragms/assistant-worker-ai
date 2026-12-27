@@ -168,6 +168,7 @@ def analyse(question: str, sources: list, cancelled=lambda: False) -> dict:
         '{"summary": "3 to 6 sentences", '
         '"findings": [{"claim": "one statement", "support": [{"source": 1, "quote": "words copied exactly"}]}], '
         '"comparison": [["column", "column"], ["cell", "cell"]], '
+        '"disagreements": [{"point": "what they differ on", "positions": [{"source": 1, "quote": "exact words"}]}], '
         '"assumptions": ["what you assumed or inferred"], "open_questions": ["what the sources do not settle"]}. '
         "Use comparison only when the question compares things; otherwise make it an empty list. Every finding "
         "needs a quote of at least six words from each source that supports it. Say when sources disagree.",
@@ -200,6 +201,25 @@ def check(reply: dict, sources: list) -> list:
     return findings
 
 
+def check_disagreements(reply: dict, sources: list) -> list:
+    """Points where the model says sources differ, kept only when two sites really say the quoted words."""
+    by_number = {s.number: s for s in sources}
+    out = []
+    for item in (reply.get("disagreements") or [])[:10]:
+        positions = []
+        for said in (item.get("positions") or [] if isinstance(item, dict) else []):
+            try:
+                source = by_number[int(said["source"])]
+                quote = " ".join(str(said["quote"]).split())
+            except (KeyError, TypeError, ValueError):
+                continue
+            if quoted_in(quote, source.page.text, at_least=5):
+                positions.append((source.number, quote))
+        if len({by_number[n].site for n, _ in positions}) >= 2 and str(item.get("point") or "").strip():
+            out.append({"point": " ".join(str(item["point"]).split()), "positions": positions})
+    return out
+
+
 def _line(text) -> str:
     return " ".join(str(text).split())
 
@@ -223,6 +243,13 @@ def report(question: str, reply: dict, findings: list, sources: list, notes: lis
     section("Uncertain: one source only", "single source", "Only one site was found saying this.")
     section("Uncertain: not confirmed", "unverified",
             "No quote for these could be found in the sources. Treat them as the model's own words.")
+
+    differences = check_disagreements(reply, sources)
+    if differences:
+        out.extend(["## Sources disagree", "Each side is quoted; which is right is not settled here."])
+        for item in differences:
+            out.append(f"- {item['point']}")
+            out.extend(f"    - “{quote}” [{n}]" for n, quote in item["positions"])
 
     table = [[_line(c).replace("|", "/") for c in row] for row in reply.get("comparison") or []
              if isinstance(row, list) and row]

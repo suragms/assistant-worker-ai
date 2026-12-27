@@ -5,7 +5,9 @@ Only the chosen provider is asked, and offline voice mode asks nobody. The answe
 from __future__ import annotations
 
 import json
+import re
 import threading
+import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -44,20 +46,25 @@ def ask(prompt: str, *, system: str = "", image: bytes | None = None, config: di
     When the user named a second provider and the first is unreachable or over its limit, the
     second is asked once, and the answer says so."""
     config = load_api_keys() if config is None else config
+    first = current_provider(config)
     try:
         return _ask(prompt, system, image, config, cancelled)
     except ProviderError as error:
-        usage.failed(current_provider(config))
-        second = str(config.get("ai_fallback_provider") or "").lower()
-        if second not in NAMES or second == current_provider(config) or error.kind not in PASSING:
+        if not getattr(error, "unsent", False):
+            usage.failed(first)
+        others = [n for n in re.split(r"[\s,]+", str(config.get("ai_fallback_provider") or "").lower())
+                  if n in NAMES and n != first]
+        if error.kind not in PASSING:
             raise
-        other = {**config, "ai_provider": second}
-        try:
-            answer = _ask(prompt, system, image, other, cancelled)
-        except ProviderError:
-            usage.failed(second)
-            raise error from None
-        return Answer(answer.text, f"{answer.by} ({describe(config)[0]} did not answer)")
+        for other in dict.fromkeys(others):
+            try:
+                answer = _ask(prompt, system, image, {**config, "ai_provider": other}, cancelled)
+            except ProviderError as also:
+                if not getattr(also, "unsent", False):
+                    usage.failed(other)
+                continue
+            return Answer(answer.text, f"{answer.by} ({describe(config)[0]} did not answer)")
+        raise error from None
 
 
 def _ask(prompt, system, image, config, cancelled) -> Answer:
@@ -65,7 +72,13 @@ def _ask(prompt, system, image, config, cancelled) -> Answer:
     if name == "gemini" and str(config.get("voice_mode") or "").lower() == "offline":
         raise ProviderError("Offline voice mode asks no AI service. Turn it off, or choose another provider.",
                             "setup")
+    try:
+        usage.check_limit(name, config)
+    except ProviderError as error:
+        error.unsent = True  # nothing went out, so it is not the service's failure
+        raise
     system = f"{SYSTEM}\n\n{system}".strip()
+    started = time.monotonic()
     for attempt in range(TRIES):
         try:
             text = _unless_cancelled(lambda: _once(name, config, system, prompt, image), cancelled)
@@ -79,6 +92,7 @@ def _ask(prompt, system, image, config, cancelled) -> Answer:
             _pause(wait, cancelled)
     if not text.strip():
         raise ProviderError(f"{label} returned no text.")
+    usage.timed(name, time.monotonic() - started)
     return Answer(text.strip(), label)
 
 

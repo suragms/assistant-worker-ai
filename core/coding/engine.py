@@ -93,6 +93,9 @@ def _approve_and_write(job, proposal, title: str, repo: Repo) -> None:
                         + ", ".join(mine) + "\n\n")
         except git.GitError:
             pass
+    branch = _own_branch(repo, title)
+    if branch:
+        note = f"You are on the main branch, so a new branch “{branch}” is made first.\n\n{note}"
     job.progress("Waiting for you to allow the change")
     job.waiting(True)
     allowed = approvals.ask_and_wait(title, f"{repo.root}\n\n{note}{proposal.diff}", cancelled=job.cancelled)
@@ -100,7 +103,28 @@ def _approve_and_write(job, proposal, title: str, repo: Repo) -> None:
     job.check()
     if not allowed:
         raise JobError("The change was not allowed, so nothing was written.", "declined")
+    if branch:
+        try:
+            git.create_branch(repo.root, branch)  # uncommitted work comes along untouched
+        except git.GitError as error:
+            raise JobError(f"Could not make the branch {branch}, so nothing was written: {error}", "no_branch") from None
+        job.progress(f"Made the branch {branch}")
     changes.apply(proposal)
+
+
+def _own_branch(repo: Repo, title: str) -> str:
+    """A new branch name when the change would otherwise land on the main branch, else ""."""
+    if not git.is_repository(repo.root):
+        return ""
+    try:
+        if git.branch(repo.root) != git.default_branch(repo.root):
+            return ""
+        taken = set(git.git(repo.root, "branch", "--format=%(refname:short)", check=False).split())
+    except git.GitError:
+        return ""
+    words = re.findall(r"[a-z0-9]+", title.split(":", 1)[-1].lower())[:6]
+    base = "assistant/" + ("-".join(words)[:40] or "change")
+    return next(n for n in (base, *(f"{base}-{i}" for i in range(2, 100))) if n not in taken)
 
 
 def run_tests(repo: Repo, command: list, cancelled=lambda: False, timeout: int = TEST_TIMEOUT) -> tuple:

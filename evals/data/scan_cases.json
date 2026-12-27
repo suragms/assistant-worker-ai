@@ -1,0 +1,16 @@
+[
+ ["syntax", "def f(:\n    pass\n", true],
+ ["shell", "import subprocess\nsubprocess.run(cmd, shell=True)\n", true],
+ ["eval", "def f(text):\n    return eval(text)\n", true],
+ ["key", "API_KEY = 'AIzaSyA1234567890abcdefghijklmnopqrstu'\n", true],
+ ["certificates", "import requests\nrequests.get(url, verify=False)\n", true],
+ ["bare except", "try:\n    go()\nexcept:\n    pass\n", true],
+ ["shared default", "def f(a, seen={}):\n    return seen\n", true],
+ ["unsafe load", "import pickle\npickle.loads(data)\n", true],
+ ["off by one", "def last(items):\n    return items[len(items)]\n", true],
+ ["sql injection", "cur.execute(\"SELECT * FROM t WHERE id = %s\" % user_id)\n", true],
+ ["unclosed file", "def f(p):\n    return open(p).read()\n", true],
+ ["clean", "def add(a, b):\n    return a + b\n", false],
+ ["clean with context", "def f(p):\n    with open(p) as s:\n        return s.read()\n", false],
+ ["clean default", "def f(a, seen=None):\n    seen = seen or {}\n    return seen\n", false]
+]

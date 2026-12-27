@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
-from core import approvals, confirm, feedback, llm_task, untrusted
+from core import approvals, confirm, feedback, llm_task, observe, untrusted
 from core.agents import checkpoint, registry
 from core.coding.repo import CodeError
 from core.jobs import JobError
@@ -279,12 +280,12 @@ def _run_step(job, step: Step, parameters: dict, results: dict, goal: str) -> No
 
 def _attempt(job, step: Step, parameters: dict, results: dict, goal: str) -> None:
     """The step, tried again when it only reads and the trouble looks passing."""
-    for wait in (*_RETRY_WAITS, None):
+    for tries, wait in enumerate((*_RETRY_WAITS, None), 1):
         step.status, step.error, step.output = "running", None, ""
         _run_step(job, step, parameters, results, goal)
         if (step.status != "failed" or wait is None or (step.error or {}).get("code") not in _PASSING
                 or not registry.read_only(step.tool, step.parameters)):
-            return
+            return tries
         job.progress(f"{step.error['message']} Trying again in {wait:g} seconds.")
         job.stop.wait(wait)
         job.check()
@@ -322,7 +323,11 @@ def execute(job, goal: str, steps: list, run_id: str | None = None) -> str:
             publish()
             job.progress(f"Step {number} of {len(steps)}, {step.agent} agent: {step.purpose or step.tool}")
             parameters, _ = _filled(step.parameters, results)
-            _attempt(job, step, parameters, results, goal)
+            started = time.monotonic()
+            tries = _attempt(job, step, parameters, results, goal)
+            observe.record(run=goal if job.kind == "workflow" else "plan", agent=step.agent, tool=step.tool,
+                           operation=str(registry.operation(step.tool, step.parameters) or ""), status=step.status,
+                           code=(step.error or {}).get("code", ""), seconds=time.monotonic() - started, tries=tries)
             if step.status in ("done", "failed"):
                 feedback.outcome(step.agent, step.status == "done")
             if step.status == "done":
@@ -347,7 +352,29 @@ def execute(job, goal: str, steps: list, run_id: str | None = None) -> str:
         + f"\n{last.output[:1500]}"
 
 
+def goal_check(goal: str, result: str, cancelled) -> str:
+    """One more question to the model: does the result do what was asked? "" when it cannot say."""
+    try:
+        reply, _ = llm_task.ask_json(
+            f"{untrusted.wrap(result[:8000], 'the result of the work')}\n\nThe user's goal: {goal}\nDoes the result "
+            'achieve the goal? Return {"met": "yes", "partly" or "no", "missing": "one sentence, empty if nothing"}.',
+            cancelled=cancelled)
+        met = str(reply.get("met", "")).lower()
+        missing = " ".join(str(reply.get("missing") or "").split())[:300]
+    except (ProviderError, AttributeError):
+        return ""
+    if met not in ("yes", "partly", "no"):
+        return ""
+    return f"Goal met: {met} (the AI's own judgement, not a test)." + (f" Missing: {missing}" if missing else "")
+
+
 def run(job, goal: str) -> str:
     job.progress("Planning")
     steps, _ = make_plan(goal, job.cancelled)
-    return execute(job, goal, steps)
+    said = execute(job, goal, steps)
+    job.progress("Checking the result against the goal")
+    verdict = goal_check(goal, job.data.get("report", ""), job.cancelled)
+    if verdict:
+        job.data["report"] += f"\n\n## Check against your goal\n{verdict}"
+        said += f"\n{verdict}"
+    return said

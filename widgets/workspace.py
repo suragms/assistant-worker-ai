@@ -793,7 +793,86 @@ class Settings(Page):
 
 
 Today, Services, System = workspace_accounts.pages()
-PAGES = (Today, Overview, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Memory, System, Permissions, Settings)
+class Health(Page):
+    name = "Health"
+
+    def build(self):
+        frame, box = card("Health", "What works, what does not and what to do. Checking changes nothing.")
+        self.repair = push("Repair data files", self.recover)
+        self.buttons(box, push("Check now", self.check, "primary"), self.repair)
+        self.checks = self.reader(box, "Health checks")
+        self.box.addWidget(frame)
+        frame, box = card("Explain an error", "Paste the message or stack trace. Nothing is sent or changed.")
+        self.error = QPlainTextEdit()
+        self.error.setAccessibleName("Error message or stack trace")
+        self.error.setMinimumHeight(90)
+        box.addWidget(self.error)
+        self.buttons(box, push("Explain", self.analyse), push("Errors in the app's log", self.log))
+        self.found = self.reader(box, "Analysis")
+        self.box.addWidget(frame)
+        frame, box = card("Improvement", "Found by counting recorded runs. A change needs your yes and can be undone.")
+        self.report = self.reader(box, "Recurring failures and slow steps")
+        self.proposals = self.listing(box, "Workflows with a proposed or earlier version", 90)
+        self.applying = push("Apply change", self.apply)
+        self.undoing = push("Roll back", self.back)
+        self.buttons(box, self.applying, self.undoing)
+        self.box.addWidget(frame)
+        frame, box = card("What agents did", "Names, outcomes and times. Not what was asked.")
+        self.query = self.entry("Search, for example: failed research")
+        self.query.returnPressed.connect(self.refresh)
+        box.addWidget(self.query)
+        self.history = self.reader(box, "Agent history")
+        self.usage = label("", "hint")
+        box.addWidget(self.usage)
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core import improve, observe
+        from core.providers import usage
+        from core.workflows import store
+        try:
+            self.report.setPlainText(improve.report())
+            proposed = {p["workflow"] for p in improve.proposals()}
+            _items(self.proposals, [(w["name"], w["name"] + (": a change is proposed" if w["name"] in proposed
+                                                             else ": has an earlier version"))
+                                    for w in store.all_workflows()
+                                    if w["name"] in proposed or improve.changed(w["name"])], "Nothing is proposed.")
+            self.history.setPlainText(observe.describe(self.query.text(), 100))
+            self.usage.setText("AI requests today — " + usage.describe().replace("\n", "; "))
+        except Exception as error:  # a damaged file must not take the window down
+            self.say(f"That could not be read: {error}")
+
+    def check(self):
+        from core import health
+        self.do(lambda: self.checks.setPlainText(health.describe()))
+
+    def recover(self):
+        from core import health
+        if self.sure(self.repair, "repair"):
+            self.do(lambda: " ".join(health.recover()))
+
+    def analyse(self):
+        from core import debugger
+        self.do(lambda: self.found.setPlainText(debugger.report(debugger.analyse(self.error.toPlainText()))))
+
+    def log(self):
+        from actions.engineering import handle
+        self.do(lambda: self.found.setPlainText(str(handle({"action": "app_log"}))))
+
+    def apply(self):
+        from core import improve
+        name = _chosen(self.proposals)
+        if name and self.sure(self.applying, name):
+            self.do(lambda: improve.apply(name))
+
+    def back(self):
+        from core import improve
+        name = _chosen(self.proposals)
+        if name and self.sure(self.undoing, name):
+            self.do(lambda: improve.rollback(name))
+
+
+PAGES = (Today, Overview, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Memory, System, Health, Permissions, Settings)
 
 
 class Workspace(Dialog):
