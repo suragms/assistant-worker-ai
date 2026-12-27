@@ -26,11 +26,11 @@ def record(*, run: str, agent: str, tool: str, operation: str, status: str, code
             steps = safe_store.read_json(FILE, {}).get("steps", [])
             entry["n"] = steps[-1].get("n", len(steps)) + 1 if steps else 1  # order of events; clock times can tie
             steps = [*steps, entry]
-            extra = sum(e["run"] == "chat" for e in steps) - KEPT_CHAT
+            extra = sum(e.get("run") == "chat" for e in steps) - KEPT_CHAT
             if extra > 0:
                 kept = []
                 for old in steps:
-                    if extra > 0 and old["run"] == "chat":
+                    if extra > 0 and old.get("run") == "chat":
                         extra -= 1
                     else:
                         kept.append(old)

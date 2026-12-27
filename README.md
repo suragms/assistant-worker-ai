@@ -65,6 +65,8 @@ for what is done, what is not and what has not been tried, and the
 
 ## Documentation
 
+Current state and limits: [Phase 10 report](docs/PHASE10_REPORT.md) and [audit](docs/PHASE10_AUDIT.md).
+
 [User guide](docs/USER_GUIDE.md) · [Developer guide](docs/DEVELOPER_GUIDE.md) ·
 [Releases](docs/RELEASE.md)
 

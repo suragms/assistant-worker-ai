@@ -15,6 +15,11 @@ If you discover a security vulnerability within Assistant Worker, please report 
 2. Email the maintainer directly at the contact address listed on the GitHub profile ([@suragms](https://github.com/suragms)).
 3. Include detailed steps to reproduce the issue, along with relevant logs or environment details.
 
+## Tool Approval and History
+Every tool the AI can call passes one gate that asks on screen before a change. Each run is recorded on
+this PC with its name, outcome and time, never its arguments or results. There is no operating-system
+sandbox: code you allow to run has your own rights.
+
 ## Credential Handling
 
 - API keys are stored in `%LOCALAPPDATA%\AssistantWorker\config\api_keys.json`, encrypted for your
