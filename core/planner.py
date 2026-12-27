@@ -172,6 +172,16 @@ def add_task(text: str, due: str = "") -> dict:
     return _add("tasks", {"text": _clean(text), "due": due or "", "done": False})
 
 
+def set_due(item_id: int, due: str) -> dict:
+    """A new day for a task; empty takes the date off."""
+    if due:
+        try:
+            due = date.fromisoformat(str(due)).isoformat()
+        except ValueError:
+            raise PlannerError("Give the due date as YYYY-MM-DD.") from None
+    return update("tasks", item_id, due=due or "")
+
+
 def add_note(text: str) -> dict:
     return _add("notes", {"text": _clean(text)})
 
@@ -183,7 +193,8 @@ def open_tasks() -> list:
 
 
 def set_done(item_id: int, done: bool = True) -> dict:
-    return update("tasks", item_id, done=done)
+    when = datetime.now().isoformat(timespec="seconds") if done else ""
+    return update("tasks", item_id, done=done, done_at=when)
 
 
 # ── Reminders ────────────────────────────────────────────────────────────────

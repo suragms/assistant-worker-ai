@@ -26,6 +26,8 @@ def _about(fact):
     said = ["A guess, not confirmed."] if fact.get("source") == "inferred" else []
     if fact.get("was"):
         said.append(f"Before {_day(fact['was'][-1]['until'])}: {fact['was'][-1]['value']}")
+    if fact.get("disputed"):
+        said.append(f"Something newer suggests: {fact['disputed']}. Yours is used until you choose.")
     said += ["Kept as important."] if fact["important"] else []
     if fact["expired"]:
         said.append(f"No longer used: it was only until {_day(fact['expires'])}.")
@@ -69,6 +71,12 @@ class _Fact(QWidget):
         self.right = push("That’s right", self._confirm)
         self.right.setAccessibleName(f"Confirm: {self._name}")
         self.right.setVisible(fact.get("source") == "inferred")
+        self.newer = push("Use the new one", lambda: self._settle(True))
+        self.newer.setAccessibleName(f"Use the new one: {self._name}")
+        self.mine = push("Keep mine", lambda: self._settle(False))
+        self.mine.setAccessibleName(f"Keep mine: {self._name}")
+        for button in (self.newer, self.mine):
+            button.setVisible(bool(fact.get("disputed")))
         self.edit = push("Edit", self._edit)
         self.edit.setAccessibleName(f"Edit: {self._name}")
         self.field = QLineEdit(fact["value"])
@@ -82,6 +90,8 @@ class _Fact(QWidget):
         actions.addWidget(self.save)
         actions.addStretch()
         actions.addWidget(self.right)
+        actions.addWidget(self.newer)
+        actions.addWidget(self.mine)
         actions.addWidget(self.edit)
         layout.addLayout(actions)
 
@@ -96,6 +106,16 @@ class _Fact(QWidget):
             self.about.setText(_about(fact))
             self.about.setVisible(bool(self.about.text()))
             self.right.setVisible(fact.get("source") == "inferred")
+            for button in (self.newer, self.mine):
+                button.setVisible(bool(fact.get("disputed")))
+
+    def _settle(self, use_new):
+        try:
+            memory_manager.settle(self.fact["category"], self.fact["key"], use_new)
+        except OSError:
+            self.title.setText(f"{self._name} could not be saved.")
+            return
+        self._changed()
 
     def _confirm(self):
         try:
@@ -128,6 +148,8 @@ class _Fact(QWidget):
             part.setVisible(kept)
         self.about.setVisible(kept and bool(self.about.text()))
         self.right.setVisible(kept and self.fact.get("source") == "inferred")
+        for button in (self.newer, self.mine):
+            button.setVisible(kept and bool(self.fact.get("disputed")))
         if not kept:
             self.field.hide()
             self.save.hide()

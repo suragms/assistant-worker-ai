@@ -1,6 +1,7 @@
 """The documents the user has chosen to keep at hand: their paths, never a copy of them."""
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from pathlib import Path
 
@@ -28,6 +29,21 @@ def add(path) -> dict:
         data["documents"] = [d for d in data.get("documents", []) if d["path"] != entry["path"]][-KEPT + 1:] + [entry]
         safe_store.write_json(FILE, data)
     return entry
+
+
+def duplicates() -> list:
+    """Groups of names of listed documents whose files are exactly the same."""
+    seen: dict = {}
+    for entry in entries():
+        path = Path(entry["path"])
+        try:
+            if path.stat().st_size > extract.MAX_BYTES:
+                continue
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            continue  # moved or unreadable
+        seen.setdefault(digest, []).append(entry["name"])
+    return [names for names in seen.values() if len(names) > 1]
 
 
 def find(name: str) -> dict | None:

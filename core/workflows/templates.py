@@ -53,6 +53,32 @@ TEMPLATES = {
         "description": "Sort documents in Downloads into folders by type, after you allow the list",
         "steps": [_step("organize_downloads", "Sort the downloaded documents")],
     },
+    "daily startup": {
+        "description": "Calendar, important mail, open tasks and project activity made into one briefing",
+        "steps": [_step("briefing", "Gather today's events, reminders and tasks"),
+                  _step("productivity", "Pick out the mail that matters", action="inbox"),
+                  _step("personal", "See which projects need attention", action="review_projects"),
+                  _step("write", "Write the briefing", instruction=(
+                      "Write a short briefing for the start of the day:\n{{s1}}\n{{s2}}\n{{s3}}"))],
+    },
+    "project review": {
+        "description": "Recent changes, open issues and documentation of the current project, as a progress report",
+        "steps": [_step("coding", "See what has changed", action="git_status"),
+                  _step("productivity", "See commits, open issues and tasks", action="project"),
+                  _step("personal", "Check documentation, tests and overdue work", action="review_projects"),
+                  _step("write", "Write the progress report", instruction=(
+                      "Write a progress report on the current project, with what is unresolved:"
+                      "\n{{s1}}\n{{s2}}\n{{s3}}"))],
+    },
+    "professional opportunity": {
+        "description": "Compare a job description with your profile and draft a reply for you to check",
+        "steps": [_step("personal", "Compare the job with your confirmed skills", action="compare_job",
+                        file="{file}"),
+                  _step("personal", "Read what is confirmed about you", action="profile"),
+                  _step("write", "Draft a reply for you to check", instruction=(
+                      "Give an application checklist, then a short draft reply marked DRAFT. State as the user's only "
+                      "what is listed as confirmed; make no promises for them. Nothing is sent.\n{{s1}}\n{{s2}}"))],
+    },
     "technology comparison": {
         "description": "Research a technology and write a comparison report; asks what to compare",
         "steps": [_step("research", "Research {topic}", action="start",

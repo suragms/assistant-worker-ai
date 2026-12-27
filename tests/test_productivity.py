@@ -161,7 +161,7 @@ def test_watching_is_off_until_switched_on(fake, monkeypatch):
 def test_every_template_follows_the_rules(name):
     store.save(name, templates.TEMPLATES[name]["steps"])
     workflow = store.find(name)
-    steps = orchestrator.parse(run.filled(workflow, {"topic": "Rust"}))
+    steps = orchestrator.parse(run.filled(workflow, {"topic": "Rust", "file": "job.txt"}))
     assert orchestrator.review(steps) == []
 
 

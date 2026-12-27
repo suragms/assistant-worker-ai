@@ -48,7 +48,8 @@ AGENTS = {agent.name: agent for agent in (
            file_processor="info stats filter sort analyze convert", write=""),
     _agent("memory", "Finds what was said, saved or decided before", recall="", projects="list use search conversations"),
     _agent("planning", "Turns a goal into steps, asks the user to approve, and writes up results", planner="",
-           documents="present", write="", approval="", briefing="", productivity="briefing inbox meetings priorities recommend "
+           documents="present", write="", approval="", briefing="",
+           personal="profile progress week goals review_projects related compare_job", productivity="briefing inbox meetings priorities recommend "
            "deadlines follow_ups project"),
     _agent("security", "Checks a plan against what each agent is allowed to do; it acts on nothing"),
     _agent("system", "Reports on the computer and the app's background work", system_status="",
@@ -67,6 +68,7 @@ _READING = {
     "calendar_events": "list upcoming", "email_draft": "read", "projects": "list search conversations",
     "browser_control": "get_text get_url", "research": "start", "background_tasks": "status",
     "desktop_agent": "observe diagnose",
+    "personal": "profile progress week goals review_projects related duplicates compare_job",
 }
 _ONLY_READS = {"web_search", "weather_report", "recall", "write", "briefing", "system_status"}
 

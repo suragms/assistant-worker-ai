@@ -14,7 +14,7 @@ CANDIDATES = 500
 
 @dataclass
 class Hit:
-    kind: str    # "fact", "conversation", "project", "research", "document" or "workflow"
+    kind: str    # "fact", "conversation", "project", "research", "document", "workflow", "task", "note" or "goal"
     title: str
     text: str
     when: str = ""
@@ -65,7 +65,18 @@ def _workflows() -> list:
                 "your workflows") for w in store.all_workflows()]
 
 
-SOURCES = (_facts, _conversations, _projects, _research, _documents, _workflows)
+def _planner() -> list:
+    from core import planner
+    return ([Hit("task", t["text"], t["text"], t.get("due", ""), "your to-do list") for t in planner.open_tasks()]
+            + [Hit("note", "Note", n["text"], "", "your notes") for n in planner.items("notes")])
+
+
+def _goals() -> list:
+    from core import goals
+    return [Hit("goal", g["title"], goals.line(g), g["created"], "your goals") for g in goals.all_goals()]
+
+
+SOURCES = (_facts, _conversations, _projects, _research, _documents, _workflows, _planner, _goals)
 
 
 def everything(kinds=None) -> list:
@@ -112,6 +123,7 @@ def answer(query: str) -> str:
     """What `recall_memory` returns: stored facts as before, then everything else that matches."""
     from memory.memory_manager import search_memory
     facts = search_memory(query, limit=8)
-    others = search(query, limit=6, kinds={"conversation", "project", "research", "document", "workflow"}) \
+    others = search(query, limit=6, kinds={"conversation", "project", "research", "document", "workflow",
+                                           "task", "note", "goal"}) \
         if str(query or "").strip() else []
     return f"{facts}\n\nAlso kept:\n{describe(others)}" if others else facts
