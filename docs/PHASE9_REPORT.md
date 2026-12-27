@@ -73,7 +73,10 @@ improved, and none got worse.
 ## 13. Test results (Linux, Python 3.13)
 1438 passed, 21 skipped, 1 failed. The failure,
 `test_offline_intent_routing_and_confirmation_gate`, expects Windows and failed before this phase.
-ruff, mypy (114 files), bandit (medium and above) and the smoke start passed. Windows: not yet run.
+ruff, mypy (114 files), bandit (medium and above) and the smoke start passed.
+
+Windows (GitHub Actions, commit `ae4adb7`): 1457 passed, 3 skipped, 0 failed; the installer build,
+quality checks and next-Python job passed.
 
 ## 14. Limits
 - No operating-system sandbox: an approved test run has your account's rights.
