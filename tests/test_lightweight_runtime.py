@@ -211,6 +211,7 @@ async def test_runtime_shutdown_cancels_session_without_reconnect(monkeypatch):
     ui.muted = False
     monkeypatch.setattr(main, "get_push_to_talk_enabled", lambda: False)
     monkeypatch.setattr(main, "get_wake_word_enabled", lambda: False)
+    monkeypatch.setattr(main, "get_brief_enabled", lambda: False)  # the briefing would fetch the news
     monkeypatch.setattr(main, "get_voice_mode", lambda: "cloud")
     monkeypatch.setattr(main, "_get_api_key", lambda: "fixture")
     monkeypatch.setattr(main.audio_devices, "prefetch", lambda: None)

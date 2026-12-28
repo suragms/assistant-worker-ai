@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0-beta.2] - 2026-12-27
+
+### Added (Phase 10)
+- A record of every tool run, not only workflow steps, including what was done after an approval
+- A catalogue of the built-in tools: what each asks before, its time limit, how it last ran
+- A time limit on tools that only look something up
+- End-to-end test of the developer workflow
+
+### Fixed (Phase 10)
+- Saying goodbye ended the process at once, skipping task shutdown and marking the session as a crash
+- A test ran a real web search
+- The installed app lacked two modules, so job comparison and related items failed there
+- Single requests could push workflow history out of the record
+
+### Earlier work since beta.1
+
 ### Added
 - Feedback with preferences that apply only after on-screen approval
 - Guessed facts marked as such, with confirm, edit and earlier values

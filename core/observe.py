@@ -1,6 +1,8 @@
 """What each agent step did: names, outcome and time. Never what was asked or what came back."""
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import statistics
 from datetime import datetime
 
@@ -10,6 +12,7 @@ from core.paths import USER_DATA_DIR
 
 FILE = USER_DATA_DIR / "observations.json"
 KEPT = 2000
+KEPT_CHAT = 500  # of those, at most this many are single requests, so workflow history is not pushed out
 
 
 def record(*, run: str, agent: str, tool: str, operation: str, status: str, code: str, seconds: float,
@@ -22,9 +25,42 @@ def record(*, run: str, agent: str, tool: str, operation: str, status: str, code
         with safe_store.lock:
             steps = safe_store.read_json(FILE, {}).get("steps", [])
             entry["n"] = steps[-1].get("n", len(steps)) + 1 if steps else 1  # order of events; clock times can tie
-            safe_store.write_json(FILE, {"steps": [*steps, entry][-KEPT:]})
+            steps = [*steps, entry]
+            extra = sum(e.get("run") == "chat" for e in steps) - KEPT_CHAT
+            if extra > 0:
+                kept = []
+                for old in steps:
+                    if extra > 0 and old.get("run") == "chat":
+                        extra -= 1
+                    else:
+                        kept.append(old)
+                steps = kept
+            safe_store.write_json(FILE, {"steps": steps[-KEPT:]})
     except (OSError, ValueError, TypeError, KeyError):
         pass  # watching must not stop the work
+
+
+_PLANNED: contextvars.ContextVar = contextvars.ContextVar("planned", default=False)
+
+
+@contextlib.contextmanager
+def in_plan():
+    """While a plan step runs, the step is what gets recorded, not the tool call inside it."""
+    token = _PLANNED.set(True)
+    try:
+        yield
+    finally:
+        _PLANNED.reset(token)
+
+
+def planned() -> bool:
+    return _PLANNED.get()
+
+
+def direct(tool: str, operation: str, status: str, code: str, seconds: float) -> None:
+    """A tool used outside a plan. An operation that is not a plain word could be content."""
+    operation = operation if operation.replace("_", "").isalnum() and len(operation) <= 40 else ""
+    record(run="chat", agent="", tool=tool, operation=operation, status=status, code=code, seconds=seconds)
 
 
 def entries(query: str = "", limit: int = 0) -> list:
@@ -58,7 +94,7 @@ def summary(found: list | None = None) -> dict:
 
 
 def describe(query: str = "", limit: int = 20) -> str:
-    lines = [f"{e['at'][5:16].replace('T', ' ')} {e['run']} · {e['agent']} · {e['tool']}: {e['status']}"
+    lines = [f"{e['at'][5:16].replace('T', ' ')} " + " · ".join(filter(None, (e["run"], e["agent"], e["tool"]))) + f": {e['status']}"
              + (f" ({e['code']})" if e["code"] else "") + f", {e['seconds']:g} s"
              + (f", {e['tries']} tries" if e["tries"] > 1 else "") for e in entries(query, limit)]
     return "\n".join(lines) or "No agent step has been recorded that matches."

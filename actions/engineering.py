@@ -65,10 +65,16 @@ def handle(parameters: dict, player=None) -> str:
                         lambda: improve.rollback(name))
         if action == "usage":
             return usage.describe()
+        if action == "tools":
+            from core import tool_catalog
+            from core.action_loader import discover_actions
+            from core.paths import resource_path
+            return tool_catalog.describe(discover_actions(resource_path("actions"), lazy=True,
+                                                          logger=lambda message: None))
     except (CodeError, WorkflowError, OSError, ValueError) as error:
         return Failed(str(error))
     return Failed("Choose health, recover, analyse_error, app_log, history, improvements, apply_improvement, "
-                  "rollback or usage.")
+                  "rollback, usage or tools.")
 
 
 TOOL = {
@@ -78,13 +84,14 @@ TOOL = {
                     "trace shows, keeping confirmed apart from possible; give the project to point at its files. "
                     "app_log: repeated errors in this app's log. history: what agents did. improvements: recurring "
                     "failures, slow steps and proposed workflow changes. apply_improvement and rollback: change a "
-                    "saved workflow, only when the user asks. usage: AI requests today. The AI model itself is "
+                    "saved workflow, only when the user asks. usage: AI requests today. tools: each built-in tool, what it asks before and how it last ran. The AI model itself is "
                     "never retrained by any of this."),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {"type": "STRING", "enum": ["health", "recover", "analyse_error", "app_log", "history",
-                                                  "improvements", "apply_improvement", "rollback", "usage"]},
+                                                  "improvements", "apply_improvement", "rollback", "usage",
+                                                  "tools"]},
             "text": {"type": "STRING", "description": "For analyse_error: the whole error message or stack trace"},
             "project": {"type": "STRING", "description": "For analyse_error: the saved project it came from"},
             "folder": {"type": "STRING", "description": "For analyse_error: or its folder"},

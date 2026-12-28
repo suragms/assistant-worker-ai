@@ -1,6 +1,6 @@
 # Assistant Worker user guide
 
-Version 1.1.0-beta.1, Windows 11 x64.
+Version 1.1.0-beta.2, Windows 11 x64.
 
 ## Install
 
@@ -88,6 +88,14 @@ Workspace → **Health**, or ask ("check your health", "explain this error").
 - For a code project, ask to scan it, to find untested files, or to run the tests twice. A change on
   the main branch is written on a new branch.
 - Settings → AI provider can limit requests per day. Live voice is not counted.
+
+## Tools, history and time limits
+- "What can your tools do?" lists each built-in tool, what it asks before doing and how it last ran.
+- "Show your history" lists what was run: names, outcome and time, never what you asked or what came back.
+  Single requests and workflow steps are both there.
+- A tool that only looks something up is given up after 60 to 300 seconds, so a stuck lookup does not stall
+  the conversation. A change is never cut off.
+- Saying goodbye now closes the app the same way as Quit in the tray menu.
 
 ## Privacy and security
 
