@@ -7,6 +7,22 @@ from core.providers.base import ProviderError
 from core.untrusted import Failed
 
 
+_found: dict = {}  # the last meeting looked at, so that what is added is what was shown
+
+
+def _meeting(action: str, name: str, content: str) -> str:
+    from core import meetings
+    try:
+        if action == "meeting" or name or content:
+            _found.clear()
+            _found.update(meetings.extract(content or library.open_document(name).text))
+        if not _found:
+            return "Give me the meeting transcript first."
+        return meetings.describe(_found) if action == "meeting" else meetings.offer_tasks(_found)
+    except meetings.MeetingError as error:
+        return Failed(str(error))
+
+
 def handle(parameters: dict, player=None) -> str:
     action = str(parameters.get("action") or "list")
     name = str(parameters.get("file") or "").strip()
@@ -19,6 +35,8 @@ def handle(parameters: dict, player=None) -> str:
             saved = export.save(content, str(parameters.get("title") or "Presentation"), "pptx")
             _shown(player, "Presentation", content)
             return f"Saved: {saved}. Check it before sharing; nothing was sent anywhere."
+        if action in ("meeting", "meeting_tasks"):
+            return _meeting(action, name, str(parameters.get("content") or ""))
         if action == "add":
             entry = library.add(name)
             return f"Added {entry['name']} to the document list."
@@ -109,7 +127,7 @@ TOOL = {
         "type": "OBJECT",
         "properties": {
             "action": {"type": "STRING", "enum": ["add", "list", "remove", "latest", "read", "search", "ask",
-                                                  "summarize", "compare", "tables", "export_table", "present"]},
+                                                  "summarize", "compare", "tables", "export_table", "present", "meeting", "meeting_tasks"]},
             "title": {"type": "STRING", "description": "For present: the presentation's title"},
             "content": {"type": "STRING", "description": "For present: the outline; # title, ## per slide, - points"},
             "file": {"type": "STRING", "description": "Full path, or the name of a listed document"},

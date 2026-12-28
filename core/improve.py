@@ -74,6 +74,12 @@ def _keep(name: str, history: list) -> None:
     safe_store.update_json(FILE, lambda data: data.update({name.casefold(): history[-KEPT:]}))
 
 
+def keep(name: str, steps: list, why: str) -> None:
+    """Remember `steps` as the version before the change now being made, so it can be put back."""
+    _keep(name, [*_history(name), {"at": datetime.now().isoformat(timespec="seconds"), "after": observe.last(),
+                                   "steps": steps, "why": why}])
+
+
 def _write(name: str, steps: list) -> None:
     store.set_fields(name, steps=store.checked_steps(steps))
 
@@ -92,8 +98,7 @@ def apply(name: str) -> str:
         after = [{**s, "id": renumber[s["id"]], "needs": [renumber.get(n, n) for n in s.get("needs") or []]}
                  for s in json.loads(text)]
         _write(name, after)
-        _keep(name, [*_history(name), {"at": datetime.now().isoformat(timespec="seconds"), "after": observe.last(), "steps": before,
-                                       "why": proposal["why"]}])
+        keep(name, before, proposal["why"])
     return f"Changed “{name}”. “Roll back” restores the version before."
 
 

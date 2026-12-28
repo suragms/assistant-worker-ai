@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0-beta.1] - 2026-12-28
+
+### Added (Phase 11)
+- Decision help with a decision history
+- Meeting action items and decisions from a transcript, each checked against its words
+- Workflow export and import; a replaced workflow keeps the version before
+- Reviewer and tester agents
+- Duplicate file listing
+- Team and Decisions pages; repository health check, software testing and release checklist workflows
+
 ## [1.1.0-beta.2] - 2026-12-27
 
 ### Added (Phase 10)

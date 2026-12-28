@@ -1,6 +1,6 @@
 # Assistant Worker user guide
 
-Version 1.1.0-beta.2, Windows 11 x64.
+Version 1.2.0-beta.1, Windows 11 x64.
 
 ## Install
 
@@ -96,6 +96,15 @@ Workspace → **Health**, or ask ("check your health", "explain this error").
 - A tool that only looks something up is given up after 60 to 300 seconds, so a stuck lookup does not stall
   the conversation. A change is never cut off.
 - Saying goodbye now closes the app the same way as Quit in the tray menu.
+
+## Decisions, meetings and shared workflows
+- "Help me choose between ..." lists options, risks and a recommendation. Facts are shown apart from
+  assumptions, and nothing is decided until you say so. The **Decisions** page keeps them.
+- Add a transcript and ask for its action items. They go on your task list only after you say yes on screen.
+- **Workflows → Export** writes a workflow to a file; **Import a file** adds one, without its schedule.
+  An imported workflow is checked like your own and replaces nothing.
+- "Find duplicate files in my downloads" lists identical files. It moves and deletes nothing.
+- The **Team** page shows what each specialist agent may do.
 
 ## Privacy and security
 

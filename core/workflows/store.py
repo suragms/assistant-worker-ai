@@ -1,7 +1,9 @@
 """The saved workflows and the record of their runs."""
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from pathlib import Path
 
 from core import safe_store
 from core.agents import orchestrator, registry
@@ -9,6 +11,7 @@ from core.paths import USER_DATA_DIR
 
 FILE = USER_DATA_DIR / "workflows.json"
 RUNS_FILE = USER_DATA_DIR / "workflow_runs.json"
+MAX_IMPORT = 200_000  # bytes
 EVERY = ("day", "weekday", "week")
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
@@ -96,8 +99,44 @@ def save(name: str, steps, *, description: str = "", schedule=None, inputs: dict
                 "enabled": True, "updated": now.isoformat(timespec="seconds"),
                 # A schedule starts from now: a time already past today does not fire at once.
                 "last_due": now.isoformat(timespec="minutes")}
+    old = safe_store.read_json(FILE, {}).get(name.casefold())
     _change(name, lambda data, key: data.__setitem__(key, workflow))
+    if old and old["steps"] != workflow["steps"]:
+        from core import improve  # it imports this module
+        improve.keep(name, old["steps"], "it was replaced")
     return workflow
+
+
+def export_folder() -> Path:
+    from core.documents import export
+    return export.folder()
+
+
+def export(name: str, where: Path | None = None) -> Path:
+    """The workflow as a file to keep or share. Its schedule and filled-in values stay here."""
+    from core.documents.export import new_path
+    found = find(name)
+    target = new_path(found["name"], ".json", where or export_folder())
+    with target.open("x", encoding="utf-8") as file:
+        json.dump({"name": found["name"], "description": found["description"], "steps": found["steps"]},
+                  file, indent=2, ensure_ascii=False)
+    return target
+
+
+def import_file(path) -> dict:
+    """Save a workflow from a file. It is checked like any other, arrives unscheduled and replaces nothing."""
+    path = Path(str(path or "").strip().strip('"')).expanduser()
+    try:
+        if path.suffix.lower() != ".json" or path.stat().st_size > MAX_IMPORT:
+            raise ValueError
+        body = json.loads(path.read_text(encoding="utf-8-sig"))
+        name, steps = " ".join(str(body["name"]).split())[:54], body["steps"]
+        description = body.get("description") or ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise WorkflowError("That is not a workflow file.") from None
+    taken = {w["name"].casefold() for w in all_workflows()}
+    free = next(n for n in (name, *(f"{name} ({i})" for i in range(2, 100))) if n.casefold() not in taken)
+    return save(free, steps, description=description)
 
 
 def set_fields(name: str, **fields) -> None:

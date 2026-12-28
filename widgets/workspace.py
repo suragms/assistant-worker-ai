@@ -624,6 +624,7 @@ class Workflows(Page):
                           push("Every weekday", lambda: self.schedule("weekday")),
                           push("No schedule", lambda: self.schedule(""))))
         self.view = self.reader(box, "Steps and history")
+        self.buttons(box, push("Export", self.export), push("Import a file", self.import_one))
         self.box.addWidget(frame)
         frame, box = card("Ready-made", "Add one, then run or schedule it.")
         self.templates = self.listing(box, "Ready-made workflows")
@@ -672,11 +673,80 @@ class Workflows(Page):
             self.do(lambda: handle({"action": "save", "name": name, "every": every, "at": self.time.text().strip(),
                                     "topic": self.topic.text().strip()}))
 
+    def export(self):
+        self.act("export")
+
+    def import_one(self):
+        from actions.workflows import handle
+        path, _ = QFileDialog.getOpenFileName(self, "Import a workflow", "", "Workflow (*.json)")
+        if path:
+            self.do(lambda: handle({"action": "import", "file": path}))
+
     def add(self):
         from actions.workflows import handle
         name = _chosen(self.templates)
         if name:
             self.do(lambda: handle({"action": "save", "template": name}))
+
+
+class Team(Page):
+    name = "Team"
+
+    def build(self):
+        frame, box = card("Specialist agents", "What each one may do. A plan that asks for more is not run.")
+        self.list = self.listing(box, "Agents", 260)
+        self.list.currentItemChanged.connect(lambda *_: self.show_one())
+        self.view = self.reader(box, "Permissions of the chosen agent")
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core.agents import registry
+        _items(self.list, [(a.name, f"{a.name} — {a.does}") for a in registry.AGENTS.values()], "")
+
+    def show_one(self):
+        from core.agents import registry
+        agent = registry.AGENTS.get(_chosen(self.list))
+        self.view.setPlainText("\n".join(f"{tool}: {', '.join(sorted(ops)) if ops else 'as the tool allows'}"
+                                         for tool, ops in agent.tools.items()) if agent else "")
+
+
+class Decisions(Page):
+    name = "Decisions"
+
+    def build(self):
+        frame, box = card("Choices and what you decided", "Ask the assistant to compare options to add one.")
+        self.list = self.listing(box, "Decisions")
+        self.list.currentItemChanged.connect(lambda *_: self.show_one())
+        self.view = self.reader(box, "Options, facts and recommendation")
+        self.option = self.entry("The option you chose")
+        self.remove = push("Delete", self.delete, "danger")
+        box.addLayout(row(self.option, push("Record my choice", self.choose, "primary"), self.remove))
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core import decisions
+        _items(self.list, [(d["id"], f"{d['at'][:10]}  {d['question']}") for d in decisions.history()],
+               "No decisions yet.")
+
+    def show_one(self):
+        from core import decisions
+        key = _chosen(self.list)
+        self.view.setPlainText(decisions.describe(decisions.find(key)) if key else "")
+
+    def choose(self):
+        from actions.decisions import handle
+        key, option = _chosen(self.list), self.option.text().strip()
+        if not key or not option:
+            self.say("Pick a decision and type the option.")
+            return
+        self.do(lambda: handle({"action": "choose", "id": key, "option": option}))
+        self.show_one()
+
+    def delete(self):
+        from actions.decisions import handle
+        key = _chosen(self.list)
+        if key and self.sure(self.remove, key):
+            self.do(lambda: handle({"action": "remove", "id": key}))
 
 
 class Memory(Page):
@@ -872,7 +942,7 @@ class Health(Page):
             self.do(lambda: improve.rollback(name))
 
 
-PAGES = (Today, Overview, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Memory, System, Health, Permissions, Settings)
+PAGES = (Today, Overview, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Team, Decisions, Memory, System, Health, Permissions, Settings)
 
 
 class Workspace(Dialog):

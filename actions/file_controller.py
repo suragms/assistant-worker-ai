@@ -1,4 +1,5 @@
 import os
+import hashlib
 import shutil
 import platform
 from pathlib import Path
@@ -672,6 +673,45 @@ def get_file_info(path: str, name: str = "") -> str:
     except Exception as e:
         return f"Could not get file info: {e}"
 
+def find_duplicates(path: str = "downloads", most: int = 5000) -> str:
+    """Files with the same content under a folder. Listed only: nothing is moved or removed."""
+    target = _resolve_path(path)
+    if not _is_safe_path(target):
+        return f"Access denied: {target}"
+    if not target.is_dir():
+        return f"Folder not found: {target}"
+    sizes: dict = {}
+    seen = 0
+    for item in target.rglob("*"):
+        if seen >= most:
+            break
+        try:
+            if item.is_symlink() or not item.is_file() or not item.stat().st_size:
+                continue
+            sizes.setdefault(item.stat().st_size, []).append(item)
+        except OSError:
+            continue
+        seen += 1
+    same: dict = {}
+    for group in (g for g in sizes.values() if len(g) > 1):
+        for item in group:
+            try:
+                with item.open("rb") as file:
+                    same.setdefault(hashlib.file_digest(file, "sha256").hexdigest(), []).append(item)
+            except OSError:
+                continue
+    groups = [sorted(g) for g in same.values() if len(g) > 1]
+    if not groups:
+        return f"No identical files among {seen} looked at in {target}."
+    lines = [f"{len(groups)} sets of identical files among {seen} looked at. Nothing was changed."]
+    for group in sorted(groups, key=lambda g: -g[0].stat().st_size)[:20]:
+        lines.append(f"{_format_size(group[0].stat().st_size)} each: "
+                     + "; ".join(str(f.relative_to(target)) for f in group[:10]))
+    if seen >= most:
+        lines.append(f"Stopped after {most} files.")
+    return "\n".join(lines)
+
+
 def file_controller(
     parameters: dict = None,
     response=None,
@@ -735,6 +775,9 @@ def file_controller(
         elif action == "disk_usage":
             return get_disk_usage(path)
 
+        elif action == "duplicates":
+            return find_duplicates(path)
+
         elif action == "organize_desktop":
             return organize_desktop()
 
@@ -757,7 +800,7 @@ TOOL = {
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "list | create_file | create_folder | delete | move | copy | rename | read | write | find | largest | disk_usage | organize_desktop | info"
+                "description": "list | create_file | create_folder | delete | move | copy | rename | read | write | find | largest | disk_usage | duplicates | organize_desktop | info"
             },
             "path": {
                 "type": "STRING",

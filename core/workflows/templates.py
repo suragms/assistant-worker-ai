@@ -79,6 +79,30 @@ TEMPLATES = {
                       "Give an application checklist, then a short draft reply marked DRAFT. State as the user's only "
                       "what is listed as confirmed; make no promises for them. Nothing is sent.\n{{s1}}\n{{s2}}"))],
     },
+    "repository health check": {
+        "description": "Look through the current project for problems, its dependencies and uncommitted work",
+        "steps": [_step("coding", "Look for visible mistakes", action="scan"),
+                  _step("coding", "List what it depends on", action="dependencies"),
+                  _step("coding", "See what has changed", action="git_status"),
+                  _step("write", "Say what needs attention first", instruction=(
+                      "Give a short health report, most serious first:\n{{s1}}\n{{s2}}\n{{s3}}"))],
+    },
+    "software testing": {
+        "description": "Find code without tests, run the tests twice after you allow it, and report",
+        "steps": [_step("coding", "Find code no test names", action="test_gaps"),
+                  _step("coding", "Run the tests twice to catch unreliable ones", action="test_check"),
+                  _step("write", "Write the test report", instruction=(
+                      "Report what passed, failed or was unreliable, and what to test next:\n{{s1}}\n{{s2}}"))],
+    },
+    "development release checklist": {
+        "description": "Uncommitted work, tests and problems in the current project, as a release checklist",
+        "steps": [_step("coding", "See what is not committed", action="git_status"),
+                  _step("coding", "Run the tests, after you allow it", action="test"),
+                  _step("coding", "Look for visible mistakes", action="scan"),
+                  _step("write", "Write the checklist", needs=["s1", "s3"], instruction=(
+                      "Write a release checklist, marking each item done only where these show it. If the tests did "
+                      "not run or failed, say so:\n{{s1}}\n{{s2}}\n{{s3}}"))],
+    },
     "technology comparison": {
         "description": "Research a technology and write a comparison report; asks what to compare",
         "steps": [_step("research", "Research {topic}", action="start",

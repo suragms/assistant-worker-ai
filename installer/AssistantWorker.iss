@@ -5,7 +5,7 @@
 ; ============================================================
 
 #define AppName        "Assistant Worker"
-#define AppVersion     "1.1.0-beta.2"
+#define AppVersion     "1.2.0-beta.1"
 #define AppPublisher   "Surag"
 #define AppExeName     "AssistantWorker.exe"
 #define AppId          "{{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}"
@@ -16,7 +16,7 @@
 AppId={#AppId}
 AppName={#AppName}
 AppVersion={#AppVersion}
-VersionInfoVersion=1.1.0.2
+VersionInfoVersion=1.2.0.1
 AppPublisher={#AppPublisher}
 AppPublisherURL=https://github.com/suragms/assistant-worker-ai
 AppSupportURL=https://github.com/suragms/assistant-worker-ai/issues

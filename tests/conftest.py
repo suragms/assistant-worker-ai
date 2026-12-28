@@ -70,6 +70,7 @@ def _no_real_accounts(monkeypatch):
 
 
 OWN_STORES = {
+    "core.decisions": {"FILE": "decisions.json"},
     "core.feedback": {"FILE": "feedback.json"},
     "core.goals": {"FILE": "goals.json"},
     "core.providers.usage": {"FILE": "usage.json"},

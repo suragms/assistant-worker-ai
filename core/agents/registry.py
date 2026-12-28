@@ -28,9 +28,13 @@ AGENTS = {agent.name: agent for agent in (
            "github.read github.create_issue github.comment"),
     _agent("browser", "Opens and reads web pages in the browser",
            browser_control="go_to search new_tab get_text get_url scroll back"),
+    _agent("reviewer", "Reads code and reviews changes; it can alter and run nothing",
+           coding="inspect search scan dependencies git_status git_diff review", write=""),
+    _agent("qa", "Runs a project's tests and reads what they show; it changes no code",
+           coding="test test_check test_gaps errors", write=""),
     _agent("desktop", "Opens apps and changes computer settings", open_app="",
            computer_settings="", desktop_agent="observe diagnose plan", desktop_control="windows list"),
-    _agent("files", "Finds, reads and organises files", file_controller="list find info read largest disk_usage "
+    _agent("files", "Finds, reads and organises files", file_controller="list find info read largest disk_usage duplicates "
            "create_file create_folder move copy rename", documents="latest add list", organize_downloads="",
            services="list google_drive.search google_drive.read google_drive.create_folder google_drive.move "
            "google_drive.rename google_drive.trash"),
@@ -44,11 +48,11 @@ AGENTS = {agent.name: agent for agent in (
            "outlook_calendar.delete"),
     _agent("messaging", "Reads and writes in Slack and Notion", write="", services="list slack.channels "
            "slack.history slack.search slack.post notion.search notion.read notion.create_page notion.append"),
-    _agent("data", "Analyses tables, spreadsheets and documents", documents="read tables export_table ask summarize",
+    _agent("data", "Analyses tables, spreadsheets and documents", documents="read tables export_table ask summarize meeting",
            file_processor="info stats filter sort analyze convert", write=""),
     _agent("memory", "Finds what was said, saved or decided before", recall="", projects="list use search conversations"),
     _agent("planning", "Turns a goal into steps, asks the user to approve, and writes up results", planner="",
-           documents="present", write="", approval="", briefing="",
+           documents="present meeting meeting_tasks", write="", approval="", briefing="", decisions="analyse list show",
            personal="profile progress week goals review_projects related compare_job", productivity="briefing inbox meetings priorities recommend "
            "deadlines follow_ups project"),
     _agent("security", "Checks a plan against what each agent is allowed to do; it acts on nothing"),
@@ -63,8 +67,8 @@ OPERATION_KEY = {"web_search": "mode"}
 
 # Operations that only look. A step using one may be tried again by itself; no other may.
 _READING = {
-    "documents": "search ask summarize read latest compare tables list",
-    "file_controller": "list find info read largest disk_usage",
+    "documents": "search ask summarize read latest compare tables list meeting", "decisions": "list show",
+    "file_controller": "list find info read largest disk_usage duplicates",
     "coding": "inspect search errors test_gaps scan dependencies git_status git_diff review",
     "calendar_events": "list upcoming", "email_draft": "read", "projects": "list search conversations",
     "browser_control": "get_text get_url", "research": "start", "background_tasks": "status",

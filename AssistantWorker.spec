@@ -98,6 +98,8 @@ hiddenimports = [
     "core.approvals",
     "core.calendar",
     "core.career",
+    "core.decisions",
+    "core.meetings",
     "core.knowledge.graph",
     "core.tool_catalog",
     "core.llm_task",
