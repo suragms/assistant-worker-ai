@@ -71,13 +71,14 @@ def describe(found: dict) -> str:
 
 def offer_tasks(found: dict) -> str:
     """Ask on screen whether the action items go on the task list."""
-    if not found["actions"]:
+    actions = list(found["actions"])  # what is shown is what a yes adds
+    if not actions:
         return "There are no action items to add."
 
     def add():
-        for action in found["actions"]:
+        for action in actions:
             planner.add_task(_task(action), action["due"])
-        return f"Added {len(found['actions'])} tasks."
+        return f"Added {len(actions)} tasks."
 
     return confirm.request("meeting_tasks", "Add the meeting's action items to your tasks",
                            describe({**found, "decisions": [], "dropped": 0}), add)

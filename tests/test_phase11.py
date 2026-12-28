@@ -236,3 +236,13 @@ def test_a_workflow_is_exported_and_imported_from_its_page(window, tmp_path, mon
     monkeypatch.setattr(ws.QFileDialog, "getOpenFileName", lambda *a, **k: (str(path), ""))
     flows.import_one()
     assert store.find("Morning")["schedule"] is None
+
+
+def test_a_yes_adds_the_tasks_that_were_shown_even_if_another_meeting_was_read_since(monkeypatch, screen):  # noqa: F811
+    found = {"actions": [{"task": "Shown task", "owner": "", "due": ""}], "decisions": [], "dropped": 0}
+    meetings.offer_tasks(found)
+    found.clear()  # the tool keeps one dictionary and refills it for the next meeting
+    found.update(actions=[{"task": "Never shown", "owner": "", "due": ""}])
+    confirm.resolve(True)
+    assert wait_until(lambda: planner.open_tasks())
+    assert [t["text"] for t in planner.open_tasks()] == ["Shown task"]
