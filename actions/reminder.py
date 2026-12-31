@@ -60,7 +60,7 @@ notified = False
 
 try:
     from plyer import notification
-    notification.notify(title="Assistant Worker Reminder", message=message, timeout=15)
+    notification.notify(title="JARVIS 2.0 Reminder", message=message, timeout=15)
     notified = True
 except Exception:
     pass
@@ -68,7 +68,7 @@ except Exception:
 if not notified:
     try:
         from win10toast import ToastNotifier
-        ToastNotifier().show_toast("Assistant Worker Reminder", message, duration=15, threaded=False)
+        ToastNotifier().show_toast("JARVIS 2.0 Reminder", message, duration=15, threaded=False)
         notified = True
     except Exception:
         pass
@@ -96,7 +96,7 @@ notified = False
 
 try:
     from plyer import notification
-    notification.notify(title="Assistant Worker Reminder", message=message, timeout=15)
+    notification.notify(title="JARVIS 2.0 Reminder", message=message, timeout=15)
     notified = True
 except Exception:
     pass
@@ -105,7 +105,7 @@ if not notified:
     try:
         import subprocess
         msg_clean = message.replace('"', '').replace('{{', '').replace('}}', '')
-        script = f'display notification "{{msg_clean}}" with title "Assistant Worker Reminder"'
+        script = f'display notification "{{msg_clean}}" with title "JARVIS 2.0 Reminder"'
         subprocess.run(["osascript", "-e", script], check=False)
     except Exception:
         pass
@@ -118,7 +118,7 @@ notified = False
 
 try:
     from plyer import notification
-    notification.notify(title="Assistant Worker Reminder", message=message, timeout=15)
+    notification.notify(title="JARVIS 2.0 Reminder", message=message, timeout=15)
     notified = True
 except Exception:
     pass
@@ -128,7 +128,7 @@ if not notified:
         import subprocess
         subprocess.run(
             ["notify-send", "--urgency=normal", "--expire-time=15000",
-             "Assistant Worker Reminder", message],
+             "JARVIS 2.0 Reminder", message],
             check=False
         )
     except Exception:
@@ -183,7 +183,7 @@ def _schedule_windows(target_dt: datetime, task_name: str,
             ps_script = _scripts_dir() / f"{task_name}.ps1"
             ps_body = (
                 'Add-Type -AssemblyName System.Windows.Forms\n'
-                f"[System.Windows.Forms.MessageBox]::Show({_powershell_text(message)}, 'Assistant Worker Reminder')\n"
+                f"[System.Windows.Forms.MessageBox]::Show({_powershell_text(message)}, 'JARVIS 2.0 Reminder')\n"
             )
             if repeat == "none":
                 ps_body += "try { Remove-Item -Path $MyInvocation.MyCommand.Path -Force } catch {}\n"
@@ -200,7 +200,7 @@ def _schedule_windows(target_dt: datetime, task_name: str,
     xml_content = (
         '<?xml version="1.0" encoding="UTF-16"?>\n'
         '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
-        '  <RegistrationInfo><Description>Assistant Worker Reminder</Description></RegistrationInfo>\n'
+        '  <RegistrationInfo><Description>JARVIS 2.0 Reminder</Description></RegistrationInfo>\n'
         f'  <Triggers>{_windows_trigger(target_dt, repeat)}</Triggers>\n'
         '  <Actions><Exec>\n'
         f'    <Command>{escape(exec_cmd)}</Command>\n'

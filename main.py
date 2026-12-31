@@ -113,6 +113,7 @@ def _fetch_news_sync(*args, **kwargs):
     from actions.web_search import _news
     return _news(*args, **kwargs)
 from memory.config_manager     import (
+    get_keep_conversation_notes,
     get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
     get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
     get_wake_word_enabled, get_wake_threshold, save_wake_word_enabled, get_input_device, get_output_device,
@@ -391,7 +392,7 @@ def _load_system_prompt() -> str:
         return PROMPT_PATH.read_text(encoding="utf-8")
     except Exception:
         return (
-            "You are Assistant Worker, Surag's personal AI assistant. "
+            "You are Jarvis, a personal AI assistant. "
             "Be concise, direct, and always use the provided tools to complete tasks. "
             "Never simulate or guess results — always call the appropriate tool."
         )
@@ -470,7 +471,7 @@ TOOL_DECLARATIONS = [
         "name": "manage_monitor",
         "description": (
             "Add, remove, or list background monitoring topics. "
-            "Assistant Worker checks these topics once a day and alerts the user when there is a new development. "
+            "Jarvis checks these topics once a day and alerts the user when there is a new development. "
             "Use 'add' when the user says 'monitor X', 'track X', 'follow X'. "
             "Use 'remove' when the user says 'stop monitoring X'. "
             "Use 'list' when the user asks what is being monitored. "
@@ -496,7 +497,7 @@ TOOL_DECLARATIONS = [
         "description": (
             "Shuts down the assistant completely. "
             "Call this when the user expresses intent to end the conversation, "
-            "close the assistant, say goodbye, or stop Assistant Worker. "
+            "close the assistant, say goodbye, or stop Jarvis. "
             "The user can say this in ANY language."
         ),
         "parameters": {
@@ -657,7 +658,7 @@ class AssistantWorkerLive:
 
     def __init__(self, ui: AssistantWorkerUI):
         self.ui             = ui
-        self._asst_name     = "Assistant Worker"   # updated each session from config
+        self._asst_name     = "Jarvis"   # updated each session from config
         self.session              = None
         self.audio_in_queue       = None
         self.out_queue            = None
@@ -1287,11 +1288,11 @@ class AssistantWorkerLive:
         # Load customization from config
         try:
             _cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
-            self._asst_name = (_cfg.get("assistant_name") or "Assistant Worker").strip()
-            _user_name = (_cfg.get("user_name") or "Surag").strip()
+            self._asst_name = (_cfg.get("assistant_name") or "Jarvis").strip()
+            _user_name = (_cfg.get("user_name") or "").strip()
         except Exception:
-            self._asst_name = "Assistant Worker"
-            _user_name = "Surag"
+            self._asst_name = "Jarvis"
+            _user_name = ""
 
         memory     = load_memory()
         mem_str    = format_memory_for_prompt(memory)
@@ -2322,7 +2323,7 @@ class AssistantWorkerLive:
                 pass
 
             briefing_text = (
-                f"{time_greeting}{user_addr}. It is {time_str}. Assistant Worker is running in offline mode.{batt_msg} "
+                f"{time_greeting}{user_addr}. It is {time_str}. JARVIS 2.0 is running in offline mode.{batt_msg} "
                 f"Local speech and system controls are ready."
             )
             self.ui.write_log(f"{self._asst_name}: {briefing_text}")
@@ -2475,7 +2476,8 @@ class AssistantWorkerLive:
             if summary:
                 save_session_summary(summary, lang)
                 project = projects.current()
-                conversations.add(summary, project["name"] if project else "")
+                if get_keep_conversation_notes():
+                    conversations.add(summary, project["name"] if project else "")
         except ProviderError as e:
             print(f"[Memory] ⚠️ Session summary failed: {e}")
             if e.kind != "setup":  # offline mode or no key: there is simply no summary
@@ -3190,9 +3192,9 @@ def _show_fatal_error(msg: str) -> None:
         from core.paths import LOGS_DIR
         _app = QApplication.instance() or QApplication(sys.argv)
         box = QMessageBox()
-        box.setWindowTitle("Assistant Worker")
+        box.setWindowTitle("JARVIS 2.0")
         box.setIcon(QMessageBox.Icon.Critical)
-        box.setText("Assistant Worker encountered an error.\n\nA diagnostic log has been saved.")
+        box.setText("JARVIS 2.0 encountered an error.\n\nA diagnostic log has been saved.")
         log_file = LOGS_DIR / "assistant_worker.log"
         box.setInformativeText(f"Log location:\n{log_file}")
         box.exec()
@@ -3213,7 +3215,7 @@ if __name__ == "__main__":
     try:
         from core.app_logging import setup_logging
         _log = setup_logging()
-        _log.info("Assistant Worker starting (frozen=%s)", getattr(sys, "frozen", False))
+        _log.info("JARVIS 2.0 starting (frozen=%s)", getattr(sys, "frozen", False))
     except Exception as _le:
         logging.basicConfig(level=logging.INFO)
         _log = logging.getLogger(__name__)

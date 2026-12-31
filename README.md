@@ -1,6 +1,8 @@
-# Assistant Worker
+# JARVIS 2.0
 
-A Windows desktop assistant built with Python, PyQt6 and Gemini Live, with local
+<img src="docs/branding/jarvis2.png" alt="" width="96">
+
+JARVIS 2.0 (until 2.0.0: Assistant Worker) is a Windows desktop assistant built with Python, PyQt6 and Gemini Live, with local
 speech and deterministic desktop controls when offline. The desktop-agent
 migration adds structured screen context, explicit action verification and
 visible privacy controls while retaining the existing voice and tray facade.

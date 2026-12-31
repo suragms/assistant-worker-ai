@@ -42,7 +42,7 @@ class LiveBar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)  # it is never the active window
-        self.setWindowTitle("Assistant Worker live bar")
+        self.setWindowTitle("JARVIS 2.0 live bar")
         self.setStyleSheet(sheet())
         self._reasons = set()   # why it is on screen: user, visit, sharing, away, question
         self.small = False      # only the orb is wanted

@@ -68,8 +68,8 @@ def is_configured() -> bool:
 
 
 def get_assistant_name() -> str:
-    """Return the configured assistant name, or 'Assistant Worker' if not set."""
-    return load_api_keys().get("assistant_name", "Assistant Worker") or "Assistant Worker"
+    """Return the configured assistant name, or 'Jarvis' if not set."""
+    return load_api_keys().get("assistant_name", "Jarvis") or "Jarvis"
 
 
 def get_user_name() -> str:
@@ -79,7 +79,7 @@ def get_user_name() -> str:
 
 def save_assistant_config(assistant_name: str, user_name: str) -> None:
     """Persist assistant name and user name to config."""
-    _patch_config(assistant_name=assistant_name.strip() or "Assistant Worker",
+    _patch_config(assistant_name=assistant_name.strip() or "Jarvis",
                   user_name=user_name.strip())
 
 
@@ -433,3 +433,8 @@ def save_plugin_enabled(plugin_name: str, enabled: bool) -> None:
         plugins = data.get("plugins_enabled")
         data["plugins_enabled"] = {**(plugins if isinstance(plugins, dict) else {}), plugin_name: enabled}
     _change(change)
+
+
+def get_keep_conversation_notes() -> bool:
+    """Whether a short summary of each conversation is kept."""
+    return bool(load_api_keys().get("keep_conversation_notes", True))

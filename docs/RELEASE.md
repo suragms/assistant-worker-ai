@@ -36,6 +36,18 @@ By a person, on a clean Windows 11 PC, before publishing a non-beta release:
 - [ ] Upgrade from 1.0.0 keeps memory, settings and reminders
 - [ ] A day of use without a crash or a runaway process
 
+## Stable and experimental
+
+Stable means covered by automated tests on Windows. **Experimental** means it needs hardware, an
+account or another program that the tests replace with a stand-in: live voice, the wake word,
+screen and camera understanding, desktop and browser control of real applications, connected
+services and phone control. Every release before the checklist above is done by a person is a beta.
+
+## Feedback
+
+Problems go to [GitHub issues](https://github.com/suragms/assistant-worker-ai/issues/new/choose).
+Nothing is sent from the app by itself.
+
 ## Signing
 
 Releases are unsigned. Signing needs a code-signing certificate, kept as a GitHub Actions secret;

@@ -108,4 +108,81 @@ TEMPLATES = {
         "steps": [_step("research", "Research {topic}", action="start",
                         question="Compare {topic}: what it is, the main alternatives, strengths and limits")],
     },
+    "repository audit": {
+        "description": "Look over the current project: structure, problems, dependencies and missing tests",
+        "steps": [_step("coding", "Look over the project", action="inspect"),
+                  _step("coding", "Look for visible mistakes", action="scan"),
+                  _step("coding", "List what it depends on", action="dependencies"),
+                  _step("coding", "Find code no test names", action="test_gaps"),
+                  _step("write", "Write the audit", instruction=(
+                      "Write a repository audit: what works, what is missing and what to fix first. Say only what these show:\n{{s1}}\n{{s2}}\n{{s3}}\n{{s4}}"))],
+    },
+    "code review": {
+        "description": "Review the uncommitted changes of the current project",
+        "steps": [_step("coding", "Review the changes", action="review"),
+                  _step("write", "Write the review", instruction=(
+                      "List the findings, most serious first, each with where it is:\n{{s1}}"))],
+    },
+    "bug investigation": {
+        "description": "Read the latest errors and find the code behind them",
+        "steps": [_step("coding", "Read the latest errors", action="errors"),
+                  _step("coding", "Search for the cause", action="search", query="{topic}"),
+                  _step("write", "Say the likely cause", instruction=(
+                      "Give the likely cause, how sure you are and how to check it:\n{{s1}}\n{{s2}}"))],
+    },
+    "documentation generation": {
+        "description": "Draft documentation for the current project for you to check; writes no file",
+        "steps": [_step("coding", "Look over the project", action="inspect"),
+                  _step("write", "Draft the documentation", instruction=(
+                      "Draft a README: what it is, how to install, how to use. Mark as TODO what this does not show:\n{{s1}}"))],
+    },
+    "task organization": {
+        "description": "Reminders, tasks and deadlines put in order",
+        "steps": [_step("briefing", "Gather reminders, tasks and events"),
+                  _step("productivity", "Order what is waiting", action="priorities"),
+                  _step("write", "Write the list", instruction=(
+                      "Group into now, next and later, with why:\n{{s1}}\n{{s2}}"))],
+    },
+    "weekly planning": {
+        "description": "Goals, deadlines and events made into a plan for the week",
+        "steps": [_step("personal", "Read the week ahead", action="week"),
+                  _step("personal", "Read the goals", action="goals"),
+                  _step("write", "Write the plan", instruction=(
+                      "Make a plan for this week around the fixed dates, tied to the goals:\n{{s1}}\n{{s2}}"))],
+    },
+    "technical research": {
+        "description": "Research a technical question with sources; asks what",
+        "steps": [_step("research", "Research {topic}", action="start", question="{topic}: how it works, how to use it, limits")],
+    },
+    "documentation comparison": {
+        "description": "Compare what your documents say about two or more things; asks which",
+        "steps": [_step("documents", "Find and read about {topic}", action="ask",
+                        question="Compare what the documents say about {topic}: what agrees, differs and is missing")],
+    },
+    "research report generation": {
+        "description": "Research a topic and write it up with its sources; asks what",
+        "steps": [_step("research", "Research {topic}", action="start", question="{topic}"),
+                  _step("write", "Write the report", instruction=(
+                      "Write a report with a summary, findings and the sources given. Add no source of your own:\n{{s1}}"))],
+    },
+    "job description analysis": {
+        "description": "What a job asks for, compared with your confirmed skills",
+        "steps": [_step("personal", "Compare the job with your confirmed skills", action="compare_job", file="{file}")],
+    },
+    "professional email drafting": {
+        "description": "A draft email for you to check; nothing is sent",
+        "steps": [_step("write", "Draft the email", instruction=(
+                      "Write a short professional email marked DRAFT about: {topic}. Make no promises that are not in that description."))],
+    },
+    "meeting summaries": {
+        "description": "Decisions and actions from a meeting note; asks which file",
+        "steps": [_step("documents", "Read the meeting note", action="meeting", file="{file}")],
+    },
+    "application preparation": {
+        "description": "Checklist and draft cover letter from a job description and your profile",
+        "steps": [_step("personal", "Compare the job with your confirmed skills", action="compare_job", file="{file}"),
+                  _step("personal", "Read what is confirmed about you", action="profile"),
+                  _step("write", "Prepare the application", instruction=(
+                      "Give a checklist, then a draft cover letter marked DRAFT using only confirmed facts. Nothing is sent:\n{{s1}}\n{{s2}}"))],
+    },
 }

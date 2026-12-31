@@ -91,7 +91,7 @@ def _read_full_config() -> dict:
 
 # Single source of truth for the release name — the window title, the header
 # badge and the readme must never disagree again.
-APP_VERSION  = "Assistant Worker"
+APP_VERSION  = "JARVIS 2.0"
 APP_PROTOCOL = APP_VERSION.split()[-1]
 
 _DEFAULT_W, _DEFAULT_H = 980, 700
@@ -1017,7 +1017,7 @@ class AssistantWorkerWindow(QMainWindow):
 
         # Load customization from config
         _cfg = _read_full_config()
-        self._assistant_name: str = (_cfg.get("assistant_name") or "Assistant Worker").strip()
+        self._assistant_name: str = (_cfg.get("assistant_name") or "Jarvis").strip()
 
         # Apply the saved UI colour BEFORE panels/stylesheets are built
         _ui_color = (_cfg.get("ui_color") or "").strip()
@@ -1326,8 +1326,8 @@ class AssistantWorkerWindow(QMainWindow):
             self.hide()
             if hasattr(self, "_tray") and self._tray and self._tray.isVisible():
                 self._tray.showMessage(
-                    "Assistant Worker",
-                    "Assistant Worker is running in the background.",
+                    "JARVIS 2.0",
+                    "JARVIS 2.0 is running in the background.",
                     QSystemTrayIcon.MessageIcon.Information,
                     2000,
                 )
@@ -1663,12 +1663,12 @@ class AssistantWorkerWindow(QMainWindow):
             # ── Windows ───────────────────────────────────────────────────────
             if _os == "Windows":
                 from core.windows_startup import make_shortcut
-                make_shortcut(desktop / "Assistant Worker.lnk")
+                make_shortcut(desktop / "JARVIS 2.0.lnk")
                 (desktop / "J.A.R.V.I.S.lnk").unlink(missing_ok=True)  # from an earlier version
 
             # ── macOS — proper .app bundle (no Terminal window) ───────────────
             elif _os == "Darwin":
-                app     = desktop / "Assistant Worker.app"
+                app     = desktop / "JARVIS 2.0.app"
                 legacy_app = desktop / "J.A.R.V.I.S.app"
                 if legacy_app.exists():
                     try: import shutil; shutil.rmtree(legacy_app)
@@ -1680,7 +1680,7 @@ class AssistantWorkerWindow(QMainWindow):
 
                 # Launcher executable (bash — runs as background process,
                 # macOS does NOT open Terminal for executables inside .app bundles)
-                launcher = mac_dir / "Assistant Worker"
+                launcher = mac_dir / "JARVIS 2.0"
                 launcher.write_text(
                     "#!/usr/bin/env bash\n"
                     f'cd "{script.parent}"\n'
@@ -1695,10 +1695,10 @@ class AssistantWorkerWindow(QMainWindow):
                     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
                     '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
                     '<plist version="1.0"><dict>\n'
-                    '  <key>CFBundleExecutable</key><string>Assistant Worker</string>\n'
+                    '  <key>CFBundleExecutable</key><string>JARVIS 2.0</string>\n'
                     '  <key>CFBundleIdentifier</key>'
                     '<string>com.assistantworker.assistant</string>\n'
-                    '  <key>CFBundleName</key><string>Assistant Worker</string>\n'
+                    '  <key>CFBundleName</key><string>JARVIS 2.0</string>\n'
                     '  <key>CFBundlePackageType</key><string>APPL</string>\n'
                     '  <key>CFBundleVersion</key><string>1.0</string>\n'
                     '</dict></plist>\n'
@@ -1737,10 +1737,10 @@ class AssistantWorkerWindow(QMainWindow):
 
                 icon_line = f"Icon={png_path}\n" if png_path.exists() else ""
                 (desktop / "J.A.R.V.I.S.desktop").unlink(missing_ok=True)  # from an earlier version
-                desk = desktop / "Assistant Worker.desktop"
+                desk = desktop / "JARVIS 2.0.desktop"
                 desk.write_text(
                     "[Desktop Entry]\n"
-                    "Name=Assistant Worker\n"
+                    "Name=JARVIS 2.0\n"
                     f"Exec={python} {script}\n"
                     f"Path={script.parent}\n"
                     "Type=Application\n"
@@ -2674,7 +2674,7 @@ class AssistantWorkerWindow(QMainWindow):
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
                            voice: str = ""):
         """Update all name/theme-dependent UI elements and persist to config."""
-        self._assistant_name = name.strip() or "Assistant Worker"
+        self._assistant_name = name.strip() or "Jarvis"
         self._show_names(user_name.strip())
 
         color_changed = False
@@ -3002,7 +3002,7 @@ class AssistantWorkerWindow(QMainWindow):
         here = config.get("voice_mode") == "offline" or uses_other_provider()  # speech is recognised on this PC
         self._apply_mode("OFFLINE" if here else "CONNECTING")
         self._apply_state("READY" if here else "THINKING")
-        self._assistant_name = config.get("assistant_name") or "Assistant Worker"
+        self._assistant_name = config.get("assistant_name") or "Jarvis"
         self._show_names(_saved_user_name())
         self._status_label.hide()
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
@@ -3011,6 +3011,13 @@ class AssistantWorkerWindow(QMainWindow):
             self._open_offline_models().closed.connect(self._stage.open)
         else:
             self._stage.open()
+        if not config.get("onboarded"):
+            self._open_setup_guide()
+
+    def _open_setup_guide(self):
+        from widgets.setup_guide import SetupGuide
+        SetupGuide(self, open_provider=self._open_provider, open_screen=self._agent_controls.settings,
+                   open_audio=self._open_audio_devices).show()
 
     def _speech_model_is_missing(self) -> bool:
         from core.offline_fallback import ModelManager

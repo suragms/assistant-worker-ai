@@ -1,17 +1,19 @@
 """Everything kept about the user, in one place: a readable copy, an encrypted backup, and removal.
 
-API keys, account sign-ins and settings are not part of it, and no file in the user's own folders
-is touched.
+API keys and account sign-ins are never part of it; other settings are. No file in the user's own
+folders is touched.
 """
 from __future__ import annotations
 
 import base64
 import importlib
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
 from core import planner, safe_store, secret_store
+from core.paths import CONFIG_FILE
 
 # name in a copy or backup -> (module, attribute holding the file)
 STORES = {
@@ -41,6 +43,16 @@ MAX_BACKUP = 100 * 1024 * 1024
 BACKUP_SUFFIX = ".awbackup"
 
 
+SETTINGS = CONFIG_FILE
+_SECRET = re.compile(r"key|token|secret|passw|credential|pin$", re.IGNORECASE)
+
+
+def _preferences() -> dict:
+    """The settings that are safe to copy: nothing whose name says it is a secret."""
+    config = safe_store.read_json(SETTINGS, {})
+    return {k: v for k, v in config.items() if not _SECRET.search(k)}
+
+
 class DataError(ValueError):
     """A sentence for the user."""
 
@@ -63,6 +75,8 @@ def _collect() -> dict:
                 continue
             except ValueError:
                 raise DataError(f"{path.name} is damaged, so no copy was made.") from None
+        if preferences := _preferences():
+            out["preferences"] = preferences
     return out
 
 
@@ -110,7 +124,7 @@ def read_backup(path) -> dict:
             raise ValueError
     except (ValueError, KeyError, TypeError, AttributeError):
         raise DataError("The backup cannot be read: it is damaged, or was made by another Windows user.") from None
-    return {name: value for name, value in data.items() if name in STORES}
+    return {name: value for name, value in data.items() if name in STORES or name == "preferences"}
 
 
 def restore(data: dict) -> str:
@@ -120,6 +134,10 @@ def restore(data: dict) -> str:
         where = places()
         _cancel_reminders()
         for name, value in data.items():
+            if name == "preferences":  # merged: keys saved now stay, and none can arrive from a file
+                safe = {k: v for k, v in value.items() if not _SECRET.search(k)}
+                safe_store.update_json(SETTINGS, lambda config: config.update(safe))
+                continue
             if name == "planner":  # their system jobs are gone: listing them would promise an alert
                 value = {**value, "reminders": []}
             safe_store.write_json(where[name], value)

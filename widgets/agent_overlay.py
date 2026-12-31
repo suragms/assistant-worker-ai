@@ -77,7 +77,7 @@ class AgentOverlay(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setWindowTitle("Assistant Worker Agent Overlay")
+        self.setWindowTitle("JARVIS 2.0 Agent Overlay")
 
         self._drag_pos: Optional[QPoint] = None
         self._on_pause: Optional[Callable[[], None]] = None

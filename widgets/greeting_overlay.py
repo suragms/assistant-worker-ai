@@ -1,6 +1,6 @@
 """
 Greeting Overlay - Displays startup greeting message
-Shows "Welcome to Assistant Worker" with smooth fade animation using label opacity (not window opacity,
+Shows "Welcome to JARVIS 2.0" with smooth fade animation using label opacity (not window opacity,
 which only works on top-level windows).
 """
 
@@ -19,7 +19,7 @@ class GreetingOverlay(QWidget):
 
     finished = pyqtSignal()
 
-    def __init__(self, greeting_text: str = "Welcome to Assistant Worker", parent=None):
+    def __init__(self, greeting_text: str = "Welcome to JARVIS 2.0", parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         # Semi-transparent dark background for the overlay

@@ -1,11 +1,27 @@
 # Changelog
 
-All notable changes to Assistant Worker will be documented in this file.
+All notable changes to JARVIS 2.0 (called Assistant Worker until 2.0.0) will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [2.0.0-beta.1] - 2026-12-31
+
+### Changed (Phase 12)
+- The product is called JARVIS 2.0, with a new icon. The data folder, program file and installer
+  identity are unchanged, so upgrading keeps everything. A name you gave the assistant stays.
+
+### Added (Phase 12)
+- Check for updates on the About page: only when pressed, checksum verified, data backed up first
+- Backups can be previewed before restoring, are read back after writing, include settings without
+  keys, and can be scheduled daily or weekly
+- Retry a failed or stopped task, save its report, and see how earlier tasks ended
+- Privacy page: what is on and kept, permission history, conversation notes on or off
+- Setup guide on first start, and any time from Settings
+- Workflows for repository audit, code review, bug investigation, documentation, planning,
+  research, job analysis, email drafting, meetings and applications
 
 ## [1.2.0-beta.1] - 2026-12-28
 
