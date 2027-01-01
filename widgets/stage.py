@@ -63,6 +63,7 @@ class Stage(QWidget):
         self.task = Words(self)
         self.task.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)  # it has a tooltip
         self.ideas = []
+        self._offered: list = []
         self.pause = IconButton("pause", "Pause", size=34, parent=self)
         self.stop = IconButton("stop", "Stop", size=34, kind="danger", parent=self)
         self.name = ""
@@ -93,7 +94,8 @@ class Stage(QWidget):
         ideas = [("What's my day?", "What's my day?", True), ("Remind me to…", "Remind me to ", False),
                  ("Open an app…", "Open ", False)]
         ideas += [(f"Run {name}", f"Run routine {name}", True) for name in sorted(routines.load())[:1]]
-        if [idea.text() for idea in self.ideas] != [text for text, _, _ in ideas]:
+        if self._offered != (offered := [text for text, _, _ in ideas]):
+            self._offered = offered
             for idea in self.ideas:
                 idea.hide()
                 idea.deleteLater()

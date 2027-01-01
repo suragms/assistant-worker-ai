@@ -37,7 +37,15 @@ that is set up once; **Test connection** checks a key before you save it.
 
 Conversation by text or voice, a planner with reminders, memory you can read and wipe, work on code
 and documents, web research, background plans, saved workflows, connected services, and control from
-your phone. The **Workspace** (Ctrl+Shift+W) shows your day, services, running work and system health.
+your phone. The sidebar pages (called **Workspace** below, also a window of their own with Ctrl+Shift+W) show your day, services, running work and system health.
+
+## Finding your way, and Malayalam
+The sidebar holds the 14 places; the ☰ button folds it to icons. The search box in the top bar finds
+places and actions. **English | മലയാളം** in the top bar switches the interface at once; the choice is
+kept. Settings → Language also sets the language of replies, of what you speak and of the spoken
+voice, each on its own. Without an AI provider, only a fixed set of Malayalam commands is understood,
+such as "ഡൗൺലോഡ്സ് തുറക്കൂ". Offline voice recognition needs Whisper for Malayalam. Read permission
+questions carefully: some details in them stay in English.
 
 ## Voice
 

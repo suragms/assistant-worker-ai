@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from core.providers import history
 from memory import commands, memory_manager
+from widgets import localize
 from widgets.icons import IconButton
 from widgets.sheet import Sheet
 from widgets.ui_kit import label, push
@@ -230,7 +231,7 @@ class MemorySheet(Sheet):
         if not self._calm.isActive():
             self.clear.hide()  # one question at a time, and room for it
             self.wipe.setText("Yes, forget everything")
-            self.wipe.setAccessibleName(self.wipe.text())
+            self.wipe.setAccessibleName(localize.source(self.wipe))
             self._calm.start(10_000)
             self._say("Every fact, my notes on past sessions and the last conversation will be removed. "
                       "This cannot be undone.")
@@ -249,5 +250,5 @@ class MemorySheet(Sheet):
         self._calm.stop()
         self.clear.show()
         self.wipe.setText("Forget everything")
-        self.wipe.setAccessibleName(self.wipe.text())
+        self.wipe.setAccessibleName(localize.source(self.wipe))
         self._say("")

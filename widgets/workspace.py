@@ -13,9 +13,11 @@ from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, 
                              QPlainTextEdit, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from core import confirm, jobs, notifications, update, version
+from core import i18n
+from widgets import localize
 from theme import C
 from widgets import workspace_accounts
-from widgets.ui_kit import Dialog, Switch, card, label, push, readable, row, sheet
+from widgets.ui_kit import Dropdown, Dialog, Switch, card, label, push, readable, row, sheet
 
 
 def _extra_sheet() -> str:
@@ -45,6 +47,7 @@ def _items(widget: QListWidget, entries: list, empty: str) -> None:
         widget.addItem(item)
         if key and key == chosen:
             widget.setCurrentItem(item)
+    localize.refresh_soon(widget)
 
 
 def _chosen(widget: QListWidget) -> str:
@@ -267,13 +270,13 @@ class Activity(Page):
             self._left = left
             _items(self.left, [(r["id"], f"{r['when']}  {r['goal']} — {r['done']} of {r['steps']} steps done")
                                for r in left], "Nothing is left unfinished.")
-        _items(self.past, [(e["id"], f"{e['finished'][:16].replace('T', ' ')}  {e['title']} — {e['state']}"
+        _items(self.past, [(e["id"], f"{e['finished'][:16].replace('T', ' ')}  {e['title']} — {i18n.tr(e['state'])}"
                             + (f": {e['error']}" if e["error"] else ""))
                            for e in reversed(jobs.get_manager().history()[-50:])], "Nothing has finished yet.")
         state = [(j.id, j.state, len(j.steps)) for j in found]
         if state != self._drawn:  # redrawing every second would move the reader around
             self._drawn = state
-            _items(self.list, [(j.id, f"{j.title} — {j.state}" + (f": {j.steps[-1][1]}" if j.steps and j.state == "running"
+            _items(self.list, [(j.id, f"{j.title} — {i18n.tr(j.state)}" + (f": {j.steps[-1][1]}" if j.steps and j.state == "running"
                                                                   else "")) for j in found],
                    "Nothing has run since the app started.")
             self.show_job()
@@ -371,16 +374,16 @@ class Intelligence(Page):
         from memory import memory_manager
         from memory.config_manager import load_api_keys
         state = {"pending": "waiting for you", "approved": "in use", "rejected": "rejected"}
-        _items(self.wishes, [(p["id"], f"{p['text']} — {state[p['status']]}" +
-                              (f", asked {p['times']} times" if p["times"] > 1 else ""))
+        _items(self.wishes, [(p["id"], f"{p['text']} — {i18n.tr(state[p['status']])}" +
+                              (i18n.tr(", asked {times} times", times=p["times"]) if p["times"] > 1 else ""))
                              for p in reversed(feedback.preferences())], "No preference has been suggested.")
         _items(self.said, [(f["id"], f"{f['at'][:10]}  {f['kind']}: {f['text']}") for f in feedback.history()[:20]],
                "No feedback yet.")
         ended = feedback.outcomes()
         working = {step["agent"] for job in jobs.get_manager().running() for step in job.data.get("steps", [])
                    if step["status"] == "running"}
-        _items(self.agents, [(a.name, f"{a.name}{' (working now)' if a.name in working else ''}: {a.does}" + (
-            f" — {ended[a.name]['done']} done, {ended[a.name]['failed']} failed" if a.name in ended else ""))
+        _items(self.agents, [(a.name, f"{a.name}{i18n.tr(' (working now)') if a.name in working else ''}: {i18n.tr(a.does)}" + (
+            " — " + i18n.tr("{done} done, {failed} failed", **ended[a.name]) if a.name in ended else ""))
             for a in registry.AGENTS.values()], "")
         _items(self.alerts, [(n["at"], f"{n['at'][5:16].replace('T', ' ')}  {n['title']}: {n['text']}")
                              for n in reversed(notifications.history()[-20:])], "Nothing has been said yet.")
@@ -661,9 +664,9 @@ class Workflows(Page):
         from actions.workflows import _when
         from core.workflows import store
         from core.workflows.templates import TEMPLATES
-        _items(self.list, [(w["name"], f"{w['name']} — {_when(w)}") for w in store.all_workflows()],
+        _items(self.list, [(w["name"], f"{w['name']} — {i18n.tr(_when(w))}") for w in store.all_workflows()],
                "None saved. Add a ready-made one below.")
-        _items(self.templates, [(n, f"{n} — {t['description']}") for n, t in TEMPLATES.items()], "")
+        _items(self.templates, [(n, f"{n} — {i18n.tr(t['description'])}") for n, t in TEMPLATES.items()], "")
 
     def show_one(self):
         from actions.workflows import handle
@@ -727,7 +730,7 @@ class Team(Page):
 
     def refresh(self):
         from core.agents import registry
-        _items(self.list, [(a.name, f"{a.name} — {a.does}") for a in registry.AGENTS.values()], "")
+        _items(self.list, [(a.name, f"{a.name} — {i18n.tr(a.does)}") for a in registry.AGENTS.values()], "")
 
     def show_one(self):
         from core.agents import registry
@@ -836,7 +839,7 @@ class Privacy(Page):
         self.box.addWidget(frame)
         frame, box = card("Backups", "Encrypted for your Windows account, with your settings but never your keys. "
                                      "A scheduled one is made while the app is open; the last seven are kept.")
-        self.every = QComboBox()
+        self.every = Dropdown()
         self.every.setAccessibleName("Scheduled backup")
         self.every.addItems(list(backups.EVERY))
         self.every.currentTextChanged.connect(lambda value: self.do(lambda: backups.set_every(value) or ""))
@@ -978,6 +981,11 @@ class About(Page):
 class Settings(Page):
     name = "Settings"
 
+    def only(self, title: str) -> None:
+        """Show one of the cards, for a screen that is about that alone."""
+        for name, frame in self.cards.items():
+            frame.setVisible(name == title)
+
     CHOICES = (
         ("voice_barge_in", "Stop talking when I speak",
          "Interrupt the spoken answer by talking. Works best with headphones or a quiet room."),
@@ -988,6 +996,7 @@ class Settings(Page):
 
     def build(self):
         frame, box = card("Assistant")
+        self.cards = {"Assistant": frame}
         self.switches = {}
         for key, title, hint in self.CHOICES:
             switch = Switch(title, hint)
@@ -996,6 +1005,7 @@ class Settings(Page):
             self.switches[key] = switch
         self.box.addWidget(frame)
         frame, box = card("Notifications", "Shown on screen. They never do anything by themselves.")
+        self.cards["Notifications"] = frame
         self.notify = Switch("Show notifications", "Events about to start, tasks due and work that failed.")
         self.notify.toggled.connect(lambda on: self.do(lambda: (notifications.configure(enabled=on), "")[1]))
         box.addWidget(self.notify)
@@ -1014,9 +1024,11 @@ class Settings(Page):
         box.addLayout(row(self.quiet_start, self.quiet_end, push("Save quiet hours", self.save_quiet)))
         self.box.addWidget(frame)
         frame, box = card("AI provider", "Which service answers, its model and key.")
+        self.cards["AI provider"] = frame
         self.buttons(box, push("Choose AI provider", self.workspace.open_provider, "primary"))
         self.box.addWidget(frame)
         frame, box = card("Setup guide", "The first-start steps, any time.")
+        self.cards["Setup guide"] = frame
         self.buttons(box, push("Open the setup guide", self.workspace.open_guide))
         self.box.addWidget(frame)
 

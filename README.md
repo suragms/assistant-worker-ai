@@ -39,7 +39,8 @@ for what is done, what is not and what has not been tried, and the
 - Short-lived Downloads / newest PDF context, compact action history and optional
   temporary target highlights.
 - Verified key presses, shortcuts, double/right clicks, copy and paste.
-- A **Workspace** window (header button or Ctrl+Shift+W) for your day, connected services,
+- One window with a sidebar, in English or Malayalam. The Workspace areas (also a separate window with
+  Ctrl+Shift+W) cover your day, connected services,
   background work, research, code, documents, workflows, memory, permissions and settings.
 - Optional [connected services](docs/INTEGRATIONS.md): Gmail, Google Calendar and Drive,
   Outlook mail and calendar, GitHub, Slack and Notion, each off, read only, or read and

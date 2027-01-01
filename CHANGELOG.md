@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- New interface: one window with a collapsible sidebar, a top bar, a home dashboard and redesigned
+  conversation, voice and settings pages. The Workspace areas are pages in it. New colours and icons.
+
+### Added
+- Malayalam interface with instant switching, and the Noto Sans Malayalam font
+- Language choices for replies, speech input and speech output
+- A set of Malayalam commands that work without an AI provider
+
+### Fixed
+- The planner window could crash the app after it was closed and a task then changed
+
 ## [2.0.0-beta.1] - 2026-12-31
 
 ### Changed (Phase 12)

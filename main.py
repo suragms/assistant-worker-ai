@@ -75,6 +75,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from core import i18n, languages, ml_commands
 from core.runtime_environment import configure_native_threads
 configure_native_threads()
 
@@ -712,6 +713,7 @@ class AssistantWorkerLive:
         self.ui.on_remote_clicked = self._make_remote_key
         self.ui.on_interrupt      = self.interrupt
         self.ui.on_voice_change   = self._on_voice_change     # voice picker → rebuild session
+        self.ui.on_language_change = lambda: self.request_reconnect(reason="language")
         self.ui.on_audio_device_change = self._on_audio_device_change
         self.ui.on_volume_change  = self._on_volume_change    # volume slider → scale PCM output
         self._offline_mgr         = OfflineFallbackManager()
@@ -1032,14 +1034,16 @@ class AssistantWorkerLive:
     def _on_text_command(self, text: str):
         if self._stopped.is_set():
             return
-        if self._agent_control_command(text):
+        # The local matchers know English; the AI below still gets the words as they were said.
+        command = ml_commands.to_english(text) or text
+        if self._agent_control_command(command):
             return
         from core.agent_runtime import get_runtime
         get_runtime().begin_request()
-        local_reply = get_runtime().local_text(text)
+        local_reply = get_runtime().local_text(command)
         if local_reply:
-            self.ui.write_log(f"{self._asst_name}: {local_reply}")
-            self.ui.set_transcript(f"{self._asst_name}: {local_reply}")
+            self.ui.write_log(f"{self._asst_name}: {i18n.translate(local_reply)}")
+            self.ui.set_transcript(f"{self._asst_name}: {i18n.translate(local_reply)}")
             if self._offline_active:
                 self._offline_voice.speak(local_reply, int(self._target_volume * 100))
             return
@@ -1056,10 +1060,10 @@ class AssistantWorkerLive:
         if not self._loop or not self.session or getattr(self, "_offline_active", False):
             # Process via safe offline fallback manager
             if hasattr(self, "_offline_mgr"):
-                resp, action = self._offline_mgr.handle_local_intent(text)
+                resp, action = self._offline_mgr.handle_local_intent(command)
                 if resp:
-                    self.ui.write_log(f"{self._asst_name}: {resp}")
-                    self.ui.set_transcript(f"{self._asst_name}: {resp}")
+                    self.ui.write_log(f"{self._asst_name}: {i18n.translate(resp)}")
+                    self.ui.set_transcript(f"{self._asst_name}: {i18n.translate(resp)}")
                     vol = int(getattr(self, "_target_volume", 1.0) * 100)
                     self._offline_voice.speak(resp, vol)
                     return
@@ -1352,6 +1356,7 @@ class AssistantWorkerLive:
         if going_on:
             parts.append(going_on)
         parts.append(sys_prompt)
+        parts.append(languages.directive())  # last, so it is not lost among the rest
 
         cfg = dict(
             response_modalities=["AUDIO"],

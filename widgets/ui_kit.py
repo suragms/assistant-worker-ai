@@ -6,10 +6,12 @@ import unicodedata
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStylePainter
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout,
     QWidget)
 
+from core import i18n
 from theme import C, own_title_bar, qcol
 from widgets import motion
 
@@ -199,14 +201,33 @@ def row(*widgets, stretch_first=False):
     return layout
 
 
+class _Translated(QStyledItemDelegate):
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.text = i18n.translate(option.text)
+
+
 class Dropdown(QComboBox):
-    """A combo box with a drawn arrow. Scrolling past it never changes the choice."""
+    """A combo box with a drawn arrow. Scrolling past it never changes the choice.
+
+    Its items stay in English, which is what code saves and compares; the translation is only drawn.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setItemDelegate(_Translated(self))
 
     def wheelEvent(self, event):
         event.ignore()
 
     def paintEvent(self, event):
-        super().paintEvent(event)
+        closed = QStylePainter(self)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        option.currentText = i18n.translate(option.currentText)
+        closed.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        closed.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
+        closed.end()
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -275,7 +296,7 @@ class Switch(QCheckBox):
         width = max(40, width - 60)
         flags = int(Qt.TextFlag.TextWordWrap)
         tall = QFontMetrics(title).boundingRect(0, 0, width, 1000, flags, self.text()).height()
-        low = QFontMetrics(hint).boundingRect(0, 0, width, 1000, flags, self.hint).height() if self.hint else 0
+        low = QFontMetrics(hint).boundingRect(0, 0, width, 1000, flags, i18n.tr(self.hint)).height() if self.hint else 0
         return tall, low
 
     def hasHeightForWidth(self):
@@ -307,7 +328,7 @@ class Switch(QCheckBox):
             if self.hint:
                 painter.setFont(hint)
                 painter.setPen(QColor(C.TEXT_DIM))
-                painter.drawText(QRectF(0, top + tall + 2, width, low + 1), wrap, self.hint)
+                painter.drawText(QRectF(0, top + tall + 2, width, low + 1), wrap, i18n.tr(self.hint))
             track = QRectF(self.width() - 42, self.height() / 2 - 11, 38, 22)
             if self.hasFocus():
                 painter.setPen(QPen(QColor(C.PRI), 1.5))

@@ -159,11 +159,131 @@ def _check(painter):
     _line(painter, (5.5, 12.5), (10, 17), (18.5, 7.5))
 
 
+def _home(painter):
+    _line(painter, (3.5, 11), (12, 4), (20.5, 11))
+    _line(painter, (6, 10), (6, 20), (18, 20), (18, 10))
+    _line(painter, (10, 20), (10, 14), (14, 14), (14, 20))
+
+
+def _chat(painter):
+    painter.drawRoundedRect(QRectF(3.5, 4.5, 17, 12.5), 4, 4)
+    _line(painter, (8, 17), (6.5, 20.5), (12, 17))
+
+
+def _agents(painter):
+    painter.drawEllipse(QPointF(12, 6), 2.6, 2.6)
+    painter.drawEllipse(QPointF(5.5, 17), 2.6, 2.6)
+    painter.drawEllipse(QPointF(18.5, 17), 2.6, 2.6)
+    _line(painter, (10.6, 8.4), (6.9, 14.6))
+    _line(painter, (13.4, 8.4), (17.1, 14.6))
+    _line(painter, (8.4, 17), (15.6, 17))
+
+
+def _tasks(painter):
+    painter.drawRoundedRect(QRectF(4, 4, 16, 16), 3, 3)
+    _line(painter, (8, 12), (11, 15), (16, 9))
+
+
+def _project(painter):
+    for x, top in ((6, 13), (12, 8), (18, 4.5)):
+        _line(painter, (x, 20), (x, top))
+
+
+def _code(painter):
+    _line(painter, (8.5, 7), (3.5, 12), (8.5, 17))
+    _line(painter, (15.5, 7), (20.5, 12), (15.5, 17))
+    _line(painter, (13.5, 5), (10.5, 19))
+
+
+def _search(painter):
+    painter.drawEllipse(QPointF(10.5, 10.5), 6, 6)
+    _line(painter, (15, 15), (20, 20))
+
+
+def _book(painter):
+    painter.drawRoundedRect(QRectF(5, 3.5, 14, 17), 2, 2)
+    _line(painter, (9, 3.5), (9, 20.5))
+    _line(painter, (12, 8), (16, 8))
+
+
+def _automation(painter):
+    path = QPainterPath(QPointF(13, 3))
+    for x, y in ((6, 13.5), (11, 13.5), (10, 21), (18, 10), (12.5, 10)):
+        path.lineTo(x, y)
+    path.closeSubpath()
+    painter.drawPath(path)
+
+
+def _plug(painter):
+    _line(painter, (9, 3.5), (9, 8))
+    _line(painter, (15, 3.5), (15, 8))
+    painter.drawRoundedRect(QRectF(6, 8, 12, 7), 3, 3)
+    _line(painter, (12, 15), (12, 20.5))
+
+
+def _pulse(painter):
+    _line(painter, (3, 12), (7, 12), (10, 5), (14, 19), (17, 12), (21, 12))
+
+
+def _bell(painter):
+    path = QPainterPath(QPointF(5, 17))
+    path.cubicTo(7.5, 14, 6, 5, 12, 5)
+    path.cubicTo(18, 5, 16.5, 14, 19, 17)
+    path.closeSubpath()
+    painter.drawPath(path)
+    _line(painter, (10.5, 20), (13.5, 20))
+
+
+def _sun(painter):
+    painter.drawEllipse(QPointF(12, 12), 4, 4)
+    for a, b in (((12, 3), (12, 5)), ((12, 19), (12, 21)), ((3, 12), (5, 12)), ((19, 12), (21, 12)),
+                 ((5.6, 5.6), (7, 7)), ((17, 17), (18.4, 18.4)), ((18.4, 5.6), (17, 7)), ((7, 17), (5.6, 18.4))):
+        _line(painter, a, b)
+
+
+def _moon(painter):
+    path = QPainterPath(QPointF(19, 14.5))
+    path.cubicTo(13, 17, 7, 11, 9.5, 5)
+    path.cubicTo(3, 7.5, 3.5, 18, 12, 19.5)
+    path.cubicTo(15.5, 20, 18, 18, 19, 14.5)
+    painter.drawPath(path)
+
+
+def _menu(painter):
+    for y in (7, 12, 17):
+        _line(painter, (4.5, y), (19.5, y))
+
+
+def _copy(painter):
+    painter.drawRoundedRect(QRectF(8.5, 8.5, 11, 11), 2, 2)
+    _line(painter, (15.5, 5), (5, 5), (5, 15.5))
+
+
+def _refresh(painter):
+    painter.drawArc(QRectF(5, 5, 14, 14), 40 * 16, 290 * 16)
+    _line(painter, (17.5, 3.5), (17.5, 8), (13, 8))
+
+
+def _trash(painter):
+    _line(painter, (5, 7), (19, 7))
+    _line(painter, (9.5, 7), (9.5, 4.5), (14.5, 4.5), (14.5, 7))
+    _line(painter, (7, 7), (8, 20), (16, 20), (17, 7))
+
+
+def _history(painter):
+    painter.drawEllipse(QPointF(12, 12), 8, 8)
+    _line(painter, (12, 7.5), (12, 12), (15.5, 14))
+
+
 _DRAWINGS = {
     "mic": _mic, "mic_off": _mic_off, "screen": _screen, "screen_on": _screen_on, "keyboard": _keyboard,
     "pause": _pause, "play": _play, "stop": _stop, "close": _close, "send": _send, "attach": _attach,
     "float": _float, "window": _window, "sliders": _sliders, "tick_list": _tick_list, "bookmark": _bookmark,
     "voice": _voice, "collapse": _collapse, "check": _check,
+    "home": _home, "chat": _chat, "agents": _agents, "tasks": _tasks, "project": _project, "code": _code,
+    "search": _search, "book": _book, "automation": _automation, "plug": _plug, "pulse": _pulse, "bell": _bell,
+    "sun": _sun, "moon": _moon, "menu": _menu, "copy": _copy, "refresh": _refresh, "trash": _trash,
+    "history": _history,
 }
 NAMES = tuple(_DRAWINGS)
 

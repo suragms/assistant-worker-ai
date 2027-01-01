@@ -53,6 +53,7 @@ def settings(tmp_path, monkeypatch):
 
 @pytest.fixture
 def window(settings, ui, app):
+    ui._win.show_page("assistant")
     ui._win.show()
     app.processEvents()
     return ui._win

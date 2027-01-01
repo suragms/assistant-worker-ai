@@ -7,6 +7,7 @@ from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QTextLayout, QTextOption
 from PyQt6.QtWidgets import QWidget
 
+from core import i18n
 from theme import C, TEXT_FONT
 
 
@@ -19,6 +20,7 @@ class Words(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._parts, self._most, self._presence = (), 3, 1.0
         self._laid_out, self._wide = (None, []), None
+        self._language = i18n.language()
 
     def show_parts(self, *parts, most=3):
         """Each part is (text, palette colour, bold). Only the last `most` lines are shown."""
@@ -38,6 +40,8 @@ class Words(QWidget):
 
     def _lines(self, width):
         """[(layout, line number, colour, height)] that fit the width."""
+        if self._language != i18n.language():
+            self._language, self._wide, self._laid_out = i18n.language(), None, (None, [])
         if self._laid_out[0] == width:
             return self._laid_out[1]
         found = []
@@ -46,7 +50,7 @@ class Words(QWidget):
         for text, colour, bold in self._parts:
             font = QFont(self._font)
             font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
-            layout = QTextLayout(text.replace("\n", "\u2028"), font)
+            layout = QTextLayout(i18n.translate(text).replace("\n", "\u2028"), font)
             layout.setTextOption(option)
             tall = QFontMetricsF(font).height() * 1.12
             layout.beginLayout()
@@ -60,6 +64,8 @@ class Words(QWidget):
 
     def wide(self):
         """Width of the longest line when nothing wraps."""
+        if self._language != i18n.language():
+            self._language, self._wide, self._laid_out = i18n.language(), None, (None, [])
         if self._wide is None:
             self._wide = ceil(max((layout.lineAt(number).naturalTextWidth()
                                    for layout, number, _, _ in self._lines(9999)), default=0)) + 1

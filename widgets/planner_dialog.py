@@ -1,6 +1,8 @@
 """Tasks, reminders and notes: view, add, edit and remove."""
 from __future__ import annotations
 
+import weakref
+
 import threading
 from datetime import datetime
 
@@ -9,6 +11,7 @@ from PyQt6.QtWidgets import QApplication, QCheckBox, QDateTimeEdit, QLineEdit, Q
 
 from core import planner
 from theme import C
+from widgets.lifetime import when_gone
 from widgets.ui_kit import Dialog, Dropdown, card, label, push, row, sheet
 
 REPEATS = [("Once", "none"), ("Every day", "daily"), ("Every weekday", "weekdays"),
@@ -88,8 +91,14 @@ class PlannerDialog(Dialog):
         # Queued, so a list is never rebuilt inside the signal of one of its own rows.
         self._changed.connect(self.refresh, Qt.ConnectionType.QueuedConnection)
         self._finished.connect(self._reminder_done)
-        self._notify = self._changed.emit
-        planner.subscribe(self._notify)
+        own = weakref.ref(self)
+
+        def notify():
+            if (dialog := own()) is not None:
+                dialog._changed.emit()
+        self._notify = notify
+        planner.subscribe(notify)
+        when_gone(self, planner.unsubscribe, notify)  # also when its window goes without closing it
         self.refresh()
         self.fit(600, 780)
 

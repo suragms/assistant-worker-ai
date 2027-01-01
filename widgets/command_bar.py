@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLineEdit, QListWidget, 
 
 from core import routines
 from core.hotkey import PushToTalk
+from core import i18n
 from theme import C
 from widgets import motion
 from widgets.ui_kit import paint_card
@@ -42,7 +43,7 @@ class _Rows(QStyledItemDelegate):
         if not index.data(_COMMAND):
             painter.setFont(QFont("Segoe UI", 9))
             painter.setPen(QColor(C.TEXT_DIM))
-            painter.drawText(area.adjusted(12, 4, -12, 0), middle, text)
+            painter.drawText(area.adjusted(12, 4, -12, 0), middle, i18n.tr(text))
             painter.restore()
             return
         chosen = bool(option.state & QStyle.StateFlag.State_Selected)
@@ -51,7 +52,7 @@ class _Rows(QStyledItemDelegate):
             painter.setBrush(QColor(C.PRI_GHO if chosen else C.PANEL2))
             painter.drawRoundedRect(area, 8, 8)
         painter.setFont(QFont("Segoe UI", 9))
-        tag = "Enter ↵" if chosen else index.data(_TAG)
+        tag = "Enter ↵" if chosen else i18n.tr(index.data(_TAG))
         space = QFontMetrics(painter.font()).horizontalAdvance(tag) + 12
         painter.setPen(QColor(C.TEXT_DIM))
         painter.drawText(area.adjusted(12, 0, -12, 0), middle | Qt.AlignmentFlag.AlignRight, tag)
@@ -59,7 +60,7 @@ class _Rows(QStyledItemDelegate):
         painter.setPen(QColor(C.TEXT))
         room = area.adjusted(12, 0, -12 - space, 0)
         painter.drawText(room, middle, QFontMetrics(painter.font()).elidedText(
-            text, Qt.TextElideMode.ElideRight, int(room.width())))
+            i18n.tr(text), Qt.TextElideMode.ElideRight, int(room.width())))
         painter.restore()
 
 
@@ -268,7 +269,7 @@ class CommandBar(QWidget):
                 painter.drawText(cap, Qt.AlignmentFlag.AlignCenter, key)
                 x += width + 7
                 painter.setPen(QColor(C.TEXT_DIM))
-                painter.drawText(QRectF(x, foot, 90, 34), Qt.AlignmentFlag.AlignVCenter, meaning)
-                x += measure.horizontalAdvance(meaning) + 18
+                painter.drawText(QRectF(x, foot, 90, 34), Qt.AlignmentFlag.AlignVCenter, i18n.tr(meaning))
+                x += measure.horizontalAdvance(i18n.tr(meaning)) + 18
         finally:
             painter.end()
