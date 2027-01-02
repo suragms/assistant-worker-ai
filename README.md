@@ -1,6 +1,8 @@
-# Assistant Worker
+# JARVIS 2.0
 
-A Windows desktop assistant built with Python, PyQt6 and Gemini Live, with local
+<img src="docs/branding/jarvis2.png" alt="" width="96">
+
+JARVIS 2.0 (until 2.0.0: Assistant Worker) is a Windows desktop assistant built with Python, PyQt6 and Gemini Live, with local
 speech and deterministic desktop controls when offline. The desktop-agent
 migration adds structured screen context, explicit action verification and
 visible privacy controls while retaining the existing voice and tray facade.
@@ -37,7 +39,8 @@ for what is done, what is not and what has not been tried, and the
 - Short-lived Downloads / newest PDF context, compact action history and optional
   temporary target highlights.
 - Verified key presses, shortcuts, double/right clicks, copy and paste.
-- A **Workspace** window (header button or Ctrl+Shift+W) for your day, connected services,
+- One window with a sidebar, in English or Malayalam. The Workspace areas (also a separate window with
+  Ctrl+Shift+W) cover your day, connected services,
   background work, research, code, documents, workflows, memory, permissions and settings.
 - Optional [connected services](docs/INTEGRATIONS.md): Gmail, Google Calendar and Drive,
   Outlook mail and calendar, GitHub, Slack and Notion, each off, read only, or read and

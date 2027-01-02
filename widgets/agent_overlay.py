@@ -77,7 +77,7 @@ class AgentOverlay(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setWindowTitle("Assistant Worker Agent Overlay")
+        self.setWindowTitle("JARVIS 2.0 Agent Overlay")
 
         self._drag_pos: Optional[QPoint] = None
         self._on_pause: Optional[Callable[[], None]] = None
@@ -149,6 +149,7 @@ class AgentOverlay(QWidget):
         self.controls_row = QHBoxLayout()
         self.controls_row.setSpacing(6)
 
+        self._paused = False
         self.pause_btn = _create_btn("Pause", self._handle_pause_click, self)
         self.stop_btn = _create_btn("Stop", self._handle_stop_click, self)
         self.takeover_btn = _create_btn("Take Over", self._handle_takeover_click, self)
@@ -216,6 +217,7 @@ class AgentOverlay(QWidget):
             self.step_label.hide()
 
     def set_paused(self, paused: bool) -> None:
+        self._paused = paused
         if paused:
             self.pause_btn.setText("Resume")
             self.set_chip_style("PAUSED")
@@ -243,7 +245,7 @@ class AgentOverlay(QWidget):
         self._on_take_over = on_take_over
 
     def _handle_pause_click(self) -> None:
-        if self.pause_btn.text() == "Pause":
+        if not self._paused:
             if self._on_pause:
                 self._on_pause()
             self.set_paused(True)

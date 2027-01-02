@@ -57,6 +57,7 @@ class Job:
         self.go.set()
         self.pausable = False  # set by work that calls hold()
         self._manager = None
+        self.work: Callable | None = None
 
     def cancelled(self) -> bool:
         return self.stop.is_set()
@@ -116,7 +117,7 @@ class JobManager:
             except Exception:  # showing a job must never break it
                 logger.exception("A job listener failed")
 
-    def start(self, kind: str, title: str, work: Callable[[Job], str]) -> Job:
+    def start(self, kind: str, title: str, work: Callable[[Job], str], data: dict | None = None) -> Job:
         """Run `work(job)` in the background. What it returns is the job's result."""
         with self._lock:
             if self._closing:
@@ -124,7 +125,8 @@ class JobManager:
             if len(self.running()) >= self.max_running:
                 raise JobError("Too many tasks are running. Wait for one to finish, or cancel it.", "busy")
             job = Job(kind, " ".join(str(title).split())[:160])
-            job._manager = self
+            job._manager, job.work = self, work
+            job.data.update(data or {})
             self._jobs[job.id] = job
         self.tell(job, "started")
         threading.Thread(target=self._run, args=(job, work), daemon=True, name=f"job-{job.id}").start()
@@ -160,6 +162,13 @@ class JobManager:
 
     def running(self) -> list:
         return [job for job in self.all() if job.state not in ENDED]
+
+    def retry(self, job_id: str) -> Job:
+        """Run a task that failed or was stopped again, from the start. It asks its questions again."""
+        job = self.get(job_id)
+        if job is None or job.state not in (FAILED, CANCELLED):
+            raise JobError("Only a task that failed or was stopped can be tried again.", "not_retryable")
+        return self.start(job.kind, job.title, job.work, {"attempt": job.data.get("attempt", 1) + 1})
 
     def cancel(self, job_id: str) -> bool:
         job = self.get(job_id)

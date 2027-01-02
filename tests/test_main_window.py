@@ -36,7 +36,7 @@ def test_the_window_opens_inside_the_screen(ui, screen):
     assert screen.contains(window.geometry().adjusted(0, -TITLE_BAR, 0, 0))
     assert window.minimumHeight() <= window.height() and window.minimumWidth() <= window.width()
     if screen.width() > 1500:
-        assert (window.width(), window.height()) == (980, 700)
+        assert (window.width(), window.height()) == (1240, 800)
 
 
 def test_the_window_fits_the_screen_it_starts_on(window, app):

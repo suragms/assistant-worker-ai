@@ -4,8 +4,8 @@
 ;  Output: installer\Output\AssistantWorker-Setup-<version>.exe
 ; ============================================================
 
-#define AppName        "Assistant Worker"
-#define AppVersion     "1.1.0-beta.2"
+#define AppName        "JARVIS 2.0"
+#define AppVersion     "2.0.0-beta.1"
 #define AppPublisher   "Surag"
 #define AppExeName     "AssistantWorker.exe"
 #define AppId          "{{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}"
@@ -16,7 +16,7 @@
 AppId={#AppId}
 AppName={#AppName}
 AppVersion={#AppVersion}
-VersionInfoVersion=1.1.0.2
+VersionInfoVersion=2.0.0.1
 AppPublisher={#AppPublisher}
 AppPublisherURL=https://github.com/suragms/assistant-worker-ai
 AppSupportURL=https://github.com/suragms/assistant-worker-ai/issues
@@ -24,6 +24,8 @@ AppUpdatesURL=https://github.com/suragms/assistant-worker-ai/releases
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+; The name changed: do not keep the old Start menu folder.
+UsePreviousGroup=no
 LicenseFile=
 ; No admin required — installs per-user into %LOCALAPPDATA%\Programs
 PrivilegesRequired=lowest
@@ -48,7 +50,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon";   Description: "Create a &desktop shortcut";   GroupDescription: "Additional icons:"; Flags: unchecked
-Name: "launchafter";   Description: "&Launch Assistant Worker after installation"; GroupDescription: "After installation:"; Flags: unchecked
+Name: "launchafter";   Description: "&Launch {#AppName} after installation"; GroupDescription: "After installation:"; Flags: unchecked
+
+[InstallDelete]
+; Shortcuts of the versions that were called Assistant Worker.
+Type: files; Name: "{autodesktop}\Assistant Worker.lnk"
+Type: filesandordirs; Name: "{userprograms}\Assistant Worker"
+Type: filesandordirs; Name: "{commonprograms}\Assistant Worker"; Check: IsAdminInstallMode
 
 [Files]
 ; Copy the entire PyInstaller onedir output
@@ -122,7 +130,7 @@ begin
     if DirExists(UserDataDir) then
     begin
       Response := SuppressibleMsgBox(
-        'Do you also want to remove your personal Assistant Worker data?' + #13#10 +
+        'Do you also want to remove your personal JARVIS 2.0 data?' + #13#10 +
         '(settings, reminders, memory, and history)' + #13#10#13#10 +
         UserDataDir,
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO

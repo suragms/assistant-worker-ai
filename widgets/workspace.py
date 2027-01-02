@@ -6,14 +6,18 @@ takes time runs as a background job, so the window never waits for it.
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+import threading
+
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
                              QPlainTextEdit, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
-from core import confirm, jobs, notifications
+from core import confirm, jobs, notifications, update, version
+from core import i18n
+from widgets import localize
 from theme import C
 from widgets import workspace_accounts
-from widgets.ui_kit import Dialog, Switch, card, label, push, readable, row, sheet
+from widgets.ui_kit import Dropdown, Dialog, Switch, card, label, push, readable, row, sheet
 
 
 def _extra_sheet() -> str:
@@ -43,6 +47,7 @@ def _items(widget: QListWidget, entries: list, empty: str) -> None:
         widget.addItem(item)
         if key and key == chosen:
             widget.setCurrentItem(item)
+    localize.refresh_soon(widget)
 
 
 def _chosen(widget: QListWidget) -> str:
@@ -240,6 +245,9 @@ class Activity(Page):
         self.stop = push("Stop selected", self.cancel, "danger")
         self.buttons(box, self.pause, self.resume, self.stop, push("Stop all", lambda: self.do(
             lambda: f"Stopping {jobs.get_manager().cancel_all()}."), "danger"))
+        self.again = push("Retry", self.try_again)
+        self.report = push("Save report", self.save_report)
+        self.buttons(box, self.again, self.report)
         self.detail = self.reader(box, "Progress and result")
         self.box.addWidget(frame)
         frame, box = card("Unfinished", "Plans and workflows that stopped part-way, also before a restart. Running one "
@@ -247,6 +255,9 @@ class Activity(Page):
         self.left = self.listing(box, "Unfinished runs", 90)
         self.forget_left = push("Forget", self.forget, "danger")
         self.buttons(box, push("Finish", self.finish, "primary"), self.forget_left)
+        self.box.addWidget(frame)
+        frame, box = card("History", "How earlier tasks ended, also from before a restart. Not what they produced.")
+        self.past = self.listing(box, "Task history", 120)
         self.box.addWidget(frame)
         self._drawn = self._left = None
 
@@ -259,10 +270,13 @@ class Activity(Page):
             self._left = left
             _items(self.left, [(r["id"], f"{r['when']}  {r['goal']} — {r['done']} of {r['steps']} steps done")
                                for r in left], "Nothing is left unfinished.")
+        _items(self.past, [(e["id"], f"{e['finished'][:16].replace('T', ' ')}  {e['title']} — {i18n.tr(e['state'])}"
+                            + (f": {e['error']}" if e["error"] else ""))
+                           for e in reversed(jobs.get_manager().history()[-50:])], "Nothing has finished yet.")
         state = [(j.id, j.state, len(j.steps)) for j in found]
         if state != self._drawn:  # redrawing every second would move the reader around
             self._drawn = state
-            _items(self.list, [(j.id, f"{j.title} — {j.state}" + (f": {j.steps[-1][1]}" if j.steps and j.state == "running"
+            _items(self.list, [(j.id, f"{j.title} — {i18n.tr(j.state)}" + (f": {j.steps[-1][1]}" if j.steps and j.state == "running"
                                                                   else "")) for j in found],
                    "Nothing has run since the app started.")
             self.show_job()
@@ -292,6 +306,8 @@ class Activity(Page):
         self.stop.setEnabled(live)
         self.pause.setEnabled(live and job.pausable and job.go.is_set())
         self.resume.setEnabled(live and not job.go.is_set())
+        self.again.setEnabled(bool(job) and job.state in (jobs.FAILED, jobs.CANCELLED))
+        self.report.setEnabled(bool(job))
         if job is None:
             self.detail.setPlainText("")
             return
@@ -304,6 +320,19 @@ class Activity(Page):
     def cancel(self):
         job_id = _chosen(self.list)
         self.do(lambda: "Stopping it." if jobs.get_manager().cancel(job_id) else "It is not running.")
+
+    def try_again(self):
+        from core import task_report
+        job_id = _chosen(self.list)
+        if job_id:
+            self.do(lambda: f"Trying again: {task_report.retry(job_id).title}.")
+
+    def save_report(self):
+        from core import task_report
+        from core.documents import export
+        job = jobs.get_manager().get(_chosen(self.list))
+        if job:
+            self.do(lambda: f"Saved: {export.save(task_report.markdown(job), job.title)}")
 
 
 class Intelligence(Page):
@@ -345,16 +374,16 @@ class Intelligence(Page):
         from memory import memory_manager
         from memory.config_manager import load_api_keys
         state = {"pending": "waiting for you", "approved": "in use", "rejected": "rejected"}
-        _items(self.wishes, [(p["id"], f"{p['text']} — {state[p['status']]}" +
-                              (f", asked {p['times']} times" if p["times"] > 1 else ""))
+        _items(self.wishes, [(p["id"], f"{p['text']} — {i18n.tr(state[p['status']])}" +
+                              (i18n.tr(", asked {times} times", times=p["times"]) if p["times"] > 1 else ""))
                              for p in reversed(feedback.preferences())], "No preference has been suggested.")
         _items(self.said, [(f["id"], f"{f['at'][:10]}  {f['kind']}: {f['text']}") for f in feedback.history()[:20]],
                "No feedback yet.")
         ended = feedback.outcomes()
         working = {step["agent"] for job in jobs.get_manager().running() for step in job.data.get("steps", [])
                    if step["status"] == "running"}
-        _items(self.agents, [(a.name, f"{a.name}{' (working now)' if a.name in working else ''}: {a.does}" + (
-            f" — {ended[a.name]['done']} done, {ended[a.name]['failed']} failed" if a.name in ended else ""))
+        _items(self.agents, [(a.name, f"{a.name}{i18n.tr(' (working now)') if a.name in working else ''}: {i18n.tr(a.does)}" + (
+            " — " + i18n.tr("{done} done, {failed} failed", **ended[a.name]) if a.name in ended else ""))
             for a in registry.AGENTS.values()], "")
         _items(self.alerts, [(n["at"], f"{n['at'][5:16].replace('T', ' ')}  {n['title']}: {n['text']}")
                              for n in reversed(notifications.history()[-20:])], "Nothing has been said yet.")
@@ -624,6 +653,7 @@ class Workflows(Page):
                           push("Every weekday", lambda: self.schedule("weekday")),
                           push("No schedule", lambda: self.schedule(""))))
         self.view = self.reader(box, "Steps and history")
+        self.buttons(box, push("Export", self.export), push("Import a file", self.import_one))
         self.box.addWidget(frame)
         frame, box = card("Ready-made", "Add one, then run or schedule it.")
         self.templates = self.listing(box, "Ready-made workflows")
@@ -634,9 +664,9 @@ class Workflows(Page):
         from actions.workflows import _when
         from core.workflows import store
         from core.workflows.templates import TEMPLATES
-        _items(self.list, [(w["name"], f"{w['name']} — {_when(w)}") for w in store.all_workflows()],
+        _items(self.list, [(w["name"], f"{w['name']} — {i18n.tr(_when(w))}") for w in store.all_workflows()],
                "None saved. Add a ready-made one below.")
-        _items(self.templates, [(n, f"{n} — {t['description']}") for n, t in TEMPLATES.items()], "")
+        _items(self.templates, [(n, f"{n} — {i18n.tr(t['description'])}") for n, t in TEMPLATES.items()], "")
 
     def show_one(self):
         from actions.workflows import handle
@@ -672,11 +702,80 @@ class Workflows(Page):
             self.do(lambda: handle({"action": "save", "name": name, "every": every, "at": self.time.text().strip(),
                                     "topic": self.topic.text().strip()}))
 
+    def export(self):
+        self.act("export")
+
+    def import_one(self):
+        from actions.workflows import handle
+        path, _ = QFileDialog.getOpenFileName(self, "Import a workflow", "", "Workflow (*.json)")
+        if path:
+            self.do(lambda: handle({"action": "import", "file": path}))
+
     def add(self):
         from actions.workflows import handle
         name = _chosen(self.templates)
         if name:
             self.do(lambda: handle({"action": "save", "template": name}))
+
+
+class Team(Page):
+    name = "Team"
+
+    def build(self):
+        frame, box = card("Specialist agents", "What each one may do. A plan that asks for more is not run.")
+        self.list = self.listing(box, "Agents", 260)
+        self.list.currentItemChanged.connect(lambda *_: self.show_one())
+        self.view = self.reader(box, "Permissions of the chosen agent")
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core.agents import registry
+        _items(self.list, [(a.name, f"{a.name} — {i18n.tr(a.does)}") for a in registry.AGENTS.values()], "")
+
+    def show_one(self):
+        from core.agents import registry
+        agent = registry.AGENTS.get(_chosen(self.list))
+        self.view.setPlainText("\n".join(f"{tool}: {', '.join(sorted(ops)) if ops else 'as the tool allows'}"
+                                         for tool, ops in agent.tools.items()) if agent else "")
+
+
+class Decisions(Page):
+    name = "Decisions"
+
+    def build(self):
+        frame, box = card("Choices and what you decided", "Ask the assistant to compare options to add one.")
+        self.list = self.listing(box, "Decisions")
+        self.list.currentItemChanged.connect(lambda *_: self.show_one())
+        self.view = self.reader(box, "Options, facts and recommendation")
+        self.option = self.entry("The option you chose")
+        self.remove = push("Delete", self.delete, "danger")
+        box.addLayout(row(self.option, push("Record my choice", self.choose, "primary"), self.remove))
+        self.box.addWidget(frame)
+
+    def refresh(self):
+        from core import decisions
+        _items(self.list, [(d["id"], f"{d['at'][:10]}  {d['question']}") for d in decisions.history()],
+               "No decisions yet.")
+
+    def show_one(self):
+        from core import decisions
+        key = _chosen(self.list)
+        self.view.setPlainText(decisions.describe(decisions.find(key)) if key else "")
+
+    def choose(self):
+        from actions.decisions import handle
+        key, option = _chosen(self.list), self.option.text().strip()
+        if not key or not option:
+            self.say("Pick a decision and type the option.")
+            return
+        self.do(lambda: handle({"action": "choose", "id": key, "option": option}))
+        self.show_one()
+
+    def delete(self):
+        from actions.decisions import handle
+        key = _chosen(self.list)
+        if key and self.sure(self.remove, key):
+            self.do(lambda: handle({"action": "remove", "id": key}))
 
 
 class Memory(Page):
@@ -721,8 +820,171 @@ class Permissions(Page):
         self.box.addWidget(frame)
 
 
+class Privacy(Page):
+    name = "Privacy"
+
+    def build(self):
+        from core import backups
+        frame, box = card("Right now", "What can be seen, what is kept and where.")
+        self.state = self.reader(box, "Privacy state")
+        self.notes = Switch("Keep conversation notes", "A short summary after a conversation. Off keeps none.")
+        self.notes.toggled.connect(self.keep_notes)
+        box.addWidget(self.notes)
+        controls = [push("Screen && privacy", self.workspace.open_screen), push("Audio devices", self.workspace.open_audio),
+                    push("Saved facts", self.workspace.open_memory)]
+        self.buttons(box, *controls)
+        self.box.addWidget(frame)
+        frame, box = card("Permission history", "Questions the app asked and how they were answered.")
+        self.history = self.reader(box, "Permission history")
+        self.box.addWidget(frame)
+        frame, box = card("Backups", "Encrypted for your Windows account, with your settings but never your keys. "
+                                     "A scheduled one is made while the app is open; the last seven are kept.")
+        self.every = Dropdown()
+        self.every.setAccessibleName("Scheduled backup")
+        self.every.addItems(list(backups.EVERY))
+        self.every.currentTextChanged.connect(lambda value: self.do(lambda: backups.set_every(value) or ""))
+        box.addLayout(row(label("Back up every"), self.every, push("Back up now", self.backup, "primary")))
+        self.restore = push("Restore", self.bring_back, "danger")
+        self.buttons(box, push("Choose a backup to look at", self.look), self.restore)
+        self.preview = self.reader(box, "What the backup holds")
+        self.box.addWidget(frame)
+        self.chosen = ""
+
+    def refresh(self):
+        from core import backups, privacy_report
+        from memory.config_manager import get_keep_conversation_notes
+        try:
+            self.state.setPlainText(privacy_report.state())
+            self.history.setPlainText("\n".join(privacy_report.permission_history()) or "Nothing has been asked yet.")
+            self.notes.blockSignals(True)
+            self.notes.setChecked(get_keep_conversation_notes())
+            self.notes._knob = float(self.notes.isChecked())
+            self.notes.blockSignals(False)
+            self.every.blockSignals(True)
+            self.every.setCurrentText(backups.every())
+            self.every.blockSignals(False)
+            self.restore.setEnabled(bool(self.chosen))
+        except Exception as error:  # a damaged file must not take the window down
+            self.say(f"That could not be read: {error}")
+
+    def keep_notes(self, on):
+        from memory.config_manager import _patch_config
+        self.do(lambda: _patch_config(keep_conversation_notes=on) or "")
+
+    def backup(self):
+        from core import backups
+        self.do(lambda: f"Backup saved and checked: {backups.make()}")
+
+    def look(self):
+        from core import backups, data_control
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a backup", str(backups.FOLDER),
+                                              f"Backup (*{data_control.BACKUP_SUFFIX})")
+        if not path:
+            return
+        self.chosen = ""
+
+        def work():
+            self.preview.setPlainText(backups.preview(path))
+            self.chosen = path
+            return "Nothing has been changed."
+
+        self.do(work)
+
+    def bring_back(self):
+        from core import backups, data_control
+        path = self.chosen
+
+        def work():
+            data = data_control.read_backup(path)
+            backups.make()  # what is there now, in case this was the wrong one
+            return data_control.restore(data) + " What was there before is in a new backup."
+
+        if path and self.sure(self.restore, path):
+            self.do(work)
+
+
+class About(Page):
+    name = "About"
+
+    def build(self):
+        self.answered.connect(self._arrived)
+        frame, box = card(version.PRODUCT, version.TAGLINE)
+        self.details = self.reader(box, "Version and files")
+        self.box.addWidget(frame)
+        frame, box = card("Updates", "Looked for only when you press the button. Installing backs up your data "
+                                     "first and keeps it.")
+        self.find = push("Check for updates", self.look, "primary")
+        self.install = push("Download and install", self.put_on)
+        self.install.setEnabled(False)
+        self.buttons(box, self.find, self.install)
+        self.notes = self.reader(box, "Release notes")
+        self.box.addWidget(frame)
+        self.release = None
+
+    def refresh(self):
+        from core.paths import USER_DATA_DIR
+        self.details.setPlainText(f"{version.PRODUCT}\nVersion {version.VERSION}\nData folder: {USER_DATA_DIR}\n"
+                                  "MIT License. Source: github.com/suragms/assistant-worker-ai\n"
+                                  "Beta: see Known issues in the release notes.")
+
+    def _later(self, work, done, wait):
+        """Network work off the window's thread; `wait` is for tests."""
+        def run():
+            try:
+                self.answered.emit(done, work(), "")
+            except update.UpdateError as error:
+                self.answered.emit(done, None, str(error))
+
+        thread = threading.Thread(target=run, daemon=True, name="update")
+        thread.start()
+        if wait:
+            thread.join()
+            QApplication.processEvents()
+
+    answered = pyqtSignal(object, object, str)
+
+    def _arrived(self, done, value, problem):
+        self.find.setEnabled(True)
+        if problem:
+            self.say(problem)
+            self.install.setEnabled(self.release is not None)
+        else:
+            done(value)
+
+    def look(self, checked=False, wait=False):
+        self.release = None
+        self.install.setEnabled(False)
+        self.find.setEnabled(False)
+        self.say("Asking GitHub for releases…")
+        self._later(lambda: update.check(), self._found, wait)
+
+    def _found(self, release):
+        self.release = release
+        self.install.setEnabled(release is not None)
+        if release is None:
+            self.notes.setPlainText("")
+            self.say("You have the newest version.")
+            return
+        self.notes.setPlainText(f"Version {release.version}\n{release.page}\n\n{release.notes}")
+        self.say("A newer version is available. Read what changed before installing.")
+
+    def put_on(self, checked=False, wait=False):
+        release = self.release
+        if release is None or not self.sure(self.install, release.version):
+            return
+        self.install.setEnabled(False)
+        self.say("Downloading and checking the installer…")
+        self._later(lambda: update.install(update.download(release)) or True,
+                    lambda _: self.say("The installer is open. Follow it; close this app if it asks."), wait)
+
+
 class Settings(Page):
     name = "Settings"
+
+    def only(self, title: str) -> None:
+        """Show one of the cards, for a screen that is about that alone."""
+        for name, frame in self.cards.items():
+            frame.setVisible(name == title)
 
     CHOICES = (
         ("voice_barge_in", "Stop talking when I speak",
@@ -734,6 +996,7 @@ class Settings(Page):
 
     def build(self):
         frame, box = card("Assistant")
+        self.cards = {"Assistant": frame}
         self.switches = {}
         for key, title, hint in self.CHOICES:
             switch = Switch(title, hint)
@@ -742,6 +1005,7 @@ class Settings(Page):
             self.switches[key] = switch
         self.box.addWidget(frame)
         frame, box = card("Notifications", "Shown on screen. They never do anything by themselves.")
+        self.cards["Notifications"] = frame
         self.notify = Switch("Show notifications", "Events about to start, tasks due and work that failed.")
         self.notify.toggled.connect(lambda on: self.do(lambda: (notifications.configure(enabled=on), "")[1]))
         box.addWidget(self.notify)
@@ -760,7 +1024,12 @@ class Settings(Page):
         box.addLayout(row(self.quiet_start, self.quiet_end, push("Save quiet hours", self.save_quiet)))
         self.box.addWidget(frame)
         frame, box = card("AI provider", "Which service answers, its model and key.")
+        self.cards["AI provider"] = frame
         self.buttons(box, push("Choose AI provider", self.workspace.open_provider, "primary"))
+        self.box.addWidget(frame)
+        frame, box = card("Setup guide", "The first-start steps, any time.")
+        self.cards["Setup guide"] = frame
+        self.buttons(box, push("Open the setup guide", self.workspace.open_guide))
         self.box.addWidget(frame)
 
     def refresh(self):
@@ -872,16 +1141,18 @@ class Health(Page):
             self.do(lambda: improve.rollback(name))
 
 
-PAGES = (Today, Overview, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Memory, System, Health, Permissions, Settings)
+PAGES = (Today, Overview, Services, Activity, Intelligence, Screen, Research, Code, Documents, Workflows, Team, Decisions, Memory, System, Health, Permissions, Privacy, Settings, About)
 
 
 class Workspace(Dialog):
-    def __init__(self, parent=None, open_memory=lambda: None, open_provider=lambda: None):
+    def __init__(self, parent=None, open_memory=lambda: None, open_provider=lambda: None,
+                 open_screen=lambda: None, open_audio=lambda: None):
         super().__init__(parent)
         self.setWindowTitle("Workspace")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setStyleSheet(sheet() + _extra_sheet())
         self.open_memory, self.open_provider = open_memory, open_provider
+        self.open_screen, self.open_audio = open_screen, open_audio
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -920,6 +1191,11 @@ class Workspace(Dialog):
         self.stack.setCurrentIndex(number)
         self.pages[number].refresh()
 
+    def open_guide(self):
+        from widgets.setup_guide import SetupGuide
+        SetupGuide(self, open_provider=self.open_provider, open_screen=self.open_screen,
+                   open_audio=self.open_audio).show()
+
     def show_question(self):
         window = self.parentWidget()
         if window is not None:
@@ -944,6 +1220,7 @@ def open_workspace(window) -> Workspace:
             widget.raise_()
             widget.activateWindow()
             return widget
-    workspace = Workspace(window, open_memory=window._open_memory_panel, open_provider=window._open_provider)
+    workspace = Workspace(window, open_memory=window._open_memory_panel, open_provider=window._open_provider,
+                          open_screen=window._agent_controls.settings, open_audio=window._open_audio_devices)
     workspace.show()
     return workspace

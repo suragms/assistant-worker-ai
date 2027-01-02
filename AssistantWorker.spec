@@ -38,6 +38,10 @@ datas = [
     (str(ROOT / "config" / "jarvis.ico"),     "config"),
 ]
 
+# The interface's words and the Malayalam font (with its licence)
+datas += [(str(_f), "localization") for _f in sorted((ROOT / "localization").glob("*.json"))]
+datas += [(str(_f), "assets/fonts") for _f in sorted((ROOT / "assets" / "fonts").iterdir())]
+
 # Add assistant_worker.ico only if it exists
 _new_icon_src = ROOT / "config" / "assistant_worker.ico"
 if _new_icon_src.exists():
@@ -98,6 +102,8 @@ hiddenimports = [
     "core.approvals",
     "core.calendar",
     "core.career",
+    "core.decisions",
+    "core.meetings",
     "core.knowledge.graph",
     "core.tool_catalog",
     "core.llm_task",

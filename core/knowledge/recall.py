@@ -76,7 +76,13 @@ def _goals() -> list:
     return [Hit("goal", g["title"], goals.line(g), g["created"], "your goals") for g in goals.all_goals()]
 
 
-SOURCES = (_facts, _conversations, _projects, _research, _documents, _workflows, _planner, _goals)
+def _decisions() -> list:
+    from core import decisions
+    return [Hit("decision", d["question"], f"{d['question']} " + (f"chose {d['chosen']}" if d["chosen"] else "open"),
+                d["at"][:10], "your decisions") for d in decisions.history()]
+
+
+SOURCES = (_decisions, _facts, _conversations, _projects, _research, _documents, _workflows, _planner, _goals)
 
 
 def everything(kinds=None) -> list:

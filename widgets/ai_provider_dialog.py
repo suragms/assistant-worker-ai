@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (QButtonGroup, QDialog, QLineEdit, QRadioButton, QSt
 
 from core.providers import NAMES, current_provider, ollama_allowed
 from memory.config_manager import load_api_keys, save_ai_settings
+from core import i18n
 from theme import C
 from widgets.ui_kit import Dialog, Dropdown, field, ink_on, label, push, row, sealed, sheet
 
@@ -64,9 +65,9 @@ class ProviderRow(QRadioButton):
             text = area.adjusted(44, 9, -14, -9)
             painter.setFont(QFont("Segoe UI", 9))
             painter.setPen(QColor(C.TEXT_DIM))
-            painter.drawText(text, Qt.AlignmentFlag.AlignBottom, self.hint)
+            painter.drawText(text, Qt.AlignmentFlag.AlignBottom, i18n.tr(self.hint))
             painter.setPen(QColor(C.GREEN if self.status == "Key saved" else C.TEXT_DIM))
-            painter.drawText(text, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight, self.status)
+            painter.drawText(text, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight, i18n.tr(self.status))
             font = QFont("Segoe UI", 10)
             font.setWeight(QFont.Weight.DemiBold)
             painter.setFont(font)

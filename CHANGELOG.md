@@ -1,11 +1,49 @@
 # Changelog
 
-All notable changes to Assistant Worker will be documented in this file.
+All notable changes to JARVIS 2.0 (called Assistant Worker until 2.0.0) will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+- New interface: one window with a collapsible sidebar, a top bar, a home dashboard and redesigned
+  conversation, voice and settings pages. The Workspace areas are pages in it. New colours and icons.
+
+### Added
+- Malayalam interface with instant switching, and the Noto Sans Malayalam font
+- Language choices for replies, speech input and speech output
+- A set of Malayalam commands that work without an AI provider
+
+### Fixed
+- The planner window could crash the app after it was closed and a task then changed
+
+## [2.0.0-beta.1] - 2026-12-31
+
+### Changed (Phase 12)
+- The product is called JARVIS 2.0, with a new icon. The data folder, program file and installer
+  identity are unchanged, so upgrading keeps everything. A name you gave the assistant stays.
+
+### Added (Phase 12)
+- Check for updates on the About page: only when pressed, checksum verified, data backed up first
+- Backups can be previewed before restoring, are read back after writing, include settings without
+  keys, and can be scheduled daily or weekly
+- Retry a failed or stopped task, save its report, and see how earlier tasks ended
+- Privacy page: what is on and kept, permission history, conversation notes on or off
+- Setup guide on first start, and any time from Settings
+- Workflows for repository audit, code review, bug investigation, documentation, planning,
+  research, job analysis, email drafting, meetings and applications
+
+## [1.2.0-beta.1] - 2026-12-28
+
+### Added (Phase 11)
+- Decision help with a decision history
+- Meeting action items and decisions from a transcript, each checked against its words
+- Workflow export and import; a replaced workflow keeps the version before
+- Reviewer and tester agents
+- Duplicate file listing
+- Team and Decisions pages; repository health check, software testing and release checklist workflows
 
 ## [1.1.0-beta.2] - 2026-12-27
 

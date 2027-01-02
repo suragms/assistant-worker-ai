@@ -1,6 +1,6 @@
 # Assistant Worker user guide
 
-Version 1.1.0-beta.2, Windows 11 x64.
+Version 2.0.0-beta.1, Windows 10 and 11 x64. Until 2.0.0 the app was called Assistant Worker.
 
 ## Install
 
@@ -18,6 +18,10 @@ to keep it. To end access to connected services, disconnect them first.
 
 ## First run
 
+A short setup guide follows the first start: this PC, the AI provider, microphone, screen, a folder
+you work in, privacy and a health check. Every step is optional; open it again from
+**Workspace → Settings**.
+
 The first start asks for a Gemini API key, lets you choose OpenAI, Claude or Ollama instead, or go on
 without one (desktop commands, reminders and the planner still work). **Settings** has everything
 that is set up once; **Test connection** checks a key before you save it.
@@ -33,7 +37,15 @@ that is set up once; **Test connection** checks a key before you save it.
 
 Conversation by text or voice, a planner with reminders, memory you can read and wipe, work on code
 and documents, web research, background plans, saved workflows, connected services, and control from
-your phone. The **Workspace** (Ctrl+Shift+W) shows your day, services, running work and system health.
+your phone. The sidebar pages (called **Workspace** below, also a window of their own with Ctrl+Shift+W) show your day, services, running work and system health.
+
+## Finding your way, and Malayalam
+The sidebar holds the 14 places; the ☰ button folds it to icons. The search box in the top bar finds
+places and actions. **English | മലയാളം** in the top bar switches the interface at once; the choice is
+kept. Settings → Language also sets the language of replies, of what you speak and of the spoken
+voice, each on its own. Without an AI provider, only a fixed set of Malayalam commands is understood,
+such as "ഡൗൺലോഡ്സ് തുറക്കൂ". Offline voice recognition needs Whisper for Malayalam. Read permission
+questions carefully: some details in them stay in English.
 
 ## Voice
 
@@ -97,6 +109,25 @@ Workspace → **Health**, or ask ("check your health", "explain this error").
   the conversation. A change is never cut off.
 - Saying goodbye now closes the app the same way as Quit in the tray menu.
 
+## Decisions, meetings and shared workflows
+- "Help me choose between ..." lists options, risks and a recommendation. Facts are shown apart from
+  assumptions, and nothing is decided until you say so. The **Decisions** page keeps them.
+- Add a transcript and ask for its action items. They go on your task list only after you say yes on screen.
+- **Workflows → Export** writes a workflow to a file; **Import a file** adds one, without its schedule.
+  An imported workflow is checked like your own and replaces nothing.
+- "Find duplicate files in my downloads" lists identical files. It moves and deletes nothing.
+- The **Team** page shows what each specialist agent may do.
+
+## Tasks, updates, backups
+
+- **Workspace → Activity:** progress of background work, pause, resume, stop, **Retry** for a task
+  that failed or was stopped, **Save report**, and how earlier tasks ended.
+- **Workspace → About:** **Check for updates**. Nothing is checked unless you press it. Installing
+  verifies the download against the release checksum and backs up your data first.
+- **Workspace → Privacy:** what is on and what is kept, permission history, and backups: back up
+  now, choose a backup to preview, restore it (replaces what the backup holds; what was there is backed up first), or back up
+  every day or week. Keys are never in a backup, and it opens only for your Windows account.
+
 ## Privacy and security
 
 - With a cloud AI provider, what you say or type, shared screen content and what tools read are sent
@@ -121,6 +152,9 @@ Workspace → **Health**, or ask ("check your health", "explain this error").
 | "Screen off" or "protected" | Turn on current-window sharing and check your exclusions |
 | A file was "damaged" | The old copy is beside it, named `.damaged-…` |
 | Phone cannot connect | Same network, accept the certificate warning, ports 8000 and 8001 free |
+| Update check fails | It needs `api.github.com`; or download from the releases page |
+| A backup will not open | It opens only for the Windows account that made it |
+| Old "Assistant Worker" shortcut left over | Delete it; the installer removes the ones it made |
 | A service problem | [Service troubleshooting](INTEGRATIONS.md#troubleshooting) |
 
 ## Frequently asked questions
@@ -134,7 +168,8 @@ on screen. It makes no purchases.
 **Where is my data?** On this PC, in the folder above, apart from what is sent to the providers and
 services you set up.
 
-**Does it update itself?** No. Install a newer release over it.
+**Does it update itself?** Not by itself. It checks when you press the button, and installs when you
+press again.
 
 **Why did it ask again for my key after I went back to an older version?** Older versions cannot read
 encrypted keys.

@@ -43,5 +43,5 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name AssistantWorker-Setup --dir setup
           (cd setup && sha256sum -c SHA256SUMS.txt)
           case "$TAG" in *-*) pre=--prerelease ;; *) pre= ;; esac
-          gh release create "$TAG" setup/* --draft $pre --verify-tag --title "Assistant Worker ${TAG#v}" \
+          gh release create "$TAG" setup/* --draft $pre --verify-tag --title "JARVIS 2.0 ${TAG#v}" \
             --notes-file "docs/releases/${TAG#v}.md"

@@ -14,7 +14,9 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QScrollBar, QTextEdit
 
+from core import i18n
 from theme import C, TEXT_FONT, qcol
+from widgets import markdown_style
 
 YOU, ASSISTANT, NOTE, PROBLEM = 1, 2, 3, 4
 _LIVE = 16            # added to YOU or ASSISTANT while the words are still coming
@@ -90,6 +92,15 @@ class LogWidget(QTextEdit):
         else:
             self._insert(who | _LIVE, text)
 
+    def clear_conversation(self):
+        """Empties the view. Nothing kept elsewhere, such as memory, is touched."""
+        self.document().clear()
+        self.document().begin().setUserState(-1)
+
+    def last(self, who) -> str:
+        """The latest finished message from `who`, as written."""
+        return next((words for found, words, live in reversed(self.messages()) if found == who and not live), "")
+
     def _enqueue(self, text):
         if text.startswith(("SYS:", "[")):
             self.diagnostics.append(text)
@@ -98,6 +109,8 @@ class LogWidget(QTextEdit):
         who = {"you": YOU, self._ai_name_lc: ASSISTANT, "err": PROBLEM}.get(head.strip().lower()) if colon else None
         words = rest.strip() if who else text.strip()
         who = who or NOTE
+        if who in (NOTE, PROBLEM):  # the app's own notices, not something said
+            words = i18n.translate(words)
         block = self._live(who)
         if block is None:
             self._insert(who, words)
@@ -193,6 +206,8 @@ class LogWidget(QTextEdit):
         cursor.setBlockCharFormat(words)
         cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
         cursor.setCharFormat(words)
+        if state == ASSISTANT:  # only finished answers; words still arriving would flicker
+            markdown_style.decorate(block)
 
     def _indent(self, text):
         """Left margin that makes a bubble just as wide as its words."""

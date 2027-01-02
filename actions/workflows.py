@@ -67,6 +67,10 @@ def handle(parameters: dict) -> str:
         if action in ("pause", "resume"):
             store.set_fields(name, enabled=action == "resume")
             return f"{store.find(name)['name']}: {'resumed' if action == 'resume' else 'paused'}."
+        if action == "export":
+            return f"Exported to {store.export(name)}"
+        if action == "import":
+            return f"Imported, without a schedule.\n{_describe(store.import_file(parameters.get('file')))}"
         if action == "delete":
             return f"Deleted {store.remove(name)}."
         if action == "history":
@@ -89,13 +93,14 @@ TOOL = {
     "name": "workflows",
     "description": ("Saved multi-step tasks. Run one by name ('prepare my daily briefing'), save a template or your "
                     "own steps, schedule it (every day, weekday or week, while the app is open), pause, delete, see "
-                    "the history; and set notifications and quiet hours."),
+                    "the history, export it to a file or import one; and set notifications and quiet hours."),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {"type": "STRING", "enum": ["list", "save", "show", "run", "pause", "resume", "delete",
-                                                  "history", "notifications"]},
+                                                  "history", "notifications", "export", "import"]},
             "name": {"type": "STRING"},
+            "file": {"type": "STRING", "description": "For import: the workflow file"},
             "template": {"type": "STRING", "description": "For save: start from this ready-made workflow"},
             "description": {"type": "STRING"},
             "steps": {"type": "ARRAY", "description": "For save without a template; same form as agent steps",

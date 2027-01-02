@@ -5,6 +5,7 @@ thread. Microphone callbacks only copy into a bounded queue, never infer or wait
 """
 from __future__ import annotations
 
+from core import languages
 import queue
 import threading
 import time
@@ -96,9 +97,14 @@ class OfflineVoiceService:
             from memory.config_manager import get_input_device, get_offline_stt_backend, get_offline_stt_model
             from core.paths import MODELS_DIR
             backend = get_offline_stt_backend()
+            heard = languages.resolved(languages.LISTEN)
             # Offline mode must never download a model implicitly.
             missing = "Its speech model is missing. Download one in the settings under Offline voice and models."
             if backend == "vosk":
+                # The Vosk model only knows English: Malayalam would come out as English words it never was.
+                if heard == "ml":
+                    raise RuntimeError("The offline Vosk model only understands English. For Malayalam, choose "
+                                       "a Whisper model under Offline voice and models, or use Gemini Live")
                 model = MODELS_DIR / "vosk-model-small-en-us-0.15"
                 if not (model / "am" / "final.mdl").is_file():
                     raise RuntimeError(missing)
@@ -107,7 +113,7 @@ class OfflineVoiceService:
                 name = get_offline_stt_model()
                 if not (MODELS_DIR / name / "model.bin").is_file():
                     raise RuntimeError(missing)
-                self.recognizer = WhisperSTT(name.removeprefix("whisper-"), local_files_only=True)
+                self.recognizer = WhisperSTT(name.removeprefix("whisper-"), language=heard, local_files_only=True)
             if self._stop.is_set():
                 return
             stream = sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1024,

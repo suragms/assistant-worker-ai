@@ -26,3 +26,9 @@ def test_a_per_user_install_writes_only_where_the_user_may():
     installer = read("installer/AssistantWorker.iss")
     assert "{commondesktop}" not in installer and "{autodesktop}" in installer
     assert not re.search(r"(?<!Suppressible)MsgBox\(", installer), "a silent run must not stop at a question"
+
+
+def test_nobody_is_addressed_by_the_authors_name():
+    """What the model is told about the user comes from the user's own settings."""
+    for name in ("main.py", "core/prompt.txt"):
+        assert "Surag" not in read(name), name

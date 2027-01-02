@@ -1,8 +1,7 @@
 # Phase 10 report
 
 Branch `feature/phase10-ultimate-jarvis-integration`, from `main` after Phase 9. Version 1.1.0-beta.2.
-Phase 10 is **not complete** in the sense of the brief: the Windows build has not been run for this branch,
-and no live or hands-on testing was possible.
+Phase 10 is **not complete** in the sense of the brief: no live or hands-on testing was possible.
 
 ## 1. Repository audit
 See [PHASE10_AUDIT.md](PHASE10_AUDIT.md): the inventory, five faults, and what is missing.
@@ -58,15 +57,14 @@ Voice latency, response time and Windows memory use were not measured.
 The 21 skipped tests need Windows or a real desktop.
 
 ## 11. Windows build
-**Not run.** It runs on GitHub after the branch is pushed. Installation and upgrade have not been tried
-by hand.
+Run on GitHub for commit ff46855: 1470 tests passed and 3 were skipped, including the one that fails on
+Linux, and the installer was built. Installing and upgrading have not been tried by hand.
 
 ## 12. Known limitations
 The limitations in the audit table; project review and health checks on the interface thread; a tool that
 asks by itself (coding tests, engineering repair) does not show that in the catalogue.
 
 ## 13. Remaining critical work
-1. Run the Windows tests and package for this branch.
-2. Install on a clean Windows 11 PC and try voice, desktop and browser control.
-3. Try each account service with a real account.
-4. Decide on a sandbox for code the assistant runs.
+1. Install on a clean Windows 11 PC and try voice, desktop and browser control.
+2. Try each account service with a real account.
+3. Decide on a sandbox for code the assistant runs.

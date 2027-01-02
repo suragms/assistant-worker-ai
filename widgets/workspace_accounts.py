@@ -9,12 +9,12 @@ import threading
 
 from PyQt6 import sip
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QApplication, QComboBox, QFileDialog
+from PyQt6.QtWidgets import QApplication, QFileDialog
 
-from core import diagnostics
+from core import diagnostics, i18n
 from core.integrations import audit, manager
 from core.integrations.base import OFF, READ, WRITE, IntegrationError
-from widgets.ui_kit import card, label, push, row, sealed
+from widgets.ui_kit import Dropdown, card, label, push, row, sealed
 
 LEVELS = ((OFF, "Off"), (READ, "Read only"), (WRITE, "Read and change"))
 
@@ -123,7 +123,7 @@ def pages() -> tuple:
             self.levels = {}
             self.rows = {}
             for service in manager.services().values():
-                choice = QComboBox()
+                choice = Dropdown()
                 choice.setAccessibleName(f"Access for {service.name}")
                 for value, text in LEVELS:
                     choice.addItem(text, value)
@@ -162,10 +162,10 @@ def pages() -> tuple:
             entries = []
             for account in manager.accounts().values():
                 state = manager.status(account.id)
-                detail = f" as {state['identity']}" if state["identity"] and state["state"] == "connected" else ""
+                detail = " " + i18n.tr("as {who}", who=state["identity"]) if state["identity"] and state["state"] == "connected" else ""
                 problem = f" — {state['problem']}" if state["problem"] else ""
                 services = ", ".join(s.name for s in manager.of_account(account.id))
-                entries.append((account.id, f"{account.name}: {state['state']}{detail}{problem}\n{services}"))
+                entries.append((account.id, f"{account.name}: {i18n.tr(state['state'].replace('_', ' '))}{detail}{problem}\n{services}"))
             _items(self.list, entries, "No connectors are installed.")
             if self.list.currentRow() < 0 and self.list.count():
                 self.list.setCurrentRow(0)

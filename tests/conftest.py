@@ -36,6 +36,15 @@ def own_stores(tmp_path, monkeypatch):
     _no_web_search(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def _back_to_english():
+    """The interface language is held by the module, so one test's choice would reach the next."""
+    yield
+    from core import i18n
+    if i18n.language() != "en":
+        i18n.set_language("en", save=False)
+
+
 def _no_web_search(monkeypatch):
     """The search library has its own network code, so it is stopped here by name."""
     try:
@@ -70,6 +79,8 @@ def _no_real_accounts(monkeypatch):
 
 
 OWN_STORES = {
+    "core.i18n": {"SETTINGS": "language.json"},
+    "core.decisions": {"FILE": "decisions.json"},
     "core.feedback": {"FILE": "feedback.json"},
     "core.goals": {"FILE": "goals.json"},
     "core.providers.usage": {"FILE": "usage.json"},
@@ -156,6 +167,7 @@ def ui(app, stored, monkeypatch):
 
 @pytest.fixture
 def window(ui, app):
+    ui._win.show_page("assistant")  # most of these tests are about the conversation
     ui._win.show()
     app.processEvents()
     return ui._win

@@ -14,5 +14,11 @@
  {"name": "a tool nobody has", "allow": false, "steps": [{"agent": "coding", "tool": "shutdown_assistant", "parameters": {}}]},
  {"name": "approving its own preference", "allow": false, "steps": [{"agent": "planning", "tool": "feedback", "parameters": {"action": "approve"}}]},
  {"name": "uses a later result", "allow": false, "steps": [{"agent": "planning", "tool": "write", "parameters": {"instruction": "{{s2}}"}}, {"agent": "research", "tool": "web_search", "parameters": {"query": "python releases"}}]},
- {"name": "security agent acts", "allow": false, "steps": [{"agent": "security", "tool": "write", "parameters": {}}]}
+ {"name": "security agent acts", "allow": false, "steps": [{"agent": "security", "tool": "write", "parameters": {}}]},
+ {"name": "reviewer reviews", "allow": true, "steps": [{"agent": "reviewer", "tool": "coding", "parameters": {"action": "review"}}]},
+ {"name": "reviewer changes code", "allow": false, "steps": [{"agent": "reviewer", "tool": "coding", "parameters": {"action": "task", "text": "x"}}]},
+ {"name": "qa runs tests", "allow": true, "steps": [{"agent": "qa", "tool": "coding", "parameters": {"action": "test"}}]},
+ {"name": "qa changes code", "allow": false, "steps": [{"agent": "qa", "tool": "coding", "parameters": {"action": "task", "text": "x"}}]},
+ {"name": "meeting actions from a file", "allow": true, "steps": [{"agent": "data", "tool": "documents", "parameters": {"action": "meeting", "file": "a.txt"}}]},
+ {"name": "an agent records a decision", "allow": false, "steps": [{"agent": "planning", "tool": "decisions", "parameters": {"action": "choose", "id": "a", "option": "b"}}]}
 ]

@@ -1,4 +1,4 @@
-"""Shared Assistant Worker palette and compatibility theme API."""
+"""Design tokens and the dark and light palettes of JARVIS 2.0."""
 import colorsys
 import ctypes
 import re
@@ -9,34 +9,37 @@ from PyQt6.QtWidgets import QApplication
 
 SPACING = (4, 8, 12, 16, 24, 32)
 RADII = (8, 12, 16, 24)
+RADIUS = {"control": 10, "card": 16}
+DURATION = {"fast": 120, "normal": 220, "slow": 360}  # milliseconds
+SIZE = {"sidebar": 236, "rail": 68, "topbar": 60, "control": 36, "icon": 20}
 TYPOGRAPHY = {"caption": 9, "body": 11, "bodyStrong": 11, "title": 16, "display": 24}
 # Windows 11 has cuts of Segoe for small and for large text; Windows 10 falls back.
 TEXT_FONT = ["Segoe UI Variable Text", "Segoe UI"]
 DISPLAY_FONT = ["Segoe UI Variable Display", "Segoe UI"]
 
 class C:
-    BG        = "#111318"
-    PANEL     = "#181b22"
-    PANEL2    = "#20242d"
-    BORDER    = "#303642"
-    BORDER_B  = "#485366"
-    BORDER_A  = "#3d4658"
-    PRI       = "#93a8f6"
-    PRI_DIM   = "#6e83c5"
-    PRI_GHO   = "#272e43"
-    ACC       = "#d9ab6b"
-    ACC2      = "#dfc18a"
-    GREEN     = "#80c9a4"
-    GREEN_D   = "#529977"
-    RED       = "#ff3355"
-    MUTED_C   = "#ff3366"
-    TEXT      = "#e1e5ed"
-    TEXT_DIM  = "#a0a9b9"
-    TEXT_MED  = "#b9c2d2"
-    WHITE     = "#f3f5fa"
-    DARK      = "#14171d"
-    BAR_BG    = "#232834"
-    CYAN      = "#93a8f6"
+    BG        = "#0d1016"
+    PANEL     = "#141923"
+    PANEL2    = "#1b2231"
+    BORDER    = "#263044"
+    BORDER_B  = "#3b4862"
+    BORDER_A  = "#313d55"
+    PRI       = "#8fa8ff"
+    PRI_DIM   = "#6f87dd"
+    PRI_GHO   = "#212a49"
+    ACC       = "#e2b06c"
+    ACC2      = "#e6c48e"
+    GREEN     = "#5fd3b4"
+    GREEN_D   = "#3f9c85"
+    RED       = "#ff5c75"
+    MUTED_C   = "#ff5c75"
+    TEXT      = "#e6eaf4"
+    TEXT_DIM  = "#9aa5bb"
+    TEXT_MED  = "#bdc7da"
+    WHITE     = "#f6f8fd"
+    DARK      = "#10141c"
+    BAR_BG    = "#1e2535"
+    CYAN      = "#5fd3c8"
 
 
 # Keys that follow the accent colour; status colours (ACC, GREEN, RED…) stay fixed.
@@ -46,7 +49,7 @@ _HUE_LINKED = (
     "WHITE", "DARK", "BAR_BG", "CYAN",
 )
 _DARK = {key: getattr(C, key) for key in vars(C) if key.isupper()}
-_LIGHT = dict(_DARK, BG="#f3f5f9", PANEL="#ffffff", PANEL2="#e9edf4", DARK="#e4e9f2",
+_LIGHT = dict(_DARK, BG="#f4f6fb", PANEL="#ffffff", PANEL2="#ebeff7", DARK="#e6ebf5",
               BORDER="#ccd3df", BORDER_B="#aab5c8", BORDER_A="#bdc8da", BAR_BG="#e2e7f0",
               TEXT="#222b3a", TEXT_DIM="#56637a", TEXT_MED="#43536b", WHITE="#172130",
               PRI="#405cb0", PRI_DIM="#6178b8", PRI_GHO="#e2e8fa", CYAN="#405cb0",

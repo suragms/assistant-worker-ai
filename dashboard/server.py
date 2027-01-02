@@ -378,7 +378,7 @@ def _safe_filename(raw: str) -> str:
 
 class DashboardServer:
 
-    def __init__(self, name: str = "Assistant Worker"):
+    def __init__(self, name: str = "Jarvis"):
         if not _DEPS_OK:
             raise ImportError("fastapi and uvicorn are not installed")
         self.name                         = name

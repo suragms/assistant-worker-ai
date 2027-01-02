@@ -45,6 +45,12 @@ from PyQt6.QtGui import (
 # but the multimedia plugins are a separate piece of the Qt install and can be
 # absent on a stripped-down system, so a failure here disables one feature
 # rather than stopping Assistant Worker from starting.
+from core import i18n, languages
+from widgets import localize
+from widgets.app_dashboard import Dashboard
+from widgets.app_sections import SettingsScreen, save_theme, section, theme_mode
+from widgets.app_voice import VoiceScreen
+from widgets.shell import AppSidebar, title_of
 from widgets.horizon import state_words
 # The current facade has no embedded media surface; availability is determined
 # by the player instance, without loading FFmpeg/Qt multimedia at startup.
@@ -91,10 +97,10 @@ def _read_full_config() -> dict:
 
 # Single source of truth for the release name — the window title, the header
 # badge and the readme must never disagree again.
-APP_VERSION  = "Assistant Worker"
+APP_VERSION  = "JARVIS 2.0"
 APP_PROTOCOL = APP_VERSION.split()[-1]
 
-_DEFAULT_W, _DEFAULT_H = 980, 700
+_DEFAULT_W, _DEFAULT_H = 1240, 800
 _MIN_W,     _MIN_H     = 620, 500
 _LEFT_W  = 148
 
@@ -102,7 +108,7 @@ _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
 from theme import (
-    C, DEFAULT_UI_COLOR, TEXT_FONT, apply_ui_accent, current_palette, own_title_bar, qcol, retheme_all_widgets)
+    C, DEFAULT_UI_COLOR, TEXT_FONT, apply_ui_accent, current_palette, own_title_bar, qcol, retheme_all_widgets, set_theme)
 
 
 # ── Windows GPU via NVML DLL (no subprocess, no console window) ──────────────
@@ -1017,7 +1023,7 @@ class AssistantWorkerWindow(QMainWindow):
 
         # Load customization from config
         _cfg = _read_full_config()
-        self._assistant_name: str = (_cfg.get("assistant_name") or "Assistant Worker").strip()
+        self._assistant_name: str = (_cfg.get("assistant_name") or "Jarvis").strip()
 
         # Apply the saved UI colour BEFORE panels/stylesheets are built
         _ui_color = (_cfg.get("ui_color") or "").strip()
@@ -1121,10 +1127,18 @@ class AssistantWorkerWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # 1. Header (Top)
+        # 1. The top bar, and under it the sidebar beside the place that is open
         self._provider_problem = ""
         root.addWidget(self._build_header())
         self._show_provider()
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        self._narrow = False
+        self._sidebar = AppSidebar()
+        body.addWidget(self._sidebar)
+        self._pages = QStackedWidget()
+        body.addWidget(self._pages, 1)
+        root.addLayout(body, 1)
 
         # 2. The conversation, and the voice pane that opens on its right
         self._splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1141,6 +1155,11 @@ class AssistantWorkerWindow(QMainWindow):
         self._status_label.setStyleSheet(f"color: {C.RED}; background: transparent; padding: 6px 24px;")
         self._status_label.hide()
         left_lay.addWidget(self._status_label)
+        from widgets.app_chat import AttachmentCard, ChatToolbar
+        self._chat_tools = QWidget()  # filled once the agent controls exist
+        QVBoxLayout(self._chat_tools).setContentsMargins(0, 0, 0, 0)
+        left_lay.addWidget(self._chat_tools)
+        self._attachment = AttachmentCard()
 
         said = QWidget()
         said_lay = QVBoxLayout(said)
@@ -1159,6 +1178,12 @@ class AssistantWorkerWindow(QMainWindow):
 
         from widgets.agent_controls import AgentControls
         self._agent_controls = AgentControls(self)
+        self._toolbar = ChatToolbar(self)
+        self._chat_tools.layout().addWidget(self._toolbar)
+        attached = QHBoxLayout()
+        attached.setContentsMargins(24, 0, 24, 0)
+        attached.addWidget(self._attachment)
+        left_lay.addLayout(attached)
         left_lay.addWidget(self._build_composer())
 
         self._voice_panel = self._build_voice_panel()
@@ -1169,7 +1194,9 @@ class AssistantWorkerWindow(QMainWindow):
         self._splitter.setStretchFactor(1, 0)
         self._splitter.setCollapsible(0, False)
         self._splitter.setCollapsible(1, False)
-        root.addWidget(self._splitter, stretch=1)
+        self._places: dict = {"assistant": self._splitter}
+        self._pages.addWidget(self._splitter)
+        self._place = ""
 
         self._stage.name = _saved_user_name()
         self._stage.refresh()
@@ -1223,6 +1250,13 @@ class AssistantWorkerWindow(QMainWindow):
         self._sample_sig.connect(self._on_sample_over)
         self._cam_stop = threading.Event()
 
+        self._sidebar.chosen.connect(self.show_page)
+        self._header.searched.connect(self._search_everything)
+        self._header.theme_asked.connect(self._switch_theme)
+        self.on_language_change = None  # callable: () -> None — connect again with the new language
+        self.show_page("home")
+        i18n.subscribe(self._retranslate)
+
         self._camera_view = CameraView(self._stage)
         self._camera_view.turned_off.connect(self.stop_camera_stream)
 
@@ -1249,8 +1283,76 @@ class AssistantWorkerWindow(QMainWindow):
         sc_work.activated.connect(self._open_workspace)
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._escape)
+        localize.install(QApplication.instance())
+        saved_theme = theme_mode()
+        if saved_theme != "Dark":
+            set_theme(saved_theme)
+        self._retranslate(i18n.language())
         if self._ready:
-            self._input.setFocus()  # typing can start at once
+            self._places["home"].entry.setFocus()  # typing can start at once
+
+    # ── Places ───────────────────────────────────────────────────────────────
+
+    def show_page(self, key: str) -> None:
+        """Open one of the sidebar's places. Each is built the first time it is asked for."""
+        if key not in self._places:
+            if key == "home":
+                place = Dashboard(self)
+            elif key == "voice":
+                place = VoiceScreen(self)
+            elif key == "settings":
+                place = SettingsScreen(self)
+            else:
+                place = section(self, key)
+            self._places[key] = place
+            self._pages.addWidget(place)
+        self._place = key
+        place = self._places[key]
+        self._pages.setCurrentWidget(place)
+        if key != "assistant":
+            place.refresh()
+        elif self._ready:
+            self._input.setFocus()
+        self._sidebar.select(key)
+        self._header.page.setText(title_of(key))
+
+    def _search_everything(self, words: str) -> None:
+        """Memory, documents, conversation notes and the rest, answered in the conversation."""
+        if not words:
+            return
+        from core.knowledge import recall
+        self.show_page("assistant")
+        found = recall.search(words, limit=8)
+        self._log.add(NOTE, i18n.tr("Search results for {words}", words=words))
+        for item in found:
+            self._log.add(NOTE, f"{item.get('kind', '')}: {item.get('title') or item.get('text', '')}"[:200])
+        if not found:
+            self._log.add(NOTE, i18n.tr("Nothing was found."))
+
+    def _switch_theme(self) -> None:
+        light = C.BG == current_palette()["BG"] and QColor(C.BG).lightness() > 128
+        save_theme("Dark" if light else "Light")
+        self._header.theme.show_as("sun" if light else "moon", "Switch between light and dark")
+
+    def _retranslate(self, _code: str = "") -> None:
+        """What is painted or put together in code, which the translation filter cannot see."""
+        for item in self._sidebar.items.values():
+            item.setToolTip(i18n.tr(item.english))
+            item.setAccessibleName(i18n.tr(item.english))
+            item.update()
+        self._stage.refresh()
+        self._apply_state(self._assistant_state)
+        if self._place and self._place != "assistant":
+            self._places[self._place].refresh()
+
+    def _language_changed(self) -> None:
+        """The conversation's language changed. The connection is renewed once nothing is being done,
+        keeping what was said."""
+        if self._assistant_state in _AT_WORK:
+            QTimer.singleShot(1500, self._language_changed)
+        elif self.on_language_change:
+            self.on_language_change()
+
 
     def _init_tray(self):
         from core import autostart
@@ -1326,8 +1428,8 @@ class AssistantWorkerWindow(QMainWindow):
             self.hide()
             if hasattr(self, "_tray") and self._tray and self._tray.isVisible():
                 self._tray.showMessage(
-                    "Assistant Worker",
-                    "Assistant Worker is running in the background.",
+                    "JARVIS 2.0",
+                    i18n.tr("JARVIS 2.0 is running in the background."),
                     QSystemTrayIcon.MessageIcon.Information,
                     2000,
                 )
@@ -1352,7 +1454,9 @@ class AssistantWorkerWindow(QMainWindow):
         self._camera_view.show_frame(img_bytes, seconds=6)
 
     def _on_cam_stream(self, start: bool) -> None:
-        if not start:
+        if start:
+            self.show_page("assistant")
+        else:
             self._camera_view.hide()
 
     def _on_cam_frame(self, data: bytes) -> None:
@@ -1663,12 +1767,12 @@ class AssistantWorkerWindow(QMainWindow):
             # ── Windows ───────────────────────────────────────────────────────
             if _os == "Windows":
                 from core.windows_startup import make_shortcut
-                make_shortcut(desktop / "Assistant Worker.lnk")
+                make_shortcut(desktop / "JARVIS 2.0.lnk")
                 (desktop / "J.A.R.V.I.S.lnk").unlink(missing_ok=True)  # from an earlier version
 
             # ── macOS — proper .app bundle (no Terminal window) ───────────────
             elif _os == "Darwin":
-                app     = desktop / "Assistant Worker.app"
+                app     = desktop / "JARVIS 2.0.app"
                 legacy_app = desktop / "J.A.R.V.I.S.app"
                 if legacy_app.exists():
                     try: import shutil; shutil.rmtree(legacy_app)
@@ -1680,7 +1784,7 @@ class AssistantWorkerWindow(QMainWindow):
 
                 # Launcher executable (bash — runs as background process,
                 # macOS does NOT open Terminal for executables inside .app bundles)
-                launcher = mac_dir / "Assistant Worker"
+                launcher = mac_dir / "JARVIS 2.0"
                 launcher.write_text(
                     "#!/usr/bin/env bash\n"
                     f'cd "{script.parent}"\n'
@@ -1695,10 +1799,10 @@ class AssistantWorkerWindow(QMainWindow):
                     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
                     '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
                     '<plist version="1.0"><dict>\n'
-                    '  <key>CFBundleExecutable</key><string>Assistant Worker</string>\n'
+                    '  <key>CFBundleExecutable</key><string>JARVIS 2.0</string>\n'
                     '  <key>CFBundleIdentifier</key>'
                     '<string>com.assistantworker.assistant</string>\n'
-                    '  <key>CFBundleName</key><string>Assistant Worker</string>\n'
+                    '  <key>CFBundleName</key><string>JARVIS 2.0</string>\n'
                     '  <key>CFBundlePackageType</key><string>APPL</string>\n'
                     '  <key>CFBundleVersion</key><string>1.0</string>\n'
                     '</dict></plist>\n'
@@ -1737,10 +1841,10 @@ class AssistantWorkerWindow(QMainWindow):
 
                 icon_line = f"Icon={png_path}\n" if png_path.exists() else ""
                 (desktop / "J.A.R.V.I.S.desktop").unlink(missing_ok=True)  # from an earlier version
-                desk = desktop / "Assistant Worker.desktop"
+                desk = desktop / "JARVIS 2.0.desktop"
                 desk.write_text(
                     "[Desktop Entry]\n"
-                    "Name=Assistant Worker\n"
+                    "Name=JARVIS 2.0\n"
                     f"Exec={python} {script}\n"
                     f"Path={script.parent}\n"
                     "Type=Application\n"
@@ -1762,6 +1866,10 @@ class AssistantWorkerWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        narrow = self.width() < 1060
+        if narrow != self._narrow:  # only on crossing, so a fold the user chose stays
+            self._narrow = narrow
+            self._sidebar.set_folded(narrow, animate=False)
         self._fit_video()
 
     def _update_metrics(self):
@@ -1929,7 +2037,7 @@ class AssistantWorkerWindow(QMainWindow):
 
     def _take_idea(self, words: str, whole: bool):
         """An idea from the home screen: ask it, or start the sentence for the user."""
-        self._input.setText(words)
+        self._input.setText(i18n.translate(words))
         if whole:
             self._send()
         else:
@@ -1940,7 +2048,9 @@ class AssistantWorkerWindow(QMainWindow):
             self._stage.dock()
 
     def _toggle_voice_panel(self):
-        opening = self._voice_panel.isHidden()
+        opening = self._voice_panel.isHidden() or self._place != "assistant"
+        if opening:
+            self.show_page("assistant")
         self._voice_panel.setVisible(opening)
         self._voice_btn.show_as(kind="on" if opening else "quiet")
         if opening:
@@ -1997,6 +2107,9 @@ class AssistantWorkerWindow(QMainWindow):
         rate, volume = round((get_tts_speed() - 1) * 100), get_tts_volume() - 100
         name = _saved_user_name()
         words = f"Hello{', ' + name if name else ''}. This is {self._assistant_name}."
+        if languages.resolved(languages.SPEAK) == "ml":  # only a Malayalam voice can read Malayalam
+            voice = languages.EDGE_VOICES["ml"][voice not in ("en-US-JennyNeural", "en-US-AriaNeural")]
+            words = f"നമസ്കാരം{', ' + name if name else ''}. ഞാൻ {self._assistant_name}."
         self._test_voice_btn.setEnabled(False)
         self._apply_state("SPEAKING")
 
@@ -2110,7 +2223,8 @@ class AssistantWorkerWindow(QMainWindow):
         """Who answers, in the header. Another one starts without the last one's trouble."""
         from core.providers import describe
         name, more = describe(_read_full_config())
-        if (name, more) != (self._provider_btn.text(), self._provider_btn.toolTip()):
+        if (name, more) != getattr(self, "_provider_shown", None):  # the button's own words get translated
+            self._provider_shown = (name, more)
             self._provider_problem = ""
             self._provider_btn.setText(name)
             self._provider_btn.setToolTip(more)
@@ -2229,6 +2343,7 @@ class AssistantWorkerWindow(QMainWindow):
 
     def _show_content(self, title: str, text: str):
         """Slot, on the Qt thread: a search result, the news or a briefing."""
+        self.show_page("assistant")
         self._content_display.setPlainText(text)
         self._show_card(title)
 
@@ -2263,6 +2378,7 @@ class AssistantWorkerWindow(QMainWindow):
 
     def _show_review(self, title: str, summary: str, findings, unclear=None):
         """Slot, on the Qt thread: a document review, laid out in the content card."""
+        self.show_page("assistant")
         e = self._esc
         parts = [f'<div style="color:{C.TEXT};">']
         if summary:
@@ -2297,6 +2413,7 @@ class AssistantWorkerWindow(QMainWindow):
 
     def _show_quiz(self, topic: str, questions, grader=None):
         """Slot, on the Qt thread: puts a fresh quiz on the board."""
+        self.show_page("assistant")
         if not questions:
             return
         self._quiz = {
@@ -2462,7 +2579,9 @@ class AssistantWorkerWindow(QMainWindow):
         self._current_file = path
         file = Path(path)
         size = _fmt_size(file.stat().st_size)
-        self._log.add(NOTE, f"Opened {file.name}, {size}. Say what to do with it.")
+        self.show_page("assistant")
+        self._attachment.show_file(path)
+        self._log.add(NOTE, i18n.tr("Opened {name}, {size}. Say what to do with it.", name=file.name, size=size))
         if self.on_text_command:
             msg = (
                 f"[FILE_UPLOADED] path={path} | name={file.name} | "
@@ -2674,7 +2793,7 @@ class AssistantWorkerWindow(QMainWindow):
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
                            voice: str = ""):
         """Update all name/theme-dependent UI elements and persist to config."""
-        self._assistant_name = name.strip() or "Assistant Worker"
+        self._assistant_name = name.strip() or "Jarvis"
         self._show_names(user_name.strip())
 
         color_changed = False
@@ -2917,12 +3036,14 @@ class AssistantWorkerWindow(QMainWindow):
         self._agent_controls.voice_state(st, words)
         self.hud.state    = st
         self.hud.speaking = (st == "SPEAKING")
-        self._stage.show_state(st, words, busy=busy)
+        self._stage.show_state(st, i18n.translate(words), busy=busy)
+        if "voice" in getattr(self, "_places", {}):
+            self._places["voice"].show_state(st, i18n.translate(words))
         self._voice_state_label.setText(
             words or ("Muted" if st == "MUTED" else state_words(self._voice_orb.state())))
         stops = st == "LISTENING" or busy
         self._talk_btn.setText("Stop" if stops else "Talk")
-        self._talk_btn.setAccessibleName(self._talk_btn.text())
+        self._talk_btn.setAccessibleName("Stop" if stops else "Talk")
         set_kind(self._talk_btn, "" if stops else "primary")
 
     def _check_config(self) -> bool:
@@ -3002,7 +3123,7 @@ class AssistantWorkerWindow(QMainWindow):
         here = config.get("voice_mode") == "offline" or uses_other_provider()  # speech is recognised on this PC
         self._apply_mode("OFFLINE" if here else "CONNECTING")
         self._apply_state("READY" if here else "THINKING")
-        self._assistant_name = config.get("assistant_name") or "Assistant Worker"
+        self._assistant_name = config.get("assistant_name") or "Jarvis"
         self._show_names(_saved_user_name())
         self._status_label.hide()
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
@@ -3011,6 +3132,13 @@ class AssistantWorkerWindow(QMainWindow):
             self._open_offline_models().closed.connect(self._stage.open)
         else:
             self._stage.open()
+        if not config.get("onboarded"):
+            self._open_setup_guide()
+
+    def _open_setup_guide(self):
+        from widgets.setup_guide import SetupGuide
+        SetupGuide(self, open_provider=self._open_provider, open_screen=self._agent_controls.settings,
+                   open_audio=self._open_audio_devices).show()
 
     def _speech_model_is_missing(self) -> bool:
         from core.offline_fallback import ModelManager
@@ -3099,6 +3227,14 @@ class AssistantWorkerUI:
     @on_interrupt.setter
     def on_interrupt(self, cb):
         self._win.on_interrupt = cb
+
+    @property
+    def on_language_change(self):
+        return self._win.on_language_change
+
+    @on_language_change.setter
+    def on_language_change(self, cb):
+        self._win.on_language_change = cb
 
     @property
     def on_voice_change(self):

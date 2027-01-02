@@ -30,7 +30,7 @@ _ALWAYS = {"flight_finder", "planner", "reminder", "video_player", "weather_repo
 
 # For these, the operations that run at once. Some still ask: see _reasons_to_ask.
 _SAFE = {
-    "file_controller": {"list", "find", "largest", "disk_usage", "info", "read",
+    "file_controller": {"list", "find", "largest", "disk_usage", "duplicates", "info", "read",
                         "create_file", "create_folder", "move", "copy", "rename"},
     "computer_control": {"scroll", "move", "wait", "focus_window"},
     "browser_control": {"go_to", "search", "new_tab", "list_browsers", "switch", "scroll", "get_text",
@@ -41,7 +41,7 @@ _SAFE = {
     "projects": {"list", "add", "use", "search", "conversations"},
     # Reading and reporting. An export always makes a new file and never replaces one.
     "documents": {"add", "list", "remove", "latest", "read", "search", "ask", "summarize", "compare", "tables",
-                  "export_table", "present"},
+                  "export_table", "present", "meeting", "meeting_tasks"},  # meeting_tasks asks by itself
     # Web reading only, into a report of its own.
     "research": {"start", "history", "show", "export"},
     "background_tasks": {"status", "result", "cancel", "pause", "resume", "retry", "unfinished"},
@@ -54,7 +54,7 @@ _SAFE = {
     "email_draft": {"draft", "read"},
     "calendar_events": {"add", "list", "upcoming", "import", "export"},
     # A saved step comes back through this gate when it runs. Deleting one asks.
-    "workflows": {"list", "save", "show", "run", "pause", "resume", "history", "notifications"},
+    "workflows": {"list", "save", "show", "run", "pause", "resume", "history", "notifications", "export"},
 }
 
 # computer_settings: what types, sends a key or closes a program asks. Restart,
@@ -75,6 +75,7 @@ _SAFE["personal"] = {"profile", "progress", "week", "goals", "add_goal", "add_mi
                      "remove_goal", "review_projects", "find_projects", "related", "duplicates", "compare_job",
                      "backup",  # encrypted; export_data is not listed, so the gate asks before writing everything out readable
                      "restore", "delete_data"}  # these two ask on screen themselves, saying what will go
+_SAFE["decisions"] = {"analyse", "list", "show", "choose"}
 _SAFE["engineering"] = {"health", "analyse_error", "app_log", "history", "improvements", "usage", "tools",
                         "recover", "apply_improvement", "rollback"}  # these three ask on screen themselves
 _SAFE["feedback"] = {"record", "list"}  # approving a preference has no tool: only the window does it

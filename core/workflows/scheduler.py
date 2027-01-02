@@ -121,9 +121,18 @@ def health(now: datetime) -> None:
                              key="health:unclean", now=now)
 
 
+def _backup(now: datetime) -> None:
+    from core import backups
+    try:
+        backups.run_due(now)
+    except Exception as error:  # said, not raised: the rest of the clock still runs
+        notifications.notify("The scheduled backup failed", str(error), key="backup:failed", now=now)
+
+
 def tick(now: datetime | None = None) -> None:
     now = now or datetime.now()
     run_due(now)
+    _backup(now)
     mention(now)
     watch_accounts(now)
     mention_unfinished(now)
