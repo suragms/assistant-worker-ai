@@ -1,5 +1,7 @@
 """Widgets change language at once, and back, without touching what the user wrote."""
 import pytest
+from PyQt6.QtCore import QSize
+from PyQt6.QtGui import QResizeEvent
 from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QListWidget, QPushButton, QVBoxLayout, QWidget
 
 from core import i18n
@@ -76,22 +78,23 @@ def test_the_tray_menu_and_a_refilled_list_are_translated(window, app):
     assert i18n.translate("Quit") in words and "Quit" not in words
 
 
-def test_the_sidebar_folds_in_a_narrow_window_and_opens_again(window, app):
-    window.setMinimumSize(0, 0)
-    window.resize(900, 700)
-    app.processEvents()
+def _as_wide_as(window, monkeypatch, width):
+    """Tell the window its width: a real one cannot get wider than the screen, 1024 px on the Windows runner."""
+    monkeypatch.setattr(window, "width", lambda: width)
+    window.resizeEvent(QResizeEvent(QSize(width, 800), window.size()))
+
+
+def test_the_sidebar_folds_in_a_narrow_window_and_opens_again(window, monkeypatch):
+    _as_wide_as(window, monkeypatch, 900)
     assert window._sidebar.folded
-    window.resize(1240, 800)
-    app.processEvents()
+    _as_wide_as(window, monkeypatch, 1240)
     assert not window._sidebar.folded
 
 
-def test_a_fold_the_user_chose_survives_a_resize(window, app):
-    window.resize(1240, 800)
-    app.processEvents()
+def test_a_fold_the_user_chose_survives_a_resize(window, monkeypatch):
+    _as_wide_as(window, monkeypatch, 1240)
     window._sidebar.toggle()
-    window.resize(1300, 820)
-    app.processEvents()
+    _as_wide_as(window, monkeypatch, 1300)
     assert window._sidebar.folded
 
 
