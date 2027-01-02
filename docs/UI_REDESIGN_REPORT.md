@@ -65,7 +65,7 @@ Linux container, offscreen rendering; not a Windows PC.
 | Peak memory | 124 MB |
 
 ## Not done or not verified
-* Nothing was run on Windows or with a real microphone or speaker.
+* Not tried by hand on Windows, or with a real microphone or speaker.
 * The Malayalam text has not been reviewed by a native speaker.
 * Still English: what the AI, your files and connected services write; the diagnostics report on the System page (made to be sent to whoever helps you); error text from outside
   libraries; some permission questions whose title or details are assembled from tool parameters
@@ -77,4 +77,5 @@ Linux container, offscreen rendering; not a Windows PC.
   (`test_offline_intent_routing_and_confirmation_gate`) happens on Linux before and after this change.
 * Ruff clean, mypy clean (132 files), Bandit (medium and high) clean, start-up self-check passed.
 * Evaluations: the same misses as before this change.
-* Not run: the Windows workflow.
+* Windows (GitHub Actions, commit 316395b): 1594 passed, 3 skipped; the installer built, installed
+  and passed its start-up check. Nobody has looked at the interface on a Windows screen yet.
